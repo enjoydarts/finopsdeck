@@ -74,6 +74,7 @@ export const messageParamNames = {
   "focusInvoice.exportLimits": ["batches","rows","size"],
   "focusInvoice.exportSelectBatch": ["account","end","issuer","start"],
   "forecast.backtestDays": ["count"],
+  "forecast.cloudflareSubscriptionScopeUnavailable": ["currencies"],
   "forecast.ociUnavailableCurrencies": ["currencies"],
   "forecast.rangeAmounts": ["high","low"],
   "forecast.utcMonthAccuracy": ["provider"],

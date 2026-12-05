@@ -96,15 +96,17 @@ function cloudflareConnection(db: DatabaseSync, id: string) {
     VALUES (?,'cloudflare',?,'connected','2024-01-01T00:00:00.000Z',0)`).run(id,id);
 }
 
+const cloudflareSubscriptionScope='d'.repeat(64);
+
 function cloudflareDay(db: DatabaseSync, id: string, day: number, charges: Array<[string,string|null,string?,boolean?]>,
   {account = 'payer',at = `2024-02-${String(day + 1).padStart(2,'0')}T07:00:00.000Z`}: {account?:string;at?:string} = {}) {
   const receipt = charges.map(([currency,amount,anchor = '2024-02-01T00:00:00.000Z',adjustment]) =>
     [currency,'cloudflare.daily_billed_usage_cost',amount,anchor,adjustment ?? null]);
   const date = `2024-02-${String(day).padStart(2,'0')}`;
   db.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
-    (connection_id,charge_date,billing_account_key,observed_at,charges) VALUES (?,?,?,?,?)`)
-    .run(id,date,account,at,JSON.stringify(receipt));
-  return {date,account,observedAt:at,charges:JSON.stringify(receipt)};
+    (connection_id,charge_date,billing_account_key,observed_at,charges,subscription_scope) VALUES (?,?,?,?,?,?)`)
+    .run(id,date,account,at,JSON.stringify(receipt),cloudflareSubscriptionScope);
+  return {date,account,observedAt:at,charges:JSON.stringify(receipt),subscriptionScope:cloudflareSubscriptionScope};
 }
 
 test('Cloudflare forecasts exact metered cost from consecutive calendar-aligned receipts in each original currency', async () => {
@@ -275,11 +277,11 @@ test('an early dated report immediately withholds the forecast for a mixed-ancho
   assert.equal((await load(db,now)).rows[0]?.forecast?.amount,'58');
   const at = '2024-02-05T02:00:00.000Z';
   db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
-    (connection_id,charge_date,billing_account_key,observed_at,charges) VALUES ('cf','2024-02-04','payer',?,?)`)
+    (connection_id,charge_date,billing_account_key,observed_at,charges,subscription_scope) VALUES ('cf','2024-02-04','payer',?,?,?)`)
     .run(at,JSON.stringify([
       ['USD','cloudflare.daily_workers_billed_usage_cost',null,'2024-02-01T00:00:00.000Z',false,'15'],
       ['USD','cloudflare.daily_r2_billed_usage_cost',null,'2024-02-03T00:00:00.000Z',false,'500']
-    ]));
+    ]),cloudflareSubscriptionScope);
   const revised = await load(db,now);
   assert.equal(revised.cloudflareCoverage.expectedThrough,'2024-02-05');
   assert.deepEqual(revised.cloudflareCoverage.misalignedCurrencies,['USD']);

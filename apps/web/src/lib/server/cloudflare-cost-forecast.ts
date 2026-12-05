@@ -7,6 +7,7 @@ import type { Projection, UtcReportedForecastCoverage } from './forecasts.ts';
 
 export interface CloudflareForecastCoverage extends UtcReportedForecastCoverage {
   misalignedCurrencies: string[];
+  subscriptionScopeUnavailableCurrencies?: string[];
 }
 
 export async function loadCloudflareCostForecast(db: D1Database, now: Date, periodStart: string, periodEnd: string,
@@ -30,7 +31,7 @@ export async function loadCloudflareCostForecast(db: D1Database, now: Date, peri
   const coverage:CloudflareForecastCoverage = {...empty,connection:evidence.connection,expectedThrough};
   if (evidence.state !== 'ready') return {coverage:{...coverage,state:evidence.state}, rows:[]};
   const saved = await loadUtcForecastSamples(db,evidence.connection.id,now);
-  const previous = saved.previous.filter(sample=>sample.source==='cloudflare_metered' &&
+  const previous = saved.previous.filter(sample=>sample.source==='cloudflare_metered' && sample.cloudflareSubscriptionScope &&
     (!evidence.billingAccountKey || sample.billingAccountKey===evidence.billingAccountKey));
   if (previous.length) {
     const start = previous[0]!.date.slice(0,7)+'-01';
@@ -38,7 +39,9 @@ export async function loadCloudflareCostForecast(db: D1Database, now: Date, peri
       .catch(()=>{console.warn('Cloudflare prior-month forecast evidence unavailable');return null;});
     if (prior?.state==='ready' && prior.billingAccountKey) {
       const outcomes = cloudflareForecastOutcomes(prior,start);
-      const scores = previous.filter(sample=>!prior.misalignedCurrencies.includes(sample.currency)).flatMap(sample=>
+      const scopes = new Map(outcomes.map(row=>[row.currency,row.subscriptionScope]));
+      const scores = previous.filter(sample=>!prior.misalignedCurrencies.includes(sample.currency) &&
+        scopes.get(sample.currency)===sample.cloudflareSubscriptionScope).flatMap(sample=>
         scoreUtcMonthEndForecast(sample,'cloudflare_metered',prior.billingAccountKey,outcomes) ?? [])
         .sort((a,b)=>a.forecast.currency.localeCompare(b.forecast.currency));
       if (scores.length) coverage.lastMonthBacktests = scores;
@@ -50,7 +53,9 @@ export async function loadCloudflareCostForecast(db: D1Database, now: Date, peri
   const outcomes = cloudflareForecastOutcomes(evidence,periodStart);
   const grouped = Map.groupBy(outcomes,row=>row.currency);
   const rows = [...grouped].sort(([a],[b])=>a.localeCompare(b)).flatMap(([currency, currencyOutcomes]):Projection[] => {
-    const backtest = scoreUtcDailyForecasts(saved.daily,'cloudflare_metered',evidence.billingAccountKey,currency,currencyOutcomes);
+    const scope = currencyOutcomes[0]!.subscriptionScope;
+    const backtest = scoreUtcDailyForecasts(saved.daily.filter(sample=>sample.cloudflareSubscriptionScope===scope),
+      'cloudflare_metered',evidence.billingAccountKey,currency,currencyOutcomes);
     const samples = evidence.misalignedCurrencies.includes(currency)
       ? [] : currencyOutcomes.filter(row=>row.receiptState==='comparable');
     if (!samples.length && !backtest) return [];
@@ -66,5 +71,8 @@ export async function loadCloudflareCostForecast(db: D1Database, now: Date, peri
   const projectionCurrencies = new Set(rows.filter(row=>row.observedDays>0).map(row=>row.currency));
   return {coverage:{...coverage,state:rows.length ? 'ready' : 'unavailable',
     misalignedCurrencies:evidence.misalignedCurrencies,
+    ...(evidence.subscriptionScopeUnavailableCurrencies.length > 0 && {
+      subscriptionScopeUnavailableCurrencies:evidence.subscriptionScopeUnavailableCurrencies
+    }),
     unavailableCurrencies:evidence.currencies.filter(currency=>!projectionCurrencies.has(currency))},rows};
 }

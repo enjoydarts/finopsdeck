@@ -105,8 +105,9 @@
     [ociCoverage, openaiCoverage, anthropicCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage, aimlapiCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     report.rows.some(row => !row.reportingPeriod));
+  let cloudflareSubscriptionScopeUnavailable = $derived(cloudflareCoverage.subscriptionScopeUnavailableCurrencies ?? []);
   let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
-    !cloudflareCoverage.misalignedCurrencies.includes(currency)));
+    !cloudflareCoverage.misalignedCurrencies.includes(currency) && !cloudflareSubscriptionScopeUnavailable.includes(currency)));
   let showExpectedDay = $derived(ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length > 0 ||
     report.rows.some(row => row.providerId === 'oci' && row.forecast === null));
   let currencyList = $derived(new Intl.ListFormat(locale));
@@ -287,7 +288,8 @@
   {/if}
   {#if !report.truncated && cloudflareCoverage.state !== 'no_connection'}
     {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
-      (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}
+      (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length &&
+        !cloudflareCoverage.misalignedCurrencies.length && !cloudflareSubscriptionScopeUnavailable.length))}
       <p class="panel-note" role="status">{t(locale, cloudflareStates[cloudflareCoverage.state])}</p>
     {/if}
     {#if cloudflareUnavailable.length}
@@ -298,6 +300,11 @@
     {#if cloudflareCoverage.misalignedCurrencies.length}
       <p class="panel-note" role="status" data-cloudflare-misaligned-currencies={cloudflareCoverage.misalignedCurrencies.join(',')}>
         {t(locale, 'forecast.cloudflareMisalignedCurrencies')} · {currencyList.format(cloudflareCoverage.misalignedCurrencies)}
+      </p>
+    {/if}
+    {#if cloudflareSubscriptionScopeUnavailable.length}
+      <p class="panel-note" role="status" data-cloudflare-subscription-scope-unavailable={cloudflareSubscriptionScopeUnavailable.join(',')}>
+        {t(locale, 'forecast.cloudflareSubscriptionScopeUnavailable', { currencies: currencyList.format(cloudflareSubscriptionScopeUnavailable) })}
       </p>
     {/if}
     {#if cloudflareCoverage.connection && (cloudflareScope.historyHref || cloudflareCoverage.state === 'unavailable')}

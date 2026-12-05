@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {cp,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join,resolve} from 'node:path';
@@ -24,6 +24,9 @@ const contractId = 'cf200000-0000-4000-8000-000000000003';
 const renewal = '2026-12-03';
 const nativeMonth = '193.750000000000000031';
 const combinedMonth = '201.000000000000000031';
+const subscriptionScope = id => createHash('sha256').update(JSON.stringify(['cloudflare',id])).digest('hex');
+const primaryScope=subscriptionScope('PRIMARY-PLAN-1');
+const secondaryScope=subscriptionScope('SECONDARY-PLAN-1');
 const forecasts = ({data}) => data.filter(row => row.providerId === 'cloudflare');
 const scopeUrl = id => '/costs?cloudflareForecastConnection='+id;
 
@@ -107,8 +110,8 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
     const seedConnection = ({id,label}) => DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
       VALUES (?,'cloudflare',?,'connected',?,?)`).bind(id,label,monthStart,Date.parse('2027-01-01'));
     const seedReceipt = (id,payer,date,receipt,charges) => DB.prepare(`INSERT INTO cloudflare_daily_billing_receipts
-      (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)`)
-      .bind(id,date,receipt,payer,JSON.stringify(charges));
+      (connection_id,charge_date,observed_at,billing_account_key,charges,subscription_scope) VALUES (?,?,?,?,?,?)`)
+      .bind(id,date,receipt,payer,JSON.stringify(charges),id===primary.id ? primaryScope : secondaryScope);
     const payer = await accountKey('cloudflare',primary.account);
     const secondPayer = await accountKey('cloudflare',secondary.account);
     await DB.batch([
@@ -126,8 +129,8 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
         ]);
       }),
       DB.prepare(`INSERT INTO utc_forecast_samples(connection_id,forecast_date,currency,source,billing_account_key,
-        captured_at,observed_days,daily_amount,month_end_amount)
-        VALUES (?,'2026-11-24','USD','cloudflare_metered',?,'2026-11-24T08:00:00.000Z',23,'2','60')`).bind(primary.id,payer),
+        captured_at,observed_days,daily_amount,month_end_amount,cloudflare_subscription_scope)
+        VALUES (?,'2026-11-24','USD','cloudflare_metered',?,'2026-11-24T08:00:00.000Z',23,'2','60',?)`).bind(primary.id,payer,primaryScope),
       DB.prepare(`INSERT INTO fixed_contracts
         (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
         VALUES (?,'Synthetic fixed fee','connection',?,
@@ -152,6 +155,7 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
       absoluteError:{amount:'3.125000000000000001',currency:'USD'}
     }]);
     assert.ok(!JSON.stringify(report).includes(payer));
+    assert.ok(!JSON.stringify(report).includes(primaryScope));
     const rows = forecasts(report);
     assert.equal(rows.length,1);
     const [row] = rows;
@@ -246,6 +250,29 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
     const mcp = await mcpForecast(primary.id.toUpperCase());
     assert.deepEqual(mcp.cloudflareCoverage,cloudflareCoverage);
     assert.deepEqual(mcp.rows,reconciled.data);
+
+    await DB.prepare(`UPDATE utc_forecast_samples SET cloudflare_subscription_scope=? WHERE connection_id=?`)
+      .bind(secondaryScope,primary.id).run();
+    assert.equal((await readForecast(primary.id)).meta.cloudflareCoverage.lastMonthBacktests,undefined);
+    await DB.prepare(`UPDATE utc_forecast_samples SET cloudflare_subscription_scope=? WHERE connection_id=?`)
+      .bind(primaryScope,primary.id).run();
+
+    const changeScope=scope=>DB.prepare(`UPDATE cloudflare_daily_billing_receipts SET subscription_scope=?
+      WHERE connection_id=? AND charge_date='2026-12-02'`).bind(scope,primary.id).run();
+    const alternate=subscriptionScope('PRIMARY-PLAN-2');
+    for (const scope of [null,alternate]) {
+      await changeScope(scope);
+      const unconfirmed=await readForecast(primary.id);
+      assert.deepEqual(forecasts(unconfirmed),[]);
+      assert.deepEqual(unconfirmed.meta.cloudflareCoverage.subscriptionScopeUnavailableCurrencies,['EUR','USD']);
+      assert.ok(JSON.stringify(unconfirmed).includes(alternate)===false);
+      assert.match(await forecastHtml(scopeUrl(primary.id)),/data-cloudflare-subscription-scope-unavailable="EUR,USD"/);
+      const unconfirmedMcp=await mcpForecast(primary.id);
+      assert.deepEqual(unconfirmedMcp.cloudflareCoverage,unconfirmed.meta.cloudflareCoverage);
+      assert.deepEqual(unconfirmedMcp.rows,unconfirmed.data);
+    }
+    await changeScope(primaryScope);
+    assert.deepEqual(forecasts(await readForecast(primary.id)),forecasts(reconciled));
 
     await DB.prepare(`UPDATE cloudflare_daily_billing_receipts
       SET charges='[]',observed_at='2026-12-04T07:00:00.000Z'

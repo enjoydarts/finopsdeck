@@ -10,6 +10,7 @@ import {
 import {cloudflareWorkersAllowanceSource, readCloudflareWorkersSubscription} from './workers-subscription.ts'
 import {cloudflareR2Bandwidth, cloudflareR2BandwidthEndpoint} from './r2-bandwidth.ts'
 import {cloudflareR2Storage, cloudflareR2StorageEndpoint} from './r2-storage.ts'
+import {cloudflareUsageInfo, cloudflareUsageInfoEndpoint, historicalSubscriptionScope, preciseInstant} from './usage-subscriptions.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -146,9 +147,14 @@ function historicalDayEnd(asOf: string) {
   return end
 }
 
-async function readHistoricalBilling(manifest: Manifest, credentials: Record<string,string>, end: string, fetcher: typeof fetch) {
+async function readHistoricalBilling(manifest: Manifest, credentials: Record<string,string>, end: string, fetcher: typeof fetch): Promise<CollectionPage> {
+  const infoHttp = createProviderHttp(manifest,cloudflareUsageInfoEndpoint,credentials,fetcher,undefined,end)
+  const info = cloudflareUsageInfo(await infoHttp.get(),preciseInstant)
+  if (!info.covered) return {observations:[],sources:[{id:'billing',status:'unavailable',restriction:'plan_required'}]}
+  const scope = historicalSubscriptionScope(info.subscriptions,end)
+  if (!scope) return {observations:[],sources:[{id:'billing',status:'unavailable'}]}
   const http = createProviderHttp(manifest,cloudflareHistoricalBillingEndpoint(end),credentials,fetcher,undefined,end)
-  return cloudflareHistoricalBillableUsage(await http.get(),credentials.accountId!,{manifest,asOf:end,resourceId:'account'})
+  return cloudflareHistoricalBillableUsage(await http.get(),credentials.accountId!,{manifest,asOf:end,resourceId:'account'},scope)
 }
 
 export async function collectCloudflareHistoricalBilling(
@@ -163,7 +169,7 @@ export async function collectCloudflareHistoricalBillingPage(
   manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch
 ): Promise<CollectionPage> {
   const page = await readHistoricalBilling(manifest,cloudflareCredentials(credentials),historicalDayEnd(asOf),fetcher)
-  return {...page,sources:[sourceStatus('billing',{status:'fulfilled',value:page},page.observations.length,page.error)]}
+  return {...page,sources:page.sources ?? [sourceStatus('billing',{status:'fulfilled',value:page},page.observations.length,page.error)]}
 }
 
 export async function collectCloudflareHistorical(
@@ -183,9 +189,10 @@ export async function collectCloudflareHistorical(
   const billingPoints = billingPage?.observations ?? []
   const bandwidthPoints = bandwidth.status === 'fulfilled' ? bandwidth.value : []
   const cloudflareDailyMeterBlock = billingPage?.cloudflareDailyMeterBlock
+  const cloudflareBillingSubscriptionIds = billingPage?.cloudflareBillingSubscriptionIds
   const sources = [
     sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
-    sourceStatus('billing',billing,billingPoints.length,billingPage?.error)
+    billingPage?.sources?.[0] ?? sourceStatus('billing',billing,billingPoints.length,billingPage?.error)
   ]
   const bandwidthSource = sourceStatus('r2-bandwidth',bandwidth,bandwidthPoints.length)
   const bandwidthRetry = ['rate_limited','upstream_error','timeout'].some(code => bandwidthSource.error === code)
@@ -195,6 +202,7 @@ export async function collectCloudflareHistorical(
   return {
     observations:[...(analyticsPage?.observations ?? []),...billingPoints,...bandwidthPoints],
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
+    ...(cloudflareBillingSubscriptionIds && {cloudflareBillingSubscriptionIds}),
     ...(billingPage?.cloudflareBillingOmissions && {cloudflareBillingOmissions:billingPage.cloudflareBillingOmissions}),
     sources,retryAt:retryAtFor(analytics,billing,bandwidth),...(error === undefined ? {} : {error})
   }

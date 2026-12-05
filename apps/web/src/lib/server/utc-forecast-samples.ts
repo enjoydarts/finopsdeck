@@ -9,6 +9,7 @@ export type UtcForecastSource='cloudflare_metered'|'github_personal_metered'|'gi
 
 export interface UtcForecastSample extends ForecastSample<UtcForecastSource> {
   trainingObservedAt?:string|null;
+  cloudflareSubscriptionScope?:string|null;
 }
 
 export type UtcForecastSampleInput=Omit<UtcForecastSample,'capturedAt'>;
@@ -45,18 +46,20 @@ export function utcForecastWrite(db:D1Database,job:CaptureJob,sample:UtcForecast
   const ctes=guard?.ctes ? `WITH ${guard.ctes}` : '';
   const proofArgs=guard?.args ?? [];
   const trainingAt=`?${14+proofArgs.length}`;
+  const subscriptionScope=`?${15+proofArgs.length}`;
   return db.prepare(`${ctes} INSERT INTO utc_forecast_samples(connection_id,forecast_date,currency,source,billing_account_key,
-      captured_at,observed_days,daily_amount,month_end_amount,model_version,training_observed_at)
-    SELECT c.id,?4,?5,?6,?7,${writeTime},?8,?9,?10,1,${trainingAt} FROM connections c
+      captured_at,observed_days,daily_amount,month_end_amount,model_version,training_observed_at,cloudflare_subscription_scope)
+    SELECT c.id,?4,?5,?6,?7,${writeTime},?8,?9,?10,1,${trainingAt},${subscriptionScope} FROM connections c
     WHERE c.id=?1 AND c.generation=?2 AND c.provider_id=?3 AND c.status<>'paused'
       AND ?4=substr(?11,1,10) AND ${writeTime}>=?11 AND ${writeTime}<?13
       AND (?6 NOT IN ('openai_organization_cost','anthropic_organization_analytics') OR
         (${trainingAt} IS NOT NULL AND substr(${trainingAt},1,10)=?4 AND ${trainingAt}<=?11))
+      AND (?6<>'cloudflare_metered' OR ${subscriptionScope} IS NOT NULL)
       AND (${guard?.current ?? '0'})
     ON CONFLICT(connection_id,forecast_date,currency) DO NOTHING`)
     .bind(job.connectionId,job.generation,job.providerId,sample.date,sample.currency,sample.source,sample.billingAccountKey,
       sample.observedDays,sample.dailyAmount,sample.monthEndAmount,asOf,clock?.() ?? null,dayAfter(sample.date),
-      ...proofArgs,sample.trainingObservedAt ?? null);
+      ...proofArgs,sample.trainingObservedAt ?? null,sample.cloudflareSubscriptionScope ?? null);
 }
 
 function canonicalInstant(value:string) {
@@ -82,7 +85,7 @@ export async function loadUtcForecastSamples(db:D1Database,connectionId:string,n
   const rowLimit=32*256;
   const columns=`forecast_date AS date,currency,source,billing_account_key AS billingAccountKey,
     captured_at AS capturedAt,observed_days AS observedDays,daily_amount AS dailyAmount,month_end_amount AS monthEndAmount,
-    training_observed_at AS trainingObservedAt`;
+    training_observed_at AS trainingObservedAt,cloudflare_subscription_scope AS cloudflareSubscriptionScope`;
   const daily:UtcForecastSample[]=[];
   const previous:UtcForecastSample[]=[];
   try {

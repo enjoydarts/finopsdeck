@@ -64,7 +64,7 @@ test('a completed routine Analytics report freezes signed month-end and daily es
   const rows=sql.prepare('SELECT * FROM utc_forecast_samples').all();
   assert.deepEqual(rows.map(row=>({...row})),[{connection_id:'an',forecast_date:'2028-02-04',currency:'USD',
     source:'anthropic_organization_analytics',billing_account_key:scope,captured_at:committed,observed_days:3,
-    daily_amount:'-0.125',month_end_amount:'-3.625',model_version:1,training_observed_at:receipt}]);
+    daily_amount:'-0.125',month_end_amount:'-3.625',model_version:1,training_observed_at:receipt,cloudflare_subscription_scope:null}]);
 });
 
 test('omissions, mixed receipts, ineligible watermarks, history and compatibility reads cannot issue a sample',async()=>{

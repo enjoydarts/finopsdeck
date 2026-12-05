@@ -46,14 +46,16 @@ function peerDisagrees(currency:string) {
     ELSE ${conflictingPartition('charges',currency)} END`;
 }
 
-export function cloudflareBudgetProofCurrent(proof:string,connection:string,currency:string) {
+export function cloudflareBudgetProofCurrent(proof:string,connection:string,currency:string,subscriptionScope?:string) {
+  const rowScope = subscriptionScope ? `r.subscription_scope IS NOT ${subscriptionScope} OR ` : '';
+  const peerScope = subscriptionScope ? `peer.subscription_scope IS NOT ${subscriptionScope} OR ` : '';
   return `(json_type(${proof},'$.account')='text' AND json_array_length(${proof},'$.days') BETWEEN 1 AND 31
     AND NOT EXISTS (SELECT 1 FROM json_each(${proof},'$.days') budget_stamp
       LEFT JOIN cloudflare_daily_billing_receipts r ON r.connection_id=${connection}
         AND r.charge_date=budget_stamp.value ->> 0 AND r.observed_at=budget_stamp.value ->> 1
         AND r.billing_account_key=(${proof} ->> '$.account')
-      WHERE r.charges IS NULL OR EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts peer
-        WHERE ${samePayerPeer} AND ${peerDisagrees(currency)}))
+      WHERE r.charges IS NULL OR ${rowScope}EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts peer
+        WHERE ${samePayerPeer} AND (${peerScope}${peerDisagrees(currency)})))
     AND NOT EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts payer
       WHERE payer.connection_id=${connection} AND payer.charge_date>=substr((${proof} ->> '$.days[0][0]'),1,7)||'-01'
         AND payer.charge_date<(${proof} ->> '$.closedBefore') AND payer.billing_account_key IS NOT NULL

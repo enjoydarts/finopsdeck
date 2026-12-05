@@ -5,12 +5,14 @@ import {
 import {cloudflareCredentials} from './adapter.ts'
 import {cloudflareR2StandardMeters} from './billing-meters.ts'
 import {cloudflareBillingEndpoint} from './billing.ts'
-import {isCloudflareSubscriptionId} from './workers-subscription.ts'
+import {
+  billingResult as result, billingTimestamp as timestamp, cloudflareUsageInfo, cloudflareUsageInfoEndpoint,
+  type UsageSubscription
+} from './usage-subscriptions.ts'
 
 export {cloudflareR2PublicAllowances} from './r2-public-allowances.ts'
 
 const origin = 'https://api.cloudflare.com'
-const usageInfoEndpoint = {auth:'bearer',origin,path:'/client/v4/accounts/{accountId}/billable-usage/info'} as const
 const meterIds = cloudflareR2StandardMeters.map(meter => meter.name)
 type MeterId = typeof meterIds[number]
 
@@ -29,13 +31,6 @@ export interface CloudflareR2BillingReview {
   meters: MeterReview[]
 }
 
-interface UsageSubscription {
-  id: string
-  anchor: string
-  start: string
-  end: string | null
-}
-
 interface ChargeWindow {
   periodStart: string
   start: string
@@ -47,48 +42,6 @@ interface MeterCharge {
   window: ChargeWindow | null
   compatibleUnit: boolean
   quantity: string | null
-}
-
-function result(value: unknown, requireErrors = true) {
-  const envelope = object(value)
-  if (envelope.success !== true || envelope.result_info !== undefined ||
-      ((requireErrors || envelope.errors !== undefined) && (!Array.isArray(envelope.errors) || envelope.errors.length))) {
-    throw new ProviderError('invalid_response')
-  }
-  return envelope.result
-}
-
-function timestamp(value: unknown) {
-  if (typeof value !== 'string' || /[1-9]/.test((/\.(\d+)(?:Z|[+-])/.exec(value)?.[1] ?? '').slice(3))) return null
-  try {
-    const normalized = instant(value)
-    // Preserve lexicographic ordering and lossless round-tripping for displayed UTC timestamps.
-    return normalized.length === 24 ? normalized : null
-  } catch (cause) {
-    if (cause instanceof ProviderError && cause.code === 'invalid_response') return null
-    throw cause
-  }
-}
-
-function usageSubscription(value: unknown): UsageSubscription {
-  const row = object(value)
-  const {id} = row
-  const anchor = timestamp(row.billing_cycle_anchor_timestamp)
-  const start = timestamp(row.start_timestamp)
-  const end = timestamp(row.end_timestamp)
-  if (typeof id !== 'string' || !isCloudflareSubscriptionId(id) || !anchor || !start ||
-      (row.end_timestamp !== undefined && !end) || (end && end <= start)) {
-    throw new ProviderError('invalid_response')
-  }
-  return {id,anchor,start,end}
-}
-
-function usageInfo(value: unknown) {
-  const {covered,subscriptions} = object(result(value))
-  if (typeof covered !== 'boolean' || !Array.isArray(subscriptions)) throw new ProviderError('invalid_response')
-  const rows = subscriptions.map(usageSubscription)
-  if (new Set(rows.map(row => row.id)).size !== rows.length) throw new ProviderError('invalid_response')
-  return {covered,subscriptions:rows}
 }
 
 function chargeWindow(row: Record<string,unknown>, subscription: UsageSubscription): ChargeWindow | null {
@@ -194,7 +147,7 @@ export async function readCloudflareR2BillingReview(manifest: Manifest, credenti
   if (!Number.isFinite(now.getTime())) throw new ProviderError('invalid_timestamp')
   const asOf = instant(now.toISOString(),true)
   const account = cloudflareCredentials(credentials)
-  const info = usageInfo(await createProviderHttp(manifest,usageInfoEndpoint,account,fetcher).get())
+  const info = cloudflareUsageInfo(await createProviderHttp(manifest,cloudflareUsageInfoEndpoint,account,fetcher).get())
   const empty = (state: CloudflareR2BillingReview['state'], subscription?: UsageSubscription): CloudflareR2BillingReview => ({
     state, subscriptionId:subscription?.id ?? null, anchor:subscription?.anchor ?? null,
     periodStart:null, periodEnd:null, meters:meterIds.map(emptyMeter)

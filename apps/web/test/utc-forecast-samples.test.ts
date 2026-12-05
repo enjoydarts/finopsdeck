@@ -90,6 +90,8 @@ test('UTC writes enforce generation, atomic proof, first capture and open-day cl
   sql.exec("CREATE TABLE connections(id TEXT PRIMARY KEY,provider_id TEXT,generation INTEGER,status TEXT); INSERT INTO connections VALUES('c','github',1,'connected')");
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0122_utc_forecast_samples.sql',import.meta.url),'utf8'));
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0123_mature_utc_forecast_samples.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0070_cloudflare_daily_billing_receipts.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0136_cloudflare_billing_subscription_scope.sql',import.meta.url),'utf8'));
   const db={prepare(query:string){return {bind(...args:SQLInputValue[]){const statement=sql.prepare(query);return {
     all:()=>({results:statement.all(...args)}),run:()=>statement.run(...args)
   };}};}} as unknown as D1Database;

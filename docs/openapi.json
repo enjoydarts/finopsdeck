@@ -7069,6 +7069,15 @@
             },
             "maxItems": 256,
             "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
+          },
+          "subscriptionScopeUnavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "description": "Original currencies with unconfirmed subscription coverage or a changing subscription set in the reporting month."
           }
         },
         "additionalProperties": false

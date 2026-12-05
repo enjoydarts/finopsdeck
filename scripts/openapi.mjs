@@ -215,7 +215,9 @@ const cloudflareForecastFields = {
   misalignedCurrencies: { ...array(currency), description: 'Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code.' }
 };
 const cloudflareForecastCoverage = object({
-  ...cloudflareForecastFields,lastMonthBacktests:utcBacktestField(256)
+  ...cloudflareForecastFields,lastMonthBacktests:utcBacktestField(256),
+  subscriptionScopeUnavailableCurrencies:{ ...array(currency),
+    description: 'Original currencies with unconfirmed subscription coverage or a changing subscription set in the reporting month.' }
 },Object.keys(cloudflareForecastFields));
 const githubForecastFields = {
   ...reportedForecastCoverage('The expected range includes every completed UTC date, through yesterday.').properties,

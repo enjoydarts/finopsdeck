@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -115,6 +115,9 @@ const other = {id:'cf100000-0000-4000-8000-000000000002',label:'Untracked Cloudf
 const budgetOnly = {id:'cf100000-0000-4000-8000-000000000003',label:'Cloudflare budget fixture',
   accountId:'9'.repeat(32),apiKey:'fixture-cloudflare-budget'};
 const budgetDay = '2026-12-16';
+const subscriptionIds = Object.fromEntries([selected,other,budgetOnly].map(({accountId}) =>
+  [accountId,'fixture-paygo-'+accountId.slice(0,8)]));
+const selectedScope = createHash('sha256').update(JSON.stringify(['cloudflare',subscriptionIds[selected.accountId]])).digest('hex');
 
 function workerFixture(entrypoint) {
   return `
@@ -153,6 +156,7 @@ function workerFixture(entrypoint) {
     export default {...worker,fetch:clocked('fetch'),queue:clocked('queue'),scheduled:clocked('scheduled')};
 
     const accounts = new Map(${JSON.stringify([selected,other,budgetOnly].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
+    const subscriptionIds = ${JSON.stringify(subscriptionIds)};
     const dailyCharges = ${JSON.stringify(datedCharges)};
     const dailyZoneTags = ${JSON.stringify(datedZoneTags)};
     const zoneHistoryCharges = ${JSON.stringify(zoneHistoryCharges)};
@@ -189,6 +193,12 @@ function workerFixture(entrypoint) {
         await recordRequest(accountId,'r2-storage');
         return Response.json({success:true,errors:[],result:{}});
       }
+      if (request.method === 'GET' && url.pathname === '/client/v4/accounts/'+accountId+'/billable-usage/info' && !url.search) {
+        await recordRequest(accountId,'billing-info');
+        return Response.json({success:true,errors:[],result:{covered:true,subscriptions:[{
+          id:subscriptionIds[accountId],billing_cycle_anchor_timestamp:'2026-01-01T00:00:00Z',start_timestamp:'2026-01-01T00:00:00Z'
+        }]}});
+      }
       if (request.method !== 'GET' || url.pathname !== '/client/v4/accounts/'+accountId+'/billable-usage') {
         throw new Error('Unexpected Cloudflare billing path');
       }
@@ -202,7 +212,7 @@ function workerFixture(entrypoint) {
         const r2Mode = await fixtureBindings.getStore().prepare('SELECT mode FROM fixture_r2_billing').first('mode');
         if (r2Mode && accountId === ${JSON.stringify(selected.accountId)}) {
           const meter = {...rows[0],ServiceFamilyName:'R2',ServiceName:'R2 Standard Class A Operations',
-            SubscriptionId:'fixture-r2-subscription',ConsumedUnit:'requests',ConsumedQuantity:38,BilledCost:0,
+            SubscriptionId:subscriptionIds[accountId],ConsumedUnit:'requests',ConsumedQuantity:38,BilledCost:0,
             ChargePeriodStart:${JSON.stringify(cycleStart)},ChargePeriodEnd:'2026-11-19T00:00:00.000Z'};
           rows.push(meter,{...meter,ServiceName:'R2 Standard Class B Operations',ConsumedQuantity:0});
           if (r2Mode === 'ambiguous') rows.push({...meter,ConsumedUnit:'GB-month'});
@@ -238,7 +248,7 @@ function workerFixture(entrypoint) {
       const rows = charges.map(([service,amount,anchor=${JSON.stringify(cycleStart)},adjustment,zoneTag],index) => {
         const row = {
           BillingAccountId:accountId, BillingCurrency:zoneHistory ? 'CAD' : 'USD', BillingPeriodStart:anchor,
-          ChargeCategory:'Usage', ServiceName:service,
+          SubscriptionId:subscriptionIds[accountId], ChargeCategory:'Usage', ServiceName:service,
           ChargePeriodStart:new RealDate(start).toISOString(), ChargePeriodEnd:new RealDate(end).toISOString(),
           ...(zoneTag ?? dailyZoneTags[date]?.[index])
         };
@@ -314,9 +324,11 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     const payer = await accountKey('cloudflare',selected.accountId);
     const seedReceipt = DB.prepare(`INSERT INTO cloudflare_daily_billing_receipts
       (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)`);
-    await DB.batch(Array.from({length:14},(_,index)=>seedReceipt.bind(selected.id,
+    const seedForecastReceipt = DB.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+      (connection_id,charge_date,observed_at,billing_account_key,charges,subscription_scope) VALUES (?,?,?,?,?,?)`);
+    await DB.batch(Array.from({length:14},(_,index)=>seedForecastReceipt.bind(selected.id,
       '2026-11-' + String(index+7).padStart(2,'0'),'2026-11-21T12:00:00.000Z',payer,
-      JSON.stringify(receiptCharges(baselineCharges)))));
+      JSON.stringify(receiptCharges(baselineCharges)),selectedScope)));
 
     const rules = await browser('/alerts/rules');
     assert.equal(rules.status,200);
@@ -326,7 +338,7 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     await action('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:slackEndpoint,enabled:'on'});
     await action('/alerts/rules?/saveAnomaly',{notify:'on'});
 
-    const readReceipt = (id,date) => DB.prepare(`SELECT billing_account_key AS payer,charges,observed_at AS observedAt
+    const readReceipt = (id,date) => DB.prepare(`SELECT billing_account_key AS payer,charges,observed_at AS observedAt,subscription_scope AS scope
       FROM cloudflare_daily_billing_receipts WHERE connection_id=? AND charge_date=?`).bind(id,date).first();
     const importHistoryDay = async (id,date) => {
       await action('/connections/'+id+'?/history',{from:date,to:date});
@@ -505,17 +517,24 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     };
     const requests = async () => Object.fromEntries((await DB.prepare(`SELECT kind,count(*) AS count FROM fixture_requests
       WHERE account_id=? GROUP BY kind`).bind(selected.accountId).all()).results.map(({kind,count})=>[kind,count]));
-    const normalRequests = ({inventory,analytics,...counts}) =>
-      [inventory ?? 0,analytics ?? 0,counts['snapshot-billing'] ?? 0,counts['dated-billing'] ?? 0];
-    const startCounts = normalRequests(await requests());
-    await DB.batch(Array.from({length:6},(_,index)=>seedReceipt.bind(selected.id,
+    const requestKinds = ['inventory','analytics','snapshot-billing','dated-billing','billing-info'];
+    const startCounts = await requests();
+    const assertRequestCounts = async (snapshots,dated) => {
+      const counts = await requests();
+      for (const kind of requestKinds) {
+        const expected = (kind === 'dated-billing' || kind === 'billing-info') ? dated : snapshots;
+        assert.equal((counts[kind] ?? 0)-(startCounts[kind] ?? 0),expected,kind);
+      }
+    };
+    await DB.batch(Array.from({length:6},(_,index)=>seedForecastReceipt.bind(selected.id,
       '2026-11-'+String(index+1).padStart(2,'0'),'2026-11-08T07:00:00.000Z',payer,
-      JSON.stringify(receiptCharges(baselineCharges)))));
-    const savedForecasts=()=>DB.prepare(`SELECT forecast_date AS date,observed_days AS days,captured_at AS capturedAt
+      JSON.stringify(receiptCharges(baselineCharges)),selectedScope)));
+    const savedForecasts=()=>DB.prepare(`SELECT forecast_date AS date,observed_days AS days,captured_at AS capturedAt,
+        cloudflare_subscription_scope AS scope
       FROM utc_forecast_samples WHERE connection_id=? AND source='cloudflare_metered' ORDER BY forecast_date`).bind(selected.id).all();
 
     await normalSnapshot('2026-11-25T06:00:00.000Z');
-    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+Number(index!==3)));
+    await assertRequestCounts(1,0);
     assert.equal(await readReceipt(selected.id,automaticChargeDay),null);
     assert.equal(await DB.prepare('SELECT count(*) AS count FROM cloudflare_daily_billing_run').first('count'),0);
     assert.deepEqual((await savedForecasts()).results,[],'history imports do not issue forecasts');
@@ -525,9 +544,10 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     });
     const automaticAt = '2026-11-25T06:10:00.000Z';
     await normalSnapshot(automaticAt);
-    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:2)));
+    await assertRequestCounts(2,1);
     const autoReceipt = await readReceipt(selected.id,automaticChargeDay);
     assert.equal(autoReceipt.payer,payer);
+    assert.equal(autoReceipt.scope,selectedScope);
     assert.equal(autoReceipt.observedAt,automaticAt);
     assert.deepEqual(JSON.parse(autoReceipt.charges),receiptCharges(datedCharges[automaticChargeDay]));
     assert.deepEqual(await pending(),[{connection_id:selected.id,pending_day:automaticChargeDay}]);
@@ -538,13 +558,13 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     assert.equal(firstAttempt.charge_date,automaticChargeDay);
     assert.ok(firstAttempt.finished_at);
     assert.equal(firstAttempt.state,'recorded');
-    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt}],
+    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt,scope:selectedScope}],
       'the regular dated receipt issues the first UTC forecast before the day closes');
 
     await normalSnapshot('2026-11-25T06:20:00.000Z');
-    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:3)));
+    await assertRequestCounts(3,1);
     assert.deepEqual(await run(),firstAttempt);
-    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt}]);
+    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt,scope:selectedScope}]);
     await runCron('2026-11-25T06:20:00.000Z');
     const automaticIncidents = await openings(automaticChargeDay);
     assert.deepEqual(automaticIncidents.map(row=>row.metric_id),[r2,workers]);
@@ -563,10 +583,10 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     assert.match(await incidentRow(r2Incident.id),/>Acknowledged<\/span>/);
 
     await normalSnapshot('2026-11-26T05:50:00.000Z');
-    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:4)));
+    await assertRequestCounts(4,1);
     assert.deepEqual(await run(),firstAttempt);
     await normalSnapshot('2026-11-26T06:00:00.000Z');
-    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?2:5)));
+    await assertRequestCounts(5,2);
     assert.equal(await readReceipt(selected.id,failedAutomaticDay),null);
     const failedAttempt = await run();
     assert.equal(failedAttempt.charge_date,failedAutomaticDay);

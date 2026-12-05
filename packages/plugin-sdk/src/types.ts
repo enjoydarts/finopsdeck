@@ -169,6 +169,8 @@ export interface CollectionPage {
   }
   /** Earlier periods from this snapshot, preserved without replacing current readings. */
   readonly historicalObservations?: readonly ProviderObservation[]
+  /** Sorted original subscription IDs represented in the proved historical Cloudflare charge day. */
+  readonly cloudflareBillingSubscriptionIds?: readonly string[]
   /** A Cloudflare billing receipt prevents using older quantities for these exact daily meters. */
   readonly cloudflareDailyMeterBlock?: {
     readonly reportedDate: string

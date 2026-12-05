@@ -8,6 +8,7 @@ import {
   cloudflareWorkersBillingAllowance, isCloudflareDbMeter,
   type DatedBillingReading
 } from './billing-meters.ts'
+import {preciseInstant, submillisecondDigits, type HistoricalSubscriptionScope} from './usage-subscriptions.ts'
 
 export const cloudflareBillingEndpoint: Endpoint = {
   auth:'bearer',
@@ -170,28 +171,12 @@ function billableRows(value: unknown) {
   return payload.result.map(object)
 }
 
-function submillisecondDigits(value: unknown) {
-  return typeof value === 'string' ? (/\.(\d+)(?:Z|[+-])/.exec(value)?.[1] ?? '').slice(3) : ''
-}
-
 function optionalInstant(value: unknown) {
   return value == null ? undefined : instant(value)
 }
 
 function millisecondInstant(precise: string | undefined) {
   return precise ? precise.slice(0,-7) + 'Z' : undefined
-}
-
-// The SDK's stored timestamps have millisecond resolution. Compare the original
-// nanoseconds so a fractionally open interval cannot become a full UTC day.
-function preciseInstant(value: unknown): string | undefined {
-  if (value == null) return
-  try {
-    return instant(value).slice(0,-1) + submillisecondDigits(value).padEnd(6,'0') + 'Z'
-  } catch (cause) {
-    if (cause instanceof ProviderError) return
-    throw cause
-  }
 }
 
 function costEvidence(group: readonly Charge[], accountId: string) {
@@ -258,11 +243,16 @@ function dailyMeterBlock(periodStart: string, metricIds: readonly string[]): Col
   if (metricIds.length) return {reportedDate:periodStart.slice(0,10),metricIds}
 }
 
-export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): CollectionPage {
+export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext,
+  scope: HistoricalSubscriptionScope): CollectionPage {
   const window = previousUtcDay(ctx.asOf)
   const dayStart = window.periodStart.slice(0,-1) + '000000Z'
   const dayEnd = window.periodEnd.slice(0,-1) + '000000Z'
   const charges: Charge[] = []
+  const representedSubscriptions = new Set<string>()
+  const impliedSubscription = scope.wholeDay && scope.ids.size === 1 ? scope.ids.values().next().value : undefined
+  const expected = (id:unknown): id is string => typeof id === 'string' && scope.ids.has(id)
+  let subscriptionConflict = !scope.wholeDay
   const dbBlockers = new Map<string,boolean>()
   // An unidentifiable currency means every represented currency may be incomplete.
   const uncertainCurrencies = new Map<string | undefined,Set<Family | undefined>>()
@@ -271,14 +261,24 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
     const start = preciseInstant(row.ChargePeriodStart)
     const end = preciseInstant(row.ChargePeriodEnd)
     if (start === dayStart && end === dayEnd) {
-      const parsed = charge(row,accountId,ctx.asOf)
-      if (parsed) charges.push({...parsed,zone:billingZone(row)})
+      const subscriptionId = row.SubscriptionId === undefined ? impliedSubscription : row.SubscriptionId
+      if (!expected(subscriptionId)) subscriptionConflict = true
+      // The implicit and explicit forms of the same subscription must share a charge identity.
+      const parsed = charge(impliedSubscription && row.SubscriptionId === undefined ? {...row,SubscriptionId:impliedSubscription} : row,accountId,ctx.asOf)
+      if (parsed) {
+        // An unusable charge cannot establish coverage for its subscription in another currency or product.
+        if (expected(subscriptionId) && parsed.identifiedBilledUsage && parsed.periodStart && parsed.periodStart <= window.periodStart) {
+          representedSubscriptions.add(subscriptionId)
+        }
+        charges.push({...parsed,zone:billingZone(row)})
+      }
       continue
     }
     const inverted = start !== undefined && end !== undefined && start >= end
     if (!inverted && ((start !== undefined && start >= dayEnd) || (end !== undefined && end <= dayStart))) continue
     const anchor = preciseInstant(row.BillingPeriodStart)
     if (!start && !end && anchor !== undefined && anchor >= dayEnd) continue
+    if (row.SubscriptionId !== undefined && !expected(row.SubscriptionId)) subscriptionConflict = true
     const reading = cloudflareBillingMeter(row)
     // A same-meter charge that could overlap this day blocks an independent daily usage proof.
     if (reading && isCloudflareDbMeter(reading.meter) && matchesBillingScope(row,accountId)) {
@@ -298,13 +298,22 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
       malformed = true
     }
   }
-  const usage = cloudflareDailyDbMeters(billingReadings(charges),ctx,dbBlockers)
+  const scopeProved = !subscriptionConflict && scope.ids.size > 0 && representedSubscriptions.size === scope.ids.size
+  const readings = billingReadings(charges)
+  if (!scopeProved) {
+    uncertainCurrencies.set(undefined,new Set([undefined]))
+    for (const {meter,accountIdentified} of readings) {
+      if (isCloudflareDbMeter(meter) && accountIdentified) dbBlockers.set(meter.meteredKey,true)
+    }
+  }
+  const usage = cloudflareDailyDbMeters(readings,ctx,dbBlockers)
   const cloudflareDailyMeterBlock = dailyMeterBlock(window.periodStart,usage.blockedMetricIds)
   const error = malformed && !charges.length ? 'invalid_response' : undefined
   if (error && !cloudflareDailyMeterBlock) throw new ProviderError(error)
   const costs = dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies)
   return {
     observations:[...costs.observations,...usage.observations],
+    ...(scopeProved && {cloudflareBillingSubscriptionIds:[...scope.ids].sort()}),
     ...(costs.omissions.length && {cloudflareBillingOmissions:{billingAccountId:accountId.toLowerCase(),charges:costs.omissions}}),
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),...(error && {error})
   }

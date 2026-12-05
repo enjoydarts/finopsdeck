@@ -26,6 +26,16 @@ const slack = 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repe
 
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 
+const cloudflareFixtureSubscription = 'fixture-subscription';
+function cloudflareBillableUsageInfo(url: URL, init: RequestInit | undefined, accountId: string, start: string) {
+  assert.equal(url.href,`https://api.cloudflare.com/client/v4/accounts/${accountId}/billable-usage/info`);
+  assert.equal(init?.method,'GET');
+  assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture');
+  return Response.json({success:true,errors:[],result:{covered:true,subscriptions:[{
+    id:cloudflareFixtureSubscription,start_timestamp:start,billing_cycle_anchor_timestamp:start
+  }]}});
+}
+
 async function fixture(provider: string, credentials: Record<string, string> = { apiKey: 'fixture' }) {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of readdirSync(migrations).filter((file) => file.endsWith('.sql')).sort()) {
@@ -475,9 +485,15 @@ test('Cloudflare R2 storage and transfer observations stay separate from account
       return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[]}]}}});
     }
     if (url.pathname.endsWith('/d1/database')) { paths.push('inventory'); return Response.json(d1List(1,0,[])); }
+    const anchor = '2026-12-01T00:00:00.000Z';
+    if (url.pathname.endsWith('/billable-usage/info')) {
+      paths.push('billing-info');
+      return cloudflareBillableUsageInfo(url,init,accountId,anchor);
+    }
+    assert.ok(url.pathname.endsWith('/billable-usage'));
     paths.push('billing');
     return Response.json({success:true,errors:[],result:[{BillingAccountId:accountId,BillingCurrency:'USD',
-      ChargeCategory:'Usage',BillingPeriodStart:'2026-12-01T00:00:00.000Z',ChargePeriodStart:start,ChargePeriodEnd:end,
+      ChargeCategory:'Usage',SubscriptionId:cloudflareFixtureSubscription,BillingPeriodStart:anchor,ChargePeriodStart:start,ChargePeriodEnd:end,
       ServiceFamilyName:'R2',ServiceName:'R2 Storage',BilledCost:0.7,ContractedCost:0.7}]});
   };
   const metricId = 'cloudflare.r2_bandwidth_analytics_upload_bytes';
@@ -516,12 +532,12 @@ test('Cloudflare R2 storage and transfer observations stay separate from account
     assert.equal(await queueBackfill(db,'c',range),true);
     paths.length = 0;
     await collect('2026-12-04T13:50:00.000Z',fetchSnapshot('throttled'),undefined,'2026-12-04T13:50:02.000Z',date);
-    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing']);
+    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing','billing-info']);
     assert.deepEqual(all('SELECT next_date,status,last_error FROM connection_backfills'),
       [{next_date:date,status:'pending',last_error:'rate_limited'}]);
     paths.length = 0;
     await collect('2026-12-04T14:00:00.000Z',fetchSnapshot(),undefined,'2026-12-04T14:00:02.000Z',date);
-    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing']);
+    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing','billing-info']);
     assert.deepEqual(all('SELECT status,last_error FROM connection_backfills'),[{status:'completed',last_error:null}]);
     assert.deepEqual((await queryMetrics(db,{connectionId:'c',metricId,history:true,limit:10}))
       .map(row=>[row.reportedDate,row.value]),[[date,'204800'],['2026-12-03','102400']]);
@@ -548,12 +564,18 @@ test('history imports spend queue budget and populate reporting days without rep
     assert.equal(await queueBackfill(db,'c',range),true);
     assert.equal(await enqueueConnection(env,'c'),'queued');
     assert.equal((queued[0] as {historyDate:string}).historyDate,day);
+    const billingReads:string[] = [];
     globalThis.fetch = async (input,init) => {
       const url = new URL(String(input));
+      if (url.pathname.endsWith('/billable-usage/info')) {
+        billingReads.push('info');
+        return cloudflareBillableUsageInfo(url,init,accountId,from);
+      }
       if (url.pathname.endsWith('/billable-usage')) {
+        billingReads.push('usage');
         assert.equal(url.searchParams.get('to'),to.slice(0,10));
         return Response.json({success:true,errors:[],result:[{
-          BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:from,ChargeCategory:'Usage',
+          BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:from,ChargeCategory:'Usage',SubscriptionId:cloudflareFixtureSubscription,
           ServiceName:'D1',ServiceFamilyName:'D1',ChargePeriodStart:from,ChargePeriodEnd:to,BilledCost:0.125
         }]});
       }
@@ -570,6 +592,7 @@ test('history imports spend queue budget and populate reporting days without rep
       }]}}});
     };
     await runCollection(env,queued[0]);
+    assert.deepEqual(billingReads,['info','usage']);
     assert.equal((await getBackfill(db,'c'))?.status,'completed');
     assert.deepEqual(all('SELECT * FROM metric_current'),before);
     const archived = await queryMetrics(db,{window:{from,to},reportingWindow:true,history:true,limit:10});
@@ -1714,19 +1737,24 @@ test('Cloudflare dated billing history reconciles a saved budget, hysteresis and
     const end = new Date(Date.parse(start) + 86_400_000).toISOString();
     sqlite.prepare("INSERT OR REPLACE INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c',?,?,'pending')")
       .run(date,date);
-    let billingReads = 0;
-    await collect(at,(input:string) => {
-      const path = new URL(input).pathname;
-      if (path.endsWith('/graphql')) {
+    const billingReads:string[] = [];
+    await collect(at,(input:RequestInfo | URL,init?:RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/graphql')) {
         return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[],bandwidth:[]}]}}});
       }
-      assert.ok(path.endsWith('/billable-usage'));
-      billingReads++;
+      if (url.pathname.endsWith('/billable-usage/info')) {
+        billingReads.push('info');
+        return cloudflareBillableUsageInfo(url,init,accountId,anchor);
+      }
+      assert.ok(url.pathname.endsWith('/billable-usage'));
+      assert.equal(url.searchParams.get('to'),end.slice(0,10));
+      billingReads.push('usage');
       const result = amount === null ? [] : [{BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:anchor,
-        ChargeCategory:'Usage',ChargePeriodStart:start,ChargePeriodEnd:end,BilledCost:amount,ServiceName:'Workers'}];
+        ChargeCategory:'Usage',SubscriptionId:cloudflareFixtureSubscription,ChargePeriodStart:start,ChargePeriodEnd:end,BilledCost:amount,ServiceName:'Workers'}];
       return Response.json({success:true,errors:[],result});
     },undefined,at,date);
-    assert.equal(billingReads,1);
+    assert.deepEqual(billingReads,['info','usage']);
   }
   const history = () => all("SELECT amount,resolved_at FROM threshold_alerts WHERE kind='budget_threshold'");
   const cache = () => all('SELECT amount,point_value,point_period_end FROM budget_observations');
@@ -1755,7 +1783,7 @@ test('Cloudflare dated billing history reconciles a saved budget, hysteresis and
   assert.deepEqual(all('SELECT cloudflare_daily_billing_enabled FROM cost_anomaly_notification_settings'),[{cloudflare_daily_billing_enabled:0}]);
 });
 
-test('Cloudflare automatic billing reconciles product and account rules from the one opted-in dated read', async t => {
+test('Cloudflare automatic billing reconciles product and account rules from one opted-in dated attempt', async t => {
   const observedAt = '2026-12-02T10:00:00.000Z';
   t.mock.method(Date,'now',()=>Date.parse(observedAt));
   const accountId = 'b'.repeat(32);
@@ -1766,24 +1794,30 @@ test('Cloudflare automatic billing reconciles product and account rules from the
       ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','7',1,'a'),
       ('c','account','cloudflare.daily_workers_billed_usage_cost','USD','account','daily','4',0,'b');
     INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','r','fixture',1)`);
-  let datedBillingReads = 0;
-  await collect(observedAt,(input:string) => {
-    const {pathname,searchParams} = new URL(input);
+  const anchor = '2026-12-01T00:00:00.000Z';
+  const datedBillingReads:string[] = [];
+  await collect(observedAt,(input:RequestInfo | URL,init?:RequestInit) => {
+    const url = new URL(String(input));
+    const {pathname,searchParams} = url;
     if (pathname.endsWith('/graphql')) {
       return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[],bandwidth:[]}]}}});
     }
     if (pathname.endsWith('/d1/database')) return Response.json(d1List(1,0,[]));
     if (pathname.endsWith('/r2/metrics')) return Response.json({success:true,errors:[],result:{}});
+    if (pathname.endsWith('/billable-usage/info')) {
+      datedBillingReads.push('info');
+      return cloudflareBillableUsageInfo(url,init,accountId,anchor);
+    }
     assert.ok(pathname.endsWith('/billable-usage'));
     if (!searchParams.has('from')) return Response.json({success:true,errors:[],result:[]});
-    datedBillingReads++;
-    const common = {BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:'2026-12-01T00:00:00.000Z',
-      ChargeCategory:'Usage',ChargePeriodStart:'2026-12-01T00:00:00.000Z',ChargePeriodEnd:'2026-12-02T00:00:00.000Z'};
+    datedBillingReads.push('usage');
+    const common = {BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:anchor,
+      ChargeCategory:'Usage',SubscriptionId:cloudflareFixtureSubscription,ChargePeriodStart:anchor,ChargePeriodEnd:'2026-12-02T00:00:00.000Z'};
     return Response.json({success:true,errors:[],result:[
       {...common,ServiceName:'Workers',BilledCost:'4'}, {...common,ServiceName:'D1',BilledCost:'3'}
     ]});
   });
-  assert.equal(datedBillingReads,1);
+  assert.deepEqual(datedBillingReads,['info','usage']);
   assert.deepEqual(all('SELECT state FROM cloudflare_daily_billing_run'),[{state:'recorded'}]);
   assert.deepEqual(all("SELECT metric_id,amount FROM threshold_alerts WHERE kind='budget_threshold' ORDER BY metric_id"),[
     {metric_id:'cloudflare.daily_billed_usage_cost',amount:'7'},{metric_id:'cloudflare.daily_workers_billed_usage_cost',amount:'4'}
