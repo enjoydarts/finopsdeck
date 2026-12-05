@@ -217,6 +217,68 @@ test('Overview links the selected OpenAI incident to its original cost review da
   assert.equal((await f.load()).items.filter(item=>item.category==='anomaly').length,0);
 });
 
+test('Overview links only the selected active Vercel incident to its Pacific billing evidence and incident row', async () => {
+  using f = fixture();
+  const selected = '10000000-0000-4000-8000-000000000010';
+  const other = '10000000-0000-4000-8000-000000000011';
+  const incidentId = '10000000-0000-4000-8000-000000000012';
+  for (const id of [selected,other]) f.connect(id,{providerId:'vercel'});
+  f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET vercel_connection_id=? WHERE id=1').run(selected);
+  const put = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES (?,?,'vercel.daily_billed_cost','USD','2026-01-26',?,?,'8.75','2026-01-26')`);
+  const opening = JSON.stringify({kind:'spike',expected:'8.75',observed:'90.01'});
+  put.run(incidentId,selected,observedAt,opening);
+  put.run('unselected-vercel',other,observedAt,opening);
+  const anomalies = async () => (await f.load()).items.filter(({category}) => category === 'anomaly');
+  assert.deepEqual(await anomalies(),[{
+    id:'anomaly:' + incidentId,category:'anomaly',severity:'warning',label:selected,providerId:'vercel',
+    href:'/costs?vercelAnomaly=1&vercelConnection=' + selected + '&vercelDate=2026-01-26#vercel-cost-anomaly-title',
+    incidentHref:'/costs?incident=' + incidentId + '#cost-anomaly-' + incidentId,
+    at:'2026-01-26',atKind:'date',metricId:'vercel.daily_billed_cost',
+    amount:{value:'90.01',currency:'USD',unit:'money'},limit:{value:'8.75',currency:'USD',unit:'money'}
+  }]);
+
+  f.sqlite.prepare("UPDATE connections SET status='paused' WHERE id=?").run(selected);
+  assert.deepEqual(await anomalies(),[]);
+  f.sqlite.prepare("UPDATE connections SET status='connected' WHERE id=?").run(selected);
+  f.sqlite.prepare('UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id=?').run(observedAt,incidentId);
+  assert.deepEqual(await anomalies(),[]);
+});
+
+test('Overview follows a verified Vercel payer across credentials and retains the opening links', async () => {
+  using f = fixture();
+  const original = '10000000-0000-4000-8000-000000000013';
+  const replacement = '10000000-0000-4000-8000-000000000014';
+  const incidentId = '10000000-0000-4000-8000-000000000015';
+  const payer = 'a'.repeat(64);
+  f.connect(original,{providerId:'vercel',label:'Original connection',status:'paused'});
+  f.connect(replacement,{providerId:'vercel',label:'Replacement connection'});
+  f.sqlite.prepare('UPDATE connections SET generation=1 WHERE id=?').run(replacement);
+  f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET vercel_connection_id=? WHERE id=1').run(replacement);
+  const put = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,?,'vercel.daily_billed_cost','USD',?,?,?,'8.75',?,?)`);
+  const assessment = JSON.stringify({kind:'spike',expected:'8.75',observed:'90.01'});
+  put.run(incidentId,original,'2026-01-26','2026-01-27T10:00:00.000Z',assessment,'2026-01-26',payer);
+  put.run('unrelated-payer',replacement,'2026-01-27',observedAt,assessment,'2026-01-27','b'.repeat(64));
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_progress
+    (connection_id,metric_id,currency,last_assessed_day,last_assessed_generation,last_assessed_billing_account_key)
+    VALUES (?,'vercel.daily_billed_cost','USD','2026-01-27',0,?)`).run(replacement,payer);
+  const anomalies = async () => (await f.load()).items.filter(({category}) => category === 'anomaly');
+  assert.deepEqual(await anomalies(),[],'a stale assessment cannot prove which payer is currently monitored');
+
+  f.sqlite.prepare('UPDATE cost_anomaly_progress SET last_assessed_generation=1 WHERE connection_id=?').run(replacement);
+  assert.deepEqual((await anomalies()).map(({id,label,href,incidentHref}) => [id,label,href,incidentHref]),[[
+    'anomaly:' + incidentId,'Original connection',
+    '/costs?vercelAnomaly=1&vercelConnection=' + original + '&vercelDate=2026-01-26#vercel-cost-anomaly-title',
+    '/costs?incident=' + incidentId + '#cost-anomaly-' + incidentId
+  ]]);
+
+  f.sqlite.prepare('UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id=?').run(observedAt,incidentId);
+  assert.deepEqual(await anomalies(),[],'an unrelated payer cannot take the acknowledged incident’s place');
+});
+
 test('OpenRouter account anomalies link to saved Activity evidence for the opening day', async () => {
   using f = fixture();
   f.connect('router',{providerId:'openrouter'});

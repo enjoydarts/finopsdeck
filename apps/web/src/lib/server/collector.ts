@@ -34,6 +34,7 @@ import { githubCostProductReceiptWrites } from './github-cost-product-receipts.t
 import { githubPersonalCostAnomalyPendingWrites, isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
 import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
+import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, vercelCostAnomalyPendingWrites } from './vercel-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
@@ -233,6 +234,10 @@ export async function runScheduler(env: Env): Promise<void> {
         const report = await loadAssessment(env.DB,pending,scheduledAt);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,githubEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'vercel') {
+        const report = await loadVercelCostIncidentAssessment(env.DB,pending,scheduledAt);
+        if (report?.account) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,vercelEvidence:report});
+        else if (report) await discardVercelCostAnomalyPending(env.DB,pending,report.proof);
       } else if (pending.provider === 'openai') {
         const report = await loadOpenAICostIncidentAssessment(env.DB,pending,scheduledAt);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,openAIEvidence:report});
@@ -835,7 +840,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'github' ? await githubAnomalyWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'vercel' ? [
-      ...vercelDailyChargeProvenanceWrites(DB,job,page,records),...await vercelBillingDayMarkerWrites(DB,job,page)
+      ...vercelDailyChargeProvenanceWrites(DB,job,page,records),...await vercelBillingDayMarkerWrites(DB,job,page),
+      ...(!target.cursor && !error && !page.nextCursor ? vercelCostAnomalyPendingWrites(DB,job,records,page) : [])
     ] : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),

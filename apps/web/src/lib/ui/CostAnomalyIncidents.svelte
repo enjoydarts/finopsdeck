@@ -1,7 +1,8 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
-  import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
+  import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
+    vercelAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
@@ -37,6 +38,7 @@
     if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay,
       incident.scopeKind === 'service' ? incident.resourceId ?? undefined : undefined);
     if (incident.provider === 'openai') return openAIAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
+    if (incident.provider === 'vercel') return vercelAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
         cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay
@@ -80,6 +82,7 @@
           {@const resourceLabel = incident.resourceLabel ?? incident.resourceId}
           {@const openrouterGroup = incident.provider === 'openrouter' && incident.scopeKind !== 'account'}
           {@const reportingTimeZone = incident.provider === 'moonshot' ? moonshotReportingTimeZone
+            : incident.provider === 'vercel' ? 'America/Los_Angeles'
             : incident.provider === 'github' || incident.provider === 'openai' || openrouterGroup ? 'UTC' : null}
           <tr id={'cost-anomaly-' + incident.id}>
             <td>

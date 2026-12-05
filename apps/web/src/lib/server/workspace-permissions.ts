@@ -26,7 +26,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/alerts',page('viewer',adminActions('resolve'))],
   ['/(admin)/alerts/channels',page('admin',adminActions('saveScheduledReport','save','test','remove'))],
   ['/(admin)/alerts/rules',page('admin',adminActions('saveGitHubAnomaly','saveMoonshotAnomaly','saveOpenAIAnomaly','saveOpenRouterAnomaly',
-    'saveCloudflareAnomaly','saveAnomaly','saveAnomalyThreshold','removeAnomalyThreshold','save','remove','saveQuota','saveBudget','removeBudget'))],
+    'saveCloudflareAnomaly','saveVercelAnomaly','saveAnomaly','saveAnomalyThreshold','removeAnomalyThreshold','save','remove','saveQuota','saveBudget','removeBudget'))],
   ['/(admin)/connections',page('viewer',{...adminActions('connect','collect','disconnect','pause','resume'),oauth:'owner'})],
   ['/(admin)/connections/[id]',page('viewer',adminActions('replaceGitHubPersonal','replaceAnthropic','history','cancelHistory'))],
   ['/(admin)/connections/[id]/github-repositories',page('admin',adminActions('read'))],

@@ -14,7 +14,10 @@
   } = $props();
 
   const calendarTimeZone = 'UTC';
-  const moonshotReportingTimeZone = 'Asia/Shanghai';
+  const anomalyReportingTimeZones: Partial<Record<string, string>> = {
+    moonshot: 'Asia/Shanghai',
+    vercel: 'America/Los_Angeles'
+  };
   const headings = {
     collection: 'alerts.connectionFailed',
     stale: 'dashboard.attentionStale',
@@ -87,6 +90,8 @@
         {@const dateLabel = dates[item.category]}
         {@const limitLabel = limits[item.category]}
         {@const zone = item.metricId === 'cloudflare.daily_zone_billed_usage_cost'}
+        {@const reportingTimeZone = item.category === 'anomaly' && item.providerId
+          ? anomalyReportingTimeZones[item.providerId] ?? calendarTimeZone : calendarTimeZone}
         <li data-attention-id={item.id} data-attention-category={item.category} data-attention-severity={item.severity}>
           <div class="attention-evidence">
             <div class="attention-heading">
@@ -137,20 +142,29 @@
               <p class="table-secondary">
                 {#if dateLabel}{t(locale, dateLabel)} · {/if}
                 {#if item.atKind === 'date'}
-                  <time datetime={item.at}>{formatCalendarDate(locale, item.at)}</time> · {item.category === 'anomaly' && item.providerId === 'moonshot' ? moonshotReportingTimeZone : calendarTimeZone}
+                  <time datetime={item.at}>{formatCalendarDate(locale, item.at)}</time> · {reportingTimeZone}
                 {:else}
                   <time datetime={item.at}>{formatDateTime(locale, timeZone, item.at)}</time>
                 {/if}
               </p>
             {/if}
           </div>
-          <a class="button button-secondary button-compact" href={item.href}
-            data-sveltekit-preload-data={item.category === 'anomaly' &&
-              (item.providerId === 'openrouter' || item.providerId === 'moonshot' || item.providerId === 'github') ? 'false' : undefined}
-            id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
-            aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>
-            {t(locale, actions[item.category])}
-          </a>
+          <div class="flex flex-wrap items-center gap-2">
+            <a class="button button-secondary button-compact" href={item.href}
+              data-sveltekit-preload-data={item.category === 'anomaly' &&
+                (item.providerId === 'openrouter' || item.providerId === 'moonshot' || item.providerId === 'github' ||
+                  item.providerId === 'vercel') ? 'false' : undefined}
+              id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
+              aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>
+              {t(locale, actions[item.category])}
+            </a>
+            {#if item.incidentHref}
+              <a class="button button-secondary button-compact" href={item.incidentHref}
+                id={'attention-incident-' + index} aria-labelledby={'attention-incident-' + index + ' attention-subject-' + index}>
+                {t(locale, 'anomaly.viewIncident')}
+              </a>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>

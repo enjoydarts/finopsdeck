@@ -31,7 +31,7 @@ export function activeVercelTeamObservation(alias = 'm') {
       AND changed.charge_period_end = ${alias}.period_end AND changed.observed_at >= ${alias}.observed_at))`;
 }
 
-export function activeVercelTeamLedgerDay(asOf?: '?', alias = 'm') {
+export function activeVercelTeamLedgerDay(asOf?: string, alias = 'm') {
   return `(${alias}.metric_id <> '${vercelBilledMetric}' OR ${alias}.source_ref <> '${vercelChargeDocs}' OR NOT EXISTS (
     SELECT 1 FROM cost_records changed WHERE ${vercelBillingDayMarker('changed')}
       AND changed.billing_account_key = ${alias}.billing_account_key
@@ -39,7 +39,7 @@ export function activeVercelTeamLedgerDay(asOf?: '?', alias = 'm') {
         CASE WHEN json_valid(${alias}.source_record_key) THEN json_extract(${alias}.source_record_key,'$[1]') END)
       AND changed.charge_period_start = ${alias}.charge_period_start
       AND changed.charge_period_end = ${alias}.charge_period_end AND changed.observed_at >= ${alias}.observed_at
-      ${asOf ? 'AND changed.observed_at <= ?' : ''}))`;
+      ${asOf ? `AND changed.observed_at <= ${asOf}` : ''}))`;
 }
 
 export async function vercelBillingDayMarkerWrites(db: D1Database, job: CollectionJob, page: CollectionPage) {

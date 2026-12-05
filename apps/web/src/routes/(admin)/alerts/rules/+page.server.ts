@@ -4,9 +4,10 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
-  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, setCloudflareCostAnomalyConnection,
+  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
+  setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
-  setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
+  setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection, setVercelCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
 import { providerConnections } from '$lib/server/data';
 import type { Actions, PageServerLoad } from './$types';
@@ -19,13 +20,14 @@ export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
     openrouter, openrouterConnections, moonshotConnectionId, moonshotConnections,
-    github, openai] = await Promise.all([
+    github, openai, vercelConnectionId, vercelConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalySettings(DB), providerConnections(DB, 'openrouter'),
     getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
-    getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB)
+    getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB),
+    getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel')
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
@@ -43,11 +45,23 @@ export const load: PageServerLoad = async ({ locals }) => {
     githubChoices: github.choices,
     openaiConnectionId: openai.connectionId,
     openaiChoices: openai.choices,
+    vercelConnectionId,
+    vercelChoices: vercelConnections.map(({ id, label, status }) => ({ id, label, status })),
     decimalMark: decimalMark(locals.locale)
   };
 };
 
 export const actions: Actions = {
+  saveVercelAnomaly: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [submitted, ...duplicates] = form.getAll('vercelConnection');
+    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    if (duplicates.length || !selection.success ||
+      !await setVercelCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      return fail(400, { error: 'alertRules.vercelAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
+  },
   saveOpenAIAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('openAIConnectionId');

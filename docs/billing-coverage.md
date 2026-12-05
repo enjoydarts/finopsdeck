@@ -50,6 +50,8 @@ Verified GitHub App organization usage follows the immutable payer across login 
 
 Under **Costs → Vercel daily cost anomalies**, choose one saved billing connection and a completed Pacific date. The USD baseline uses only dates with confirmed usage charges. A day with purchase, tax, a correction, or an unidentified charge type remains visible on the provider billing dashboard and is excluded from anomaly calculations. Import the selected date and its lookback through the connection's history form to classify older stored amounts. [Vercel anomaly evidence](audits/vercel.md#pacific-daily-usage-cost-anomalies)
 
+Under **Alerts → Alert rules → Daily cost anomalies**, choose one Vercel billing connection for automatic monitoring. The regular collection can nominate the latest closed Pacific usage day for the existing scheduled evaluator. An opening notice from Slack or Discord includes the Pacific date and links to the underlying evidence. A payer's date is assessed once across duplicate credentials, and recovery needs two consecutive comparable days below or at the opening baseline. [Vercel anomaly monitoring](audits/vercel.md#automatic-incident-tracking)
+
 ### Uploaded invoices
 
 Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)

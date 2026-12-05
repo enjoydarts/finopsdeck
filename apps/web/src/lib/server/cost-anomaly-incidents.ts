@@ -24,6 +24,9 @@ import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
 import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIAnomalyProofCtes } from './openai-cost-anomaly-tracking.ts';
+import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
+import { vercelAnomalyEligible, vercelAnomalyProof, vercelAnomalyProofCtes } from './vercel-cost-anomaly-tracking.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -39,7 +42,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github' | 'openai';
+  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github' | 'openai' | 'vercel';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -240,7 +243,7 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
       p.pending_source_record_key AS sourceRecordKey,p.pending_billing_account_key AS billingAccountKey,
       p.pending_reported_cost AS reportedCost
     FROM cost_anomaly_progress p JOIN connections c ON c.id = p.connection_id AND c.generation = p.pending_generation
-    WHERE p.pending_day IN (?1,?2,?5,?6) AND p.pending_token IS NOT NULL AND (
+    WHERE p.pending_day IN (?1,?2,?5,?6,?7) AND p.pending_token IS NOT NULL AND (
       (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND p.pending_day=?1 AND ${eligibleConnection})
       OR (p.metric_id='oci.daily_cost' AND p.pending_day=?2 AND p.pending_at<=?3 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
         AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})
@@ -248,11 +251,12 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
       OR (p.metric_id='${openRouterActivityMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${openRouterAnomalyEligible})
       OR (p.metric_id='${moonshotDailyCharge}' AND p.pending_day=?5 AND p.pending_at<=?3 AND ${moonshotAnomalyEligible})
       OR (p.metric_id='${githubPersonalMeteredMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${githubPersonalAnomalyEligible})
-      OR (p.metric_id='${openAIAnomalyMetric}' AND p.pending_day=?6 AND p.pending_at<=?3 AND ${openAIAnomalyEligible})))
+      OR (p.metric_id='${openAIAnomalyMetric}' AND p.pending_day=?6 AND p.pending_at<=?3 AND ${openAIAnomalyEligible})
+      OR (p.metric_id='${vercelBilledMetric}' AND p.pending_day=?7 AND p.pending_at<=?3 AND ${vercelAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),checkedAt,Math.floor(now.getTime()/300_000),
-    moonshotDailyPeriod(checkedAt).reportedDate,openAICostAnomalyDate(undefined,now));
+    moonshotDailyPeriod(checkedAt).reportedDate,openAICostAnomalyDate(undefined,now),vercelCostAnomalyDate(undefined,now));
 }
 
 export function nextCostAnomalyPending(db: D1Database, now = new Date()) {
@@ -272,8 +276,9 @@ const incidentFields = `c.provider_id AS provider,i.scope_kind AS scopeKind,i.re
 export function activeCostAnomaly(db: D1Database, connectionId: string): Promise<CostAnomalyIncident | null> {
   return db.prepare(`
     SELECT ${incidentFields} FROM cost_anomaly_incident_items i JOIN connections c ON c.id = i.connection_id
-    WHERE i.connection_id = ? AND i.metric_id = ? AND i.currency = ? AND i.scope_kind = 'account' AND i.resolved_at IS NULL
-  `).bind(connectionId, metricId, currency).first<CostAnomalyIncident>();
+    WHERE i.connection_id = ? AND i.metric_id IN (?,?) AND i.currency = ? AND i.scope_kind = 'account' AND i.resolved_at IS NULL
+    ORDER BY i.opened_at DESC,i.id DESC LIMIT 1
+  `).bind(connectionId, metricId, vercelBilledMetric, currency).first<CostAnomalyIncident>();
 }
 
 interface IncidentCursor { key:string; direction:'before' | 'after' }
@@ -353,6 +358,9 @@ const githubPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_so
 const openAIPendingEvidence = `p.pending_billing_account_key IS NULL AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${openAIAnomalyEligible} AND ${openAIAnomalyProof}`;
 
+const vercelPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
+  AND p.pending_reported_cost=?11 AND ${vercelAnomalyEligible} AND ${vercelAnomalyProof}`;
+
 // Materialize the evidence separately from the write and its triggers. Provider-specific
 // receipt proofs stay out of the existing OCI and Cloudflare dimension query plans.
 function guardPending(evidence: string, extraCtes = ''): string {
@@ -399,28 +407,31 @@ type AccountReceiptProof = {proof:string;previousComparableAmount:string|null};
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence}: {assessedAt:string;
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence,vercelEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
     openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;
     githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
-    openAIEvidence?:AccountReceiptProof}
+    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
   const moonshot = pending.provider === 'moonshot';
   const github = pending.provider === 'github';
   const openai = pending.provider === 'openai';
-  const expectedMetric = openrouter ? openRouterActivityMetric
+  const vercel = pending.provider === 'vercel';
+  const expectedMetric = vercel ? vercelBilledMetric : openrouter ? openRouterActivityMetric
     : moonshot ? moonshotDailyCharge : github ? githubPersonalMeteredMetric
       : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
-  const eligibleDate = openai ? openAICostAnomalyDate(undefined,new Date(assessedEpoch))
+  const eligibleDate = vercel ? vercelCostAnomalyDate(undefined,new Date(assessedEpoch))
+    : openai ? openAICostAnomalyDate(undefined,new Date(assessedEpoch))
     : moonshot ? moonshotDailyPeriod(assessedAt).reportedDate
     : previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0));
-  const recheckPrevious = openrouter || moonshot || github || openai;
-  const accountEvidence = openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
+  const recheckPrevious = openrouter || moonshot || github || openai || vercel;
+  const accountEvidence = vercel ? vercelEvidence : openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
       (recheckPrevious && (!accountEvidence || assessment.observed !== pending.reportedCost)) ||
+      (vercel && assessment.kind === 'unavailable') ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
       pending.date !== eligibleDate) {
     return 'stale';
@@ -434,7 +445,8 @@ export async function applyCostAnomalyAssessment(
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
-  const guardedPending = github ? guardPending(
+  const guardedPending = vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
+    : github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
     (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
     : openai ? guardPending(openAIPendingEvidence,openAIAnomalyProofCtes+', ')
@@ -516,18 +528,18 @@ export async function applyCostAnomalyAssessment(
     writes.push(...await openRouterGroupIncidentWrites(db,pending,openRouterEvidence.groups,guardedPending,binding));
   }
 
-  // A GitHub incident can belong to an earlier credential for this payer. If that
+  // An incident can belong to an earlier credential for this payer. If that
   // connection was deleted after the state read, leave the date available to retry.
-  const previousGitHubIncident = github ? state.incidentId : null;
+  const previousPayerIncident = github || vercel ? state.incidentId : null;
   const progress = db.prepare(`
     ${guardedPending}
     UPDATE cost_anomaly_progress SET last_assessed_day = ?4, last_assessed_generation = ?5, pending_day = NULL, pending_generation = NULL,
       pending_token = NULL, pending_at = NULL,last_assessed_billing_account_key = pending_billing_account_key,
       pending_billing_account_key = NULL,pending_source_record_key = NULL,pending_source_revision = NULL,pending_reported_cost = NULL
     WHERE connection_id = ?1 AND metric_id = ?2 AND currency = ?3 AND EXISTS (SELECT 1 FROM pending)
-      ${previousGitHubIncident === null ? '' : 'AND EXISTS (SELECT 1 FROM cost_anomaly_incidents WHERE id=?15)'}
+      ${previousPayerIncident === null ? '' : 'AND EXISTS (SELECT 1 FROM cost_anomaly_incidents WHERE id=?15)'}
   `);
-  writes.push(previousGitHubIncident === null ? progress.bind(...binding) : progress.bind(...binding,previousGitHubIncident));
+  writes.push(previousPayerIncident === null ? progress.bind(...binding) : progress.bind(...binding,previousPayerIncident));
   const applied = (await db.batch(writes)).at(-1);
   return applied?.meta.changes ? result : 'stale';
 }

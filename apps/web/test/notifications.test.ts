@@ -4,6 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, decryptCredentials } from '../../../packages/core/src/security.ts';
 import { formatCalendarDate, formatDateTime, t } from '../../../packages/i18n/src/index.ts';
+import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { deliverScheduledWebhook, deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '../src/lib/server/cost-anomaly-notification-settings.ts';
@@ -43,6 +45,83 @@ function fixture(provider = 'openai') {
 }
 
 const anomalyAssessment = {kind:'spike',expected:'0.1250000001',observed:'12.0000000009'};
+
+test('Vercel anomaly sends the Pacific evidence link only while the opening remains supported',async()=>{
+  const now = '2026-12-09T13:00:00.000Z';
+  const opened = '2026-12-09T12:00:00.000Z';
+  const scope = 'team/team_notice';
+  const payer = await accountKey('vercel',scope);
+  const metric = 'vercel.daily_billed_cost';
+  const source = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
+  const candidate = '12.000000000000000001';
+  for (const scenario of ['valid','reclassified','revised','paused','late-peer']) {
+    const {env,sqlite} = fixture('vercel');
+    sqlite.limits.exprDepth=100;
+    try {
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.exec("UPDATE cost_anomaly_notification_settings SET enabled=1,vercel_connection_id='c' WHERE id=1");
+      const receipt = sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+        source_ref,focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,
+        reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ('c',?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,?,'daily','account','complete',?)`);
+      const classify = sqlite.prepare(`INSERT INTO vercel_daily_charge_provenance VALUES ('c',?,?,?,?,?)`);
+      for (let index=1;index<=8;index++) {
+        const date = '2026-12-0'+index;
+        const {periodStart:start,periodEnd:end} = pacificDay(date);
+        const key = JSON.stringify([metric,scope,'USD',start,end]);
+        const amount = index !== 8 ? '1' : scenario === 'revised' ? '13' : candidate;
+        receipt.run(key,source,payer,start,end,date,amount,metric,end);
+        classify.run(key,end,payer,amount,index === 8 && scenario === 'reclassified' ? 'non_usage' : 'usage');
+      }
+      sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+        (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+        VALUES ('vercel-event','c',?,'USD','2026-12-08',?,?,'1','2026-12-08',?)`)
+        .run(metric,opened,JSON.stringify({kind:'spike',expected:'1',observed:candidate}),payer);
+      if (scenario === 'paused') sqlite.exec("UPDATE connections SET status='paused' WHERE id='c'");
+      if (scenario === 'late-peer') {
+        sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+          VALUES ('peer','vercel','Another fixture credential','connected','2026-01-01',0)`);
+        const prepare=env.DB.prepare.bind(env.DB);
+        let corrected=false;
+        env.DB.prepare = sql => {
+          if (!corrected && sql.includes('AS evidenceCurrent') && sql.includes('vercel_snapshot')) {
+            corrected=true;
+            sqlite.exec(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+              focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,
+              metric_id,grain,scope,completeness,observed_at)
+              SELECT 'peer',source_record_key,mapping_version,source_type,source_ref,focus_input_version,billing_account_key,
+                billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,metric_id,grain,scope,completeness,
+                '2026-12-09T12:30:00.000Z' FROM cost_records WHERE connection_id='c' AND reported_date='2026-12-08';
+              INSERT INTO vercel_daily_charge_provenance
+              SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,'non_usage'
+              FROM cost_records WHERE connection_id='peer';`);
+          }
+          return prepare(sql);
+        };
+      }
+      const messages:string[] = [];
+      const transport:typeof fetch = async (_url,init) => {
+        messages.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:200});
+      };
+      await drainNotificationOutbox(env,1,transport,()=>Date.parse(now));
+      const outbox = () => sqlite.prepare("SELECT state FROM notification_outbox WHERE anomaly_incident_id='vercel-event'").get();
+      if (scenario === 'late-peer') {
+        assert.equal(messages.length,0);
+        assert.equal(outbox()?.state,'pending','an invalidated read retries before any HTTP delivery');
+        await drainNotificationOutbox(env,1,transport,()=>Date.parse(now)+300_000);
+      }
+      assert.equal(messages.length,scenario === 'valid' ? 1 : 0,scenario);
+      if (scenario === 'valid') {
+        assert.match(messages[0]!,/America\/Los_Angeles/);
+        assert.match(messages[0]!,/vercelDate=2026-12-08#vercel-cost-anomaly-title/);
+        assert.match(messages[0]!,/incident=vercel-event#cost-anomaly-vercel-event/);
+        assert.ok(!messages[0]?.includes(payer));
+      }
+      assert.equal(outbox()?.state,scenario === 'valid' ? 'sent' : undefined);
+    } finally {sqlite.close();}
+  }
+});
 
 test('Cloudflare budget delivery rechecks the saved charge after a same-payer revision', async () => {
   const now = '2026-12-02T12:00:00.000Z';

@@ -12,6 +12,12 @@ export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: str
   return '/costs?' + query + '#moonshot-cost-anomaly-title';
 }
 
+export function vercelAnomalyEvidenceHref(connectionId:string,openedDay:string):string {
+  return '/costs?' + new URLSearchParams({
+    vercelAnomaly:'1',vercelConnection:connectionId,vercelDate:openedDay
+  }) + '#vercel-cost-anomaly-title';
+}
+
 export function isGitHubProductFocusId(value: string): boolean {
   return value.length <= 2048 && /^product\/(?:[A-Za-z0-9_!~*'().-]|%[A-F0-9]{2})+$/.test(value);
 }

@@ -99,6 +99,19 @@ export async function setMoonshotCostAnomalyConnection(db: D1Database, id: strin
   return saved !== null;
 }
 
+export async function getVercelCostAnomalyConnection(db:D1Database):Promise<string|null> {
+  const row = await db.prepare(`SELECT vercel_connection_id AS connectionId
+    FROM cost_anomaly_notification_settings WHERE id=1`).first<{connectionId:string|null}>();
+  return row?.connectionId ?? null;
+}
+
+export async function setVercelCostAnomalyConnection(db:D1Database,id:string|null):Promise<boolean> {
+  const saved = await db.prepare(`UPDATE cost_anomaly_notification_settings SET vercel_connection_id=?1
+    WHERE id=1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections c WHERE c.id=?1 AND c.provider_id='vercel'
+      AND c.status<>'paused')) RETURNING id`).bind(id).first<{id:number}>();
+  return saved !== null;
+}
+
 type GitHubAnomalyChoice = Pick<Connection,'id'|'label'|'status'>;
 
 export async function getGitHubCostAnomalySettings(db: D1Database, observedThrough = new Date().toISOString()) {

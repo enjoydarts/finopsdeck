@@ -4,6 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrouter-cost-anomalies.ts';
+import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
@@ -1443,4 +1445,97 @@ test('a newer downward product correction can establish yesterday as the first h
   await f.score('gh-first',2,'0','0');
   const [resolved] = await f.items();
   assert.deepEqual([resolved?.healthyDays,resolved?.resolvedDay,resolved?.lastAnomalyDay],[2,dateAfter(start,2),yesterday]);
+});
+
+test('a durable Vercel account opening is visible in active, linked and acknowledged incident history',async()=>{
+  using f=fixture();
+  f.sqlite.prepare("UPDATE connections SET provider_id='vercel' WHERE id=?").run(connectionId);
+  const id=crypto.randomUUID();
+  const at=stamp(start);
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+    opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,?,'vercel.daily_billed_cost','USD',?,?,?,'10',?,?)`)
+    .run(id,connectionId,start,at,JSON.stringify(assessment(start,'40')),start,await accountKey('vercel','team/team_fixture'));
+  const active=await activeCostAnomaly(f.db,connectionId);
+  assert.equal(active?.id,id);
+  assert.equal(active.provider,'vercel');
+  assert.equal(active.scopeKind,'account');
+  assert.equal(active.observed,'40');
+  assert.equal(await acknowledgeCostAnomaly(f.db,id,at),true);
+  const history=await loadCostAnomalyIncidentPage(f.db,1,id);
+  assert.deepEqual(history.items,[{...active,acknowledgedAt:at}]);
+});
+
+test('Vercel consumes a Pacific payer day once across credentials and rechecks the first healthy receipt',async()=>{
+  using f=fixture();
+  const resource='team/team_fixture';
+  const payer=await accountKey('vercel',resource);
+  const openedDay='2026-11-01'; // The Pacific fall-back day closes at 08:00 UTC.
+  for (const id of ['vc-one','vc-two']) {
+    f.connect(id);
+    f.sqlite.prepare("UPDATE connections SET provider_id='vercel' WHERE id=?").run(id);
+  }
+  const select=(id:string)=>f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET vercel_connection_id=?').run(id);
+  function charge(id:string,date:string,amount:string,at=pacificDay(date).periodEnd) {
+    const {periodStart,periodEnd}=pacificDay(date);
+    const key=JSON.stringify([vercelBilledMetric,resource,'USD',periodStart,periodEnd]);
+    f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+      focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,
+      billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,?,'daily','account','complete',?)
+      ON CONFLICT(connection_id,source_record_key) DO UPDATE SET billed_cost=excluded.billed_cost,observed_at=excluded.observed_at`)
+      .run(id,key,vercelChargeDocs,payer,periodStart,periodEnd,date,amount,vercelBilledMetric,at);
+    f.sqlite.prepare(`INSERT OR REPLACE INTO vercel_daily_charge_provenance
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,charge_kind) VALUES (?,?,?,?,?,'usage')`)
+      .run(id,key,at,payer,amount);
+    return key;
+  }
+  function marker(id:string,date:string,amount:string) {
+    const key=charge(id,date,amount);
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,
+      pending_token,pending_at,pending_source_record_key,pending_billing_account_key,pending_reported_cost)
+      VALUES (?,?,'USD',?,0,?,?,?,?,?) ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET
+      pending_day=excluded.pending_day,pending_generation=0,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
+      pending_source_record_key=excluded.pending_source_record_key,pending_billing_account_key=excluded.pending_billing_account_key,
+      pending_reported_cost=excluded.pending_reported_cost`)
+      .run(id,vercelBilledMetric,date,crypto.randomUUID(),pacificDay(date).periodEnd,key,payer,amount);
+  }
+  for (const id of ['vc-one','vc-two']) {
+    for (let days=-7;days<0;days++) charge(id,dateAfter(openedDay,days),'10');
+  }
+  select('vc-one');
+  marker('vc-one',openedDay,'30.000000000000001');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date('2026-11-02T07:59:59.999Z')),null);
+  assert.equal((await nextCostAnomalyPending(f.db,new Date('2026-11-03T07:59:59.999Z')))?.date,openedDay);
+  assert.equal(await nextCostAnomalyPending(f.db,new Date('2026-11-03T08:00:00.000Z')),null);
+  await f.db.batch([f.markerWrite(openedDay,{hour:8})]);
+  const slots=await Promise.all(['08:00','08:05'].map(time=>nextCostAnomalyPending(f.db,new Date('2026-11-02T'+time+':00.000Z'))));
+  assert.deepEqual(slots.map(p=>p?.provider).toSorted(),['anthropic','vercel']);
+  await discardCostAnomalyPending(f.db,slots.find(p=>p?.provider==='anthropic')!);
+  async function apply(date:string) {
+    const clock=new Date(pacificDay(date).periodEnd);
+    const pending=await nextCostAnomalyPending(f.db,clock);
+    assert.equal(pending?.provider,'vercel');
+    const {loadVercelCostIncidentAssessment}=await import('../src/lib/server/vercel-cost-anomaly-tracking.ts');
+    const evidence=await loadVercelCostIncidentAssessment(f.db,pending,clock);
+    assert.ok(evidence);
+    return applyCostAnomalyAssessment(f.db,pending,evidence.account,{vercelEvidence:evidence,assessedAt:clock.toISOString()});
+  }
+  assert.equal(await apply(openedDay),'opened');
+  const opened=await activeCostAnomaly(f.db,'vc-one');
+  assert.equal(opened?.delta,'20.000000000000001');
+  select('vc-two');
+  marker('vc-two',openedDay,'30.000000000000001');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(pacificDay(openedDay).periodEnd)),null);
+  const firstHealthy=dateAfter(openedDay,1),secondHealthy=dateAfter(openedDay,2),resolvedDay=dateAfter(openedDay,3);
+  marker('vc-two',firstHealthy,'0');
+  assert.equal(await apply(firstHealthy),'assessed');
+  charge('vc-two',firstHealthy,'28',pacificDay(secondHealthy).periodEnd);
+  marker('vc-two',secondHealthy,'0');
+  assert.equal(await apply(secondHealthy),'assessed');
+  assert.equal((await activeCostAnomaly(f.db,'vc-one'))?.healthyDays,1);
+  marker('vc-two',resolvedDay,'0');
+  assert.equal(await apply(resolvedDay),'resolved');
+  const {items}=await loadCostAnomalyIncidentPage(f.db);
+  assert.deepEqual(items.map(i=>[i.id,i.connectionId,i.openedDay,i.resolvedDay]),[[opened.id,'vc-one',openedDay,resolvedDay]]);
 });

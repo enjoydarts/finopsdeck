@@ -3,10 +3,16 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
-import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
+import type { CollectionPage, ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
+import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 import { loadVercelCostAnomalies, vercelCostAnomalyDate } from '../src/lib/server/vercel-cost-anomalies.ts';
 import { loadVercelCostEvidence } from '../src/lib/server/vercel-cost-evidence.ts';
+
+import type { CollectionJob } from '../src/lib/server/collector.ts';
+import type { CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
+import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, vercelAnomalyEligible, vercelAnomalyProof, vercelAnomalyProofCtes,
+  vercelCostAnomalyPendingWrites } from '../src/lib/server/vercel-cost-anomaly-tracking.ts';
 
 const date = '2026-03-08';
 const now = new Date('2026-03-10T12:00:00Z');
@@ -18,11 +24,13 @@ function fixture() {
   for (const name of readdirSync(directory).filter(name=>name.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(name,directory),'utf8'));
   }
+  sql.limits.exprDepth=100;
   const plans:string[] = [];
-  const db = { prepare: (query:string) => ({bind: (...args:SQLInputValue[]) => ({all: () => {
+  const db = {prepare:(query:string)=>({bind:(...args:SQLInputValue[])=>{
+    const statement=sql.prepare(query);
     plans.push(...sql.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(row=>String(row.detail)));
-    return {results:sql.prepare(query).all(...args)};
-  }})}) } as unknown as D1Database;
+    return {all:()=>({results:statement.all(...args)}),first:()=>statement.get(...args)??null,run:()=>statement.run(...args)};
+  }})} as unknown as D1Database;
   function connect(id:string) {
     sql.prepare("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES (?,'vercel',?,'paused','2024-01-01',0)").run(id,id);
   }
@@ -191,4 +199,121 @@ test('USD workspace thresholds govern spikes and sustained increases in a direct
   series = (await f.read()).series[0]!;
   assert.equal(series.assessment.kind,'sustained_increase');
   assert.deepEqual(series.assessment.evidence.map(({date})=>date),['2026-03-06','2026-03-07',date]);
+});
+
+test('only the selected routine receipt can queue a classified Pacific day across a 25-hour fall-back',async()=>{
+  using f=fixture();
+  const day='2026-11-01';
+  const {periodStart,periodEnd}=pacificDay(day);
+  const observedAt='2026-11-02T08:15:00.000Z';
+  const job:CollectionJob={connectionId:'one',generation:0,leaseToken:'lease',observedAt:periodEnd};
+  const point:ProviderObservation={metricId:vercelBilledMetric,resourceId:team,kind:'cost',unit:'money',value:'0',
+    currency:'USD',quality:'actual',source:'api',completeness:'complete',coverage:'account',reportedDate:day,
+    periodStart,periodEnd,observedAt,costEvidence:{focusInputVersion:'1.3',billingAccountId:'team_fixture',
+      billedCost:'0',vercelChargeKind:'usage'}};
+  const page:CollectionPage={observations:[point],sources:[{id:'vercel_team_billing',status:'available'}]};
+  const records=await mapCostRecords('vercel','one',[point]);
+  assert.equal(records.length,1);
+  const enqueue=(lease=job,receipt=page,rows=records)=>{
+    for (const statement of vercelCostAnomalyPendingWrites(f.db,lease,rows,receipt)) statement.run();
+  };
+  const token=()=>f.sql.prepare(`SELECT p.pending_token AS token FROM cost_anomaly_progress p
+    JOIN connections c ON c.id=p.connection_id WHERE ${vercelAnomalyEligible}`).get()?.token;
+  f.sql.exec("UPDATE connections SET status='connected',lease_token='lease'");
+  await f.charge(day,'0','usage',{at:observedAt});
+  enqueue();
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET vercel_connection_id='one'");
+  enqueue({...job,historyDate:day});
+  enqueue({...job,generation:1});
+  enqueue({...job,leaseToken:'expired'});
+  enqueue({...job,observedAt:'2026-11-02T07:59:59.999Z'});
+  enqueue(job,{...page,error:'upstream_error'});
+  enqueue(job,{...page,sources:[{id:'vercel_team_billing',status:'unavailable'}]});
+  enqueue(job,{...page,nextCursor:'more'});
+  enqueue(job,page,[records[0]!,records[0]!]);
+  enqueue(job,{observations:[{...point,costEvidence:{...point.costEvidence,vercelChargeKind:'non_usage'}}]});
+  for (const kind of ['unclassified','adjustment','non_usage']) {
+    await f.charge(day,'0',kind,{at:observedAt});
+    enqueue();
+  }
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM cost_anomaly_progress').get()?.n,0);
+  await f.charge(day,'0','usage',{at:observedAt});
+  enqueue();
+  const first=token();
+  assert.ok(first);
+  enqueue();
+  assert.equal(token(),first);
+  f.sql.prepare('INSERT INTO vercel_cost_anomaly_assessed_days VALUES (?,?)').run(records[0]!.billingAccountKey,day);
+  assert.equal(token(),undefined);
+  assert.equal(f.sql.prepare('SELECT pending_at FROM cost_anomaly_progress').get()?.pending_at,observedAt);
+});
+
+test('scheduled proof uses the manual 23-hour spring day, and rechecks local, same-payer and withdrawn evidence',async()=>{
+  using f=fixture();
+  const at='2026-03-09T08:00:00.000Z',clock=new Date('2026-03-09T10:00:00.000Z');
+  const {periodStart,periodEnd}=pacificDay(date);
+  const payer=await accountKey('vercel',team);
+  const sourceKey=JSON.stringify([vercelBilledMetric,team,'USD',periodStart,periodEnd]);
+  const amount='9007199254740993.000000000000000001';
+  const pending:CostAnomalyPending={provider:'vercel',metricId:vercelBilledMetric,connectionId:'one',currency:'USD',
+    token:'pending',generation:0,date,observedThrough:at,billingAccountKey:payer,sourceRecordKey:sourceKey,reportedCost:amount};
+  f.connect('peer');
+  f.connect('other');
+  f.sql.exec("UPDATE connections SET status='connected'; UPDATE cost_anomaly_notification_settings SET vercel_connection_id='one'");
+  f.sql.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_generation,pending_day,pending_token,
+    pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost)
+    VALUES ('one',?,'USD',0,?,'pending',?,?,?,?)`).run(vercelBilledMetric,date,at,payer,sourceKey,amount);
+  await f.charge(date,amount,'usage',{at});
+  const assess=()=>loadVercelCostIncidentAssessment(f.db,pending,clock);
+  const insufficient=await assess();
+  assert.equal(insufficient?.account,null);
+  const savedToken=()=>f.sql.prepare('SELECT pending_token FROM cost_anomaly_progress').get()?.pending_token;
+  for (const day of ['01','02','03','04','05','06','07']) await f.charge('2026-03-'+day,'10','usage');
+  await discardVercelCostAnomalyPending(f.db,pending,insufficient!.proof);
+  assert.equal(savedToken(),pending.token); // The missing history arrived after the negative assessment.
+  const report=await assess();
+  assert.ok(report);
+  const manual=await loadVercelCostAnomalies(f.db,clock,{date,connectionId:'one'});
+  assert.deepEqual(report.account,manual.series[0]!.assessment);
+  assert.equal(report.previousComparableAmount,'10');
+  const matches=(proof:string)=>Boolean(f.sql.prepare(`WITH ${vercelAnomalyProofCtes} SELECT 1
+    FROM cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id WHERE ${vercelAnomalyEligible} AND ${vercelAnomalyProof}`)
+    .get('one',vercelBilledMetric,'USD',date,0,'pending',clock.toISOString(),at,payer,sourceKey,amount,'1',5000,proof));
+  await f.charge(date,'400','adjustment',{id:'other',resource:'organization/org_unrelated',at});
+  assert.equal(matches(report.proof),true);
+  await f.charge('2026-03-07','10','non_usage',{id:'peer'});
+  assert.equal(matches(report.proof),false);
+  assert.equal((await assess())?.account,null); // Only six comparable baseline dates remain.
+  await f.charge('2026-03-07','10','usage',{id:'peer'});
+  const second=await assess();
+  assert.ok(second);
+  assert.equal(matches(second.proof),true);
+  await f.charge('2026-03-01','12','usage',{id:'peer',at:'2026-03-09T10:01:00.000Z'});
+  assert.equal(matches(second.proof),false); // Evidence landed after the assessment clock.
+  f.sql.exec("DELETE FROM cost_records WHERE connection_id='peer' AND reported_date='2026-03-01'");
+  assert.equal(matches(second.proof),true);
+  await f.charge(date,amount,'adjustment',{id:'peer',at});
+  assert.equal(matches(second.proof),false);
+  const conflict=await assess();
+  assert.equal(conflict?.account,null);
+  await f.charge(date,amount,'usage',{id:'peer',at});
+  await discardVercelCostAnomalyPending(f.db,pending,conflict!.proof);
+  assert.equal(savedToken(),pending.token); // The tied peer now confirms the selected receipt.
+  const third=await assess();
+  assert.ok(third);
+  const previous=pacificDay('2026-03-07');
+  const withdrawn=clock.toISOString();
+  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('peer',?,'vercel/team-payer-change','provider_api',?,?,'USD',?,?,?,?,'daily','account','unknown',?)`)
+    .run(JSON.stringify(['vercel/team-payer-change',payer,previous.periodStart,withdrawn]),vercelChargeDocs,payer,
+      previous.periodStart,previous.periodEnd,team,vercelBilledMetric,withdrawn);
+  assert.equal(matches(third.proof),false);
+  const withdrawnReport=await assess();
+  assert.equal(withdrawnReport?.account,null);
+  await discardVercelCostAnomalyPending(f.db,pending,withdrawnReport!.proof);
+  assert.equal(savedToken(),null);
+  assert.equal(await assess(),null); // No current pending marker.
+  for (const index of ['vercel_comparison_payer_day','vercel_comparison_connection_day','vercel_comparison_marker_scopes',
+      'vercel_billing_day_marker_payer']) assert.ok(f.plans.some(detail=>detail.includes(index)),index);
 });

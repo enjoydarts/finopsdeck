@@ -64,10 +64,11 @@ test('installation recovery settings and their ceremony require an owner', () =>
   }
 });
 
-test('OpenAI anomaly monitoring settings require a workspace admin or owner', () => {
+test('Anomaly monitoring settings require a workspace admin or owner', () => {
   for (const role of ['viewer','admin','owner'] as const) {
     assert.equal(allowed(role,'/(admin)/alerts/rules','GET'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/alerts/rules','POST','?/saveOpenAIAnomaly'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/alerts/rules','POST','?/saveVercelAnomaly'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/openai-review','GET'),true);
   }
 });

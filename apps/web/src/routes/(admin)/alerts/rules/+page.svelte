@@ -14,6 +14,10 @@
   let githubConnection = $derived(data.githubChoices.find(({ id }) => id === githubConnectionId));
   let githubProductEnabled = $derived(Boolean(savedGitHubConnection && data.githubProductEnabled));
   let openaiConnection = $derived(data.openaiChoices.find(({ id }) => id === data.openaiConnectionId));
+  let vercelConnection = $derived(data.vercelChoices.find(({ id }) => id === data.vercelConnectionId));
+  let vercelReviewHref = $derived('/costs?' + new URLSearchParams(
+    vercelConnection ? { vercelAnomaly: '1', vercelConnection: vercelConnection.id } : { vercelAnomaly: '1' }
+  ) + '#vercel-cost-anomaly-title');
   const billingTimeZone = 'UTC';
   const cloudflareBillingStates = {
     running: 'history.pending',
@@ -196,6 +200,31 @@
     </label>
     <p class="page-description" id="moonshot-anomaly-explanation">{t(locale, 'alertRules.moonshotAnomalyDescription')}</p>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
+  <form method="POST" action="?/saveVercelAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.vercelAnomalyConnection')}>
+    <label class="field">
+      <span>{t(locale, 'alertRules.vercelAnomalyConnection')}</span>
+      <select name="vercelConnection"
+        aria-invalid={form?.error === 'alertRules.vercelAnomalyInvalid' || undefined}
+        aria-describedby={vercelConnection?.status === 'paused' ? 'vercel-anomaly-explanation vercel-anomaly-paused' : 'vercel-anomaly-explanation'}>
+        <option value="" selected={!vercelConnection}>{t(locale, 'alertRules.vercelAnomalyNone')}</option>
+        {#each data.vercelChoices as connection (connection.id)}
+          <option value={connection.id} selected={connection.id === vercelConnection?.id} disabled={connection.status === 'paused'}>
+            {connection.label}{connection.status === 'paused' ? ' · ' + t(locale, 'connections.statusPaused') : ''}
+          </option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="vercel-anomaly-explanation">{t(locale, 'alertRules.vercelAnomalyDescription')}</p>
+    {#if vercelConnection?.status === 'paused'}
+      <p class="panel-note" id="vercel-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
+    {/if}
+    <div class="flex flex-wrap gap-2">
+      <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
+      <a class="button button-secondary" href={vercelReviewHref}
+        data-sveltekit-preload-data="false">{t(locale, 'anomaly.vercelTitle')}</a>
+    </div>
   </form>
   <form method="POST" action="?/saveGitHubAnomaly" class="stack-form mt-6"
     aria-label={t(locale, 'alertRules.githubAnomalyConnection')}>

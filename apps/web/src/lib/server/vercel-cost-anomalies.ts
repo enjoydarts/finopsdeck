@@ -2,7 +2,7 @@ import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../
 import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { historyDate, latestHistoryDate } from './history.ts';
 import { vercelChargeDocs } from './vercel-billing-coverage.ts';
-import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
+import { loadVercelCostEvidence, type VercelEvidence } from './vercel-cost-evidence.ts';
 
 const dayMilliseconds = 86_400_000;
 
@@ -32,20 +32,29 @@ export function vercelCostAnomalyDate(value:unknown,now:Date):string|null {
   return historyDate(date) && date >= '0001-01-30' && date <= latest ? date : null;
 }
 
-export async function loadVercelCostAnomalies(db:D1Database,now:Date,
-  {connectionId,date:requested}:{connectionId?:string;date?:string}={}):Promise<VercelCostAnomalyReport> {
-  const date = vercelCostAnomalyDate(requested,now);
-  if (!date) throw new RangeError('invalid_date');
-  const base = {provider:'vercel',reportingTimeZone:'America/Los_Angeles',sourceRef:vercelChargeDocs,date} as const;
+export function vercelAnomalyWindow(date:string) {
   // Arithmetic on civil date labels includes all 28 preceding Pacific dates.
   // The evidence query checks both actual local midnights for each of them.
   const epoch = Date.parse(date);
   const start = new Date(epoch - 28 * dayMilliseconds).toISOString().slice(0,10);
   const end = new Date(epoch + dayMilliseconds).toISOString().slice(0,10);
-  const evidence = await loadVercelCostEvidence(db,{start,end},now.toISOString(),connectionId,{includeChargeKind:true});
+  return {start,end};
+}
+
+export async function loadVercelCostAnomalies(db:D1Database,now:Date,
+  {connectionId,date:requested}:{connectionId?:string;date?:string}={}):Promise<VercelCostAnomalyReport> {
+  const date = vercelCostAnomalyDate(requested,now);
+  if (!date) throw new RangeError('invalid_date');
+  const base = {provider:'vercel',reportingTimeZone:'America/Los_Angeles',sourceRef:vercelChargeDocs,date} as const;
+  const evidence = await loadVercelCostEvidence(db,vercelAnomalyWindow(date),now.toISOString(),connectionId,{includeChargeKind:true});
   const {state,connection} = evidence;
   if (state !== 'ready') return {...base,connection,state,series:[]};
 
+  const series=await assessVercelCostEvidence(db,date,evidence);
+  return {...base,connection,state:'assessed',series:[series]};
+}
+
+export async function assessVercelCostEvidence(db:D1Database,date:string,evidence:VercelEvidence):Promise<VercelCostAnomalySeries> {
   const readings:VercelCostAnomalySeries['readings'] = [];
   let receiptState:VercelCostAnomalySeries['receiptState'] = 'missing';
   let reportedAmount:string|null = null;
@@ -65,5 +74,5 @@ export async function loadVercelCostAnomalies(db:D1Database,now:Date,
   const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps} = rule ?? defaultCostAnomalyThresholds;
   const assessment = evaluateDailyCostAnomaly({date,currency:'USD',samples:readings,minimumAbsoluteIncrease,minimumRelativeIncreaseBps});
   if (receiptState==='adjustment') assessment.reason='excluded_adjustment';
-  return {...base,connection,state:'assessed',series:[{receiptState,reportedAmount,observedAt,readings,assessment}]};
+  return {receiptState,reportedAmount,observedAt,readings,assessment};
 }

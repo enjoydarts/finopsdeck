@@ -3,10 +3,13 @@ import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
-import { openAIAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { openAIAnomalyEvidenceHref, vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMetric,
   loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
+import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { loadVercelOpeningEvidence, vercelAnomalySnapshotCtes } from './vercel-cost-anomaly-tracking.ts';
 import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
 import type { ReportCadence } from './scheduled-reports.ts';
 import {
@@ -169,6 +172,32 @@ function anomalyLink(origin: string, id: string) {
   return origin + '/costs?' + new URLSearchParams({ incident: id }) + '#cost-anomaly-' + encodeURIComponent(id);
 }
 
+async function canDeliverVercelOpening(db:D1Database,job:ClaimedDelivery,id:number,token:string,now:Date):Promise<boolean> {
+  if (job.providerId!=='vercel' || !job.connectionId || !job.anomalyDay || job.currency!=='USD') return false;
+  const evidence=await loadVercelOpeningEvidence(db,job.connectionId,job.anomalyDay,now);
+  if (!evidence) return false;
+  const {series}=evidence;
+  const rule=series?.assessment.thresholds;
+  const snapshot=vercelAnomalySnapshotCtes('?4',"json_extract(?5,'$.days')","'9999-12-31T23:59:59.999Z'");
+  const current=await db.prepare(`WITH ${snapshot}
+    SELECT json_extract(?5,'$.signature')=v.signature AND (?6 IS NULL OR
+      (?6=COALESCE(t.minimum_absolute_increase,?8) AND ?7=COALESCE(t.minimum_relative_increase_bps,?9))) AS evidenceCurrent
+    FROM notification_outbox o JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.metric_id='${vercelBilledMetric}'
+      AND i.connection_id=?4 AND i.resolved_at IS NULL
+    JOIN cost_anomaly_notification_settings s ON s.id=1 AND s.enabled=1 AND s.vercel_connection_id=i.connection_id
+    JOIN connections c ON c.id=i.connection_id AND c.provider_id='vercel' AND c.status<>'paused'
+    CROSS JOIN vercel_snapshot v LEFT JOIN cost_anomaly_thresholds t ON t.currency='USD'
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'`)
+    .bind(id,token,job.revision,job.connectionId,evidence.proof,rule?.minimumAbsoluteIncrease ?? null,
+      rule?.minimumRelativeIncreaseBps ?? null,defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
+      defaultCostAnomalyThresholds.minimumRelativeIncreaseBps).first<{evidenceCurrent:number}>();
+  if (!current) return false;
+  if (current.evidenceCurrent!==1) throw new Error('vercel_notification_evidence_changed');
+  return series?.receiptState === 'comparable' && series.assessment.kind === job.anomalyKind &&
+    series.assessment.observed === job.amount && series.assessment.expected === job.threshold;
+}
+
 function webhookLabel(kind: ChannelKind, label: string) {
   // Slack interprets angle brackets as links and mentions.
   return kind === 'slack' ? label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : label;
@@ -200,7 +229,8 @@ function deliveryMessage(job: ClaimedDelivery): string {
       details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,job.githubProductLabel));
     }
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
-    const reportingTimeZone = job.providerId === 'moonshot' ? 'Asia/Shanghai' : 'UTC';
+    const reportingTimeZone = job.providerId === 'moonshot' ? 'Asia/Shanghai'
+      : job.providerId === 'vercel' ? 'America/Los_Angeles' : 'UTC';
     return [
       t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
       service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
@@ -209,6 +239,8 @@ function deliveryMessage(job: ClaimedDelivery): string {
       formatCalendarDate(job.locale, job.anomalyDay) + ' (' + reportingTimeZone + ')',
       ...(job.metricId==='openai.daily_cost' && job.connectionId
         ? [job.origin+openAIAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
+      ...(job.metricId===vercelBilledMetric && job.connectionId
+        ? [job.origin+vercelAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       anomalyLink(job.origin, job.anomalyId)
     ].join('\n');
   }
@@ -349,6 +381,11 @@ export async function drainNotificationOutbox(
             AND n.enabled = 1 AND n.revision = ? AND s.mode = 'active'
         `).bind(id, token, job.revision).first();
         if (!deliverable) continue;
+      } else if (job.anomalyId !== null && job.metricId === vercelBilledMetric) {
+        if (!await canDeliverVercelOpening(db,job,id,token,new Date(clock()))) {
+          await db.prepare(`DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'`).bind(id,token).run();
+          continue;
+        }
       } else if (job.anomalyId !== null) {
         const deliverable = await db.prepare(`SELECT CASE WHEN i.github_product_id IS NOT NULL THEN EXISTS (
           SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.github_connection_id

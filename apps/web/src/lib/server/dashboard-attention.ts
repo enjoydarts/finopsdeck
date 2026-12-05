@@ -8,7 +8,8 @@ import { contractAmounts, isContractDate, nextContractRenewal, type ContractSche
 import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
+  vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { cloudflareBudgetKey, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
@@ -17,6 +18,8 @@ import type { Connection } from './data.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
+import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 
 export type AttentionItem = {
   id: string;
@@ -25,6 +28,7 @@ export type AttentionItem = {
   label: string;
   providerId: string | null;
   href: string;
+  incidentHref?: string;
   at: string | null;
   atKind: 'instant' | 'date';
   metricId?: string;
@@ -40,7 +44,7 @@ type Collector = { connection: Connection; grace: number; createdAt: string | nu
 type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
 type BudgetCandidate = (AlertReading & {cloudflare:0}) | {connectionId:string;cloudflare:1};
-type Incident = AlertReading & { openedDay: string; resourceLabel: string | null };
+type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string };
 
 const dayMs = 86_400_000;
 const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
@@ -89,6 +93,11 @@ const eligibleCollectors = `FROM json_each(?1) ids CROSS JOIN connections c
   ON c.id = ids.value ->> '$[0]' AND c.provider_id = ids.value ->> '$[1]' AND c.status <> 'paused'`;
 const budgetFields = `a.id,a.connection_id AS connectionId,a.created_at AS at,a.metric_id AS metricId,
   NULLIF(a.currency,'') AS currency,a.unit,a.amount,a.limit_value AS limitValue`;
+const accountIncidentFields = `a.id AS id,a.connection_id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
+  NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+  a.recovery_threshold AS limitValue`;
+const actionableVercelIncident = `i.metric_id='${vercelBilledMetric}' AND i.currency='USD'
+  AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2`;
 
 async function verifiedCloudflareBudgetAlerts(db:D1Database,ids:string[],now:string,month:ReturnType<typeof utcCalendarMonth>) {
   if (!ids.length) return [];
@@ -147,9 +156,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         AND a.resolved_at IS NULL AND a.created_at <= ?2
       LEFT JOIN balance_alert_details d ON d.alert_id = a.id
       ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
-    db.prepare(`SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
-        NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
-        a.recovery_threshold AS limitValue
+    db.prepare(`SELECT ${accountIncidentFields},c.label AS connectionLabel
       ${eligibleCollectors}
       CROSS JOIN cost_anomaly_incidents a ON a.id = (
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
@@ -162,7 +169,22 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot','github','openai')
         AND (c.provider_id<>'openai' OR c.id=(SELECT openai_connection_id FROM cost_anomaly_notification_settings WHERE id=1))
-      ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
+      UNION ALL
+      SELECT ${accountIncidentFields},origin.label AS connectionLabel
+      ${eligibleCollectors}
+      LEFT JOIN cost_anomaly_progress p ON (p.connection_id,p.metric_id,p.currency)=(c.id,'${vercelBilledMetric}','USD')
+      CROSS JOIN cost_anomaly_incidents a ON a.id = CASE
+        WHEN p.last_assessed_billing_account_key IS NULL THEN (
+          SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
+          WHERE i.connection_id=c.id AND ${actionableVercelIncident}
+          ORDER BY i.opened_at DESC,i.id LIMIT 1)
+        WHEN p.last_assessed_generation=c.generation THEN (
+          SELECT i.id FROM cost_anomaly_incidents i INDEXED BY vercel_cost_anomaly_active_account
+          WHERE i.billing_account_key=p.last_assessed_billing_account_key AND ${actionableVercelIncident})
+      END
+      JOIN connections origin ON origin.id=a.connection_id AND origin.provider_id='vercel'
+      WHERE c.provider_id='vercel' AND c.id=(SELECT vercel_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
+      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
     db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
         a.resource_label AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
@@ -233,15 +255,24 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
   }
   function incidentItem(row: Incident): Candidate | null {
     if (!isContractDate(row.openedDay) || row.openedDay > now.slice(0,10)) return null;
+    const vercel = row.metricId === vercelBilledMetric;
+    if (vercel && !vercelCostAnomalyDate(row.openedDay,new Date(now))) return null;
+    // The selected credential can verify a payer whose episode opened under an earlier connection.
+    const subject = vercel && row.connectionLabel !== undefined
+      ? {label:displayLabel(row.connectionLabel),providerId:'vercel'}
+      : connectionEvidence(row.connectionId);
     const linkedId = encodeURIComponent(row.id);
     const detailLabel = row.resourceLabel && displayLabel(row.resourceLabel);
-    let href = `/costs?incident=${linkedId}#cost-anomaly-${linkedId}`;
+    const incidentHref = `/costs?incident=${linkedId}#cost-anomaly-${linkedId}`;
+    let href = incidentHref;
     if (row.metricId === openRouterActivityMetric && !detailLabel) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === moonshotDailyCharge) href = moonshotAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === githubPersonalMeteredMetric && !detailLabel) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);
-    return {...connectionEvidence(row.connectionId),id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
+    if (vercel) href = vercelAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    return {...subject,id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
+      ...(vercel && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
   const cloudflareIds = budgets.results.filter(row => row.cloudflare === 1).map(row => row.connectionId);
