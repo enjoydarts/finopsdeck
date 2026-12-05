@@ -74,7 +74,7 @@ test('service groups can span pages, preserving each name, currency and estimate
 test('date window and grouping reject malformed requests before a charge can occur',async () => {
   let calls=0;
   for (const [from,to,grouping] of [
-    ['2026-11-31',input.to,'total'],[input.from,'2026-12-04','service'],['2026-10-30',input.to,'total'],
+    ['2026-11-31',input.to,'total'],[input.from,'2026-12-04','service'],['2026-10-01',input.to,'total'],
     [input.to,input.from,'total'],['2025-10-31','2025-10-31','total'],[input.from,input.to,'account']
   ]) {
     assert.throws(()=>awsCostExplorerInput(from,to,grouping,now));
@@ -83,6 +83,7 @@ test('date window and grouping reject malformed requests before a charge can occ
     }}));
   }
   assert.equal(calls,0);
+  assert.deepEqual(awsCostExplorerInput('2026-10-02',input.to,'total',now),{...input,from:'2026-10-02'});
   assert.deepEqual(awsCostExplorerInput('2025-11-01','2025-12-01','total',now),
     {from:'2025-11-01',to:'2025-12-01',grouping:'total'});
 });

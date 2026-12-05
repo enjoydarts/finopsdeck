@@ -74,7 +74,7 @@ The Google Cloud FOCUS archive reads the native Preview export for one directly 
 
 The AWS Data Exports archive reads a FOCUS 1.2 manifest and all GZIP CSV parts for one billing month and execution. It reports four exact native FOCUS cost axes per payer, billing period and currency and preserves the original delivery. An execution can be compared to an active Invoice Detail delivery in the original billing currency. Synthetic archives verify the comparison path. A comparison against an authorized live AWS export and issuer invoice remains open. [AWS Data Exports billing files](aws-focus-imports.md)
 
-An administrator can also confirm a priced Cost Explorer request for the AWS connection's primary billing view. The saved report shows daily unblended cost or service amounts in the source currency with AWS's estimate flag. Cost Explorer amounts have their own provenance and remain outside the invoice, ledger and FOCUS totals. [AWS Cost Explorer](aws-cost-explorer.md)
+An administrator can also confirm a priced Cost Explorer request for the AWS connection's primary billing view. The saved report shows daily unblended cost or service amounts with AWS's estimate flag. It compares complete, non-estimated periods in each original currency at no additional AWS request charge. Cost Explorer amounts have their own provenance and remain outside the invoice, ledger and FOCUS totals. [AWS Cost Explorer](aws-cost-explorer.md)
 
 ### Cost changes
 

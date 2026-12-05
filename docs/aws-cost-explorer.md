@@ -20,7 +20,7 @@ Administrators can open **AWS Cost Explorer** on a saved AWS connection. The pag
 }
 ```
 
-3. In FinOpsDeck, open the AWS connection and choose **AWS Cost Explorer**. Select up to 31 completed UTC days and either daily totals or daily service amounts. Review the selected range and API request charge, then confirm the read. AWS exposes the current month and up to 13 previous months, subject to account history and publication. [AWS time ranges](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html)
+3. In FinOpsDeck, open the AWS connection and choose **AWS Cost Explorer**. Select up to 62 completed UTC days and either daily totals or daily service amounts. Review the selected range and API request charge, then confirm the read. AWS exposes the current month and up to 13 previous months, subject to account history and publication. [AWS time ranges](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html)
 
 ## Charges and reports
 
@@ -29,3 +29,9 @@ AWS charges USD 0.01 per request against the primary billing view, including pag
 Daily rows show AWS `UnblendedCost` in the returned currency and retain AWS's `Estimated` flag. Charts keep each currency separate for the daily totals or selected service, with gaps for missing amounts. The table includes signed adjustments, explicit zeros, named services whose amounts are unavailable, and unpublished days. Cost Explorer shows a usage-date cost view that AWS can revise. FinOpsDeck publishes these reports on the connection page outside the invoice and FOCUS totals. The [AWS Data Exports import](aws-focus-imports.md) continues to supply the file-based FOCUS cost axes and invoice reconciliation. [Cost Explorer API](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_GetCostAndUsage.html) · [AWS cost data types](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-exploring-data.html)
 
 A quote expires after ten minutes and applies to the selected connection, credential and administrator session. A completed or failed execution consumes its quote. Reopening the page displays the last successful report for the current credential. If AWS has more pages than the confirmed budget, narrow the date range before preparing another request. If AWS rejects access, check both the organization's Cost Explorer access and the IAM policy on the saved credential. [AWS Cost Explorer access](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-access.html)
+
+## Compare saved costs
+
+Use the latest saved report to compare two days, two seven-day windows, equal elapsed days in adjacent months, or the two most recent complete calendar months. The report's closing UTC date determines the periods. To compare two full months, include both months in the request and end it on the last day of the later month. Switching comparisons reads the saved report and makes no AWS requests.
+
+A currency needs a complete amount for every date in both periods. Only days AWS explicitly marks as non-estimated qualify. Missing dates, unknown estimate status, missing service amounts and reported zeros are shown distinctly. A service report uses the sum of the returned service groups and shows how they contribute to the change. Signed adjustments and original currency precision carry through to the comparison. [AWS time-period results](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_ResultByTime.html)

@@ -133,6 +133,25 @@ function fixtureWorker(main) {
         return awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [],
           NextPageToken: String(Number(body.NextPageToken ?? 0) + 1) }, '1.1');
       }
+      if (mode === 'comparison') {
+        if (body.TimePeriod.Start !== '2026-10-01' || body.TimePeriod.End !== '2026-12-01' ||
+            body.Granularity !== 'DAILY' || body.GroupBy?.length !== 1 || body.GroupBy[0]?.Key !== 'SERVICE' ||
+            body.Metrics?.join(',') !== 'UnblendedCost') throw new Error('Unexpected comparison capture range');
+        const second = body.NextPageToken === 'fixture-november';
+        const month = second ? '11' : '10';
+        const offsetting = ['0.01','0.02','0.08','0.09','0.1','0.11','-0.03','-0.04','-0.05','-0.06','-0.07','-0.16'];
+        const result = Array.from({length:second ? 30 : 31},(_,index)=>{
+          const date = '2026-' + month + '-' + String(index+1).padStart(2,'0');
+          const end = new ActualDate(Date.parse(date)+86_400_000).toISOString().slice(0,10);
+          return {TimePeriod:{Start:date,End:end},Estimated:false,Total:{},Groups:[
+            {Keys:['Amazon Elastic Compute Cloud - Compute'],Metrics:amount(second?'3':'1')},
+            {Keys:['AWS Support'],Metrics:amount(second?'-0.1':'0')},
+            ...offsetting.map((value,index)=>({Keys:['Fixture service '+index],Metrics:amount(second?value:'0')}))
+          ]};
+        });
+        return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
+          ...(second ? {} : {NextPageToken:'fixture-november'})},'1.1');
+      }
       const days = body.GroupBy ? services : totals;
       return body.NextPageToken === 'fixture-page-2'
         ? awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [days[1]] }, '1.1')
@@ -317,12 +336,14 @@ test('AWS Cost Explorer requires a one-time charge confirmation before sending p
     { from: '2026-11-31' },
     { to: '2026-11-30' },
     { to: '2026-12-04' },
-    { from: '2026-11-01' },
+    { from: '2026-10-01' },
     { grouping: 'usage_type' }
   ]) {
     assert.equal((await post(path + '?/prepare', { ...form, ...extra })).status, 400);
   }
   assert.equal((await post(path + '?/prepare', form, { origin: 'https://other.example' })).status, 403);
+  await prepare({...form,from:'2026-10-02'});
+  assert.deepEqual(await paid(),[],'a 62-day quote does not dispatch a priced request before confirmation');
 
   const oldBudget = await prepare();
   await DB.prepare('UPDATE aws_cost_explorer_reports SET quote_budget=? WHERE connection_id=?')
@@ -365,7 +386,47 @@ test('AWS Cost Explorer requires a one-time charge confirmation before sending p
   assert.match(html, /<h2 id="aws-cost-explorer-result">[^<]*[ぁ-んァ-ン一-龯]/);
   assert.match(html, /-USD\s+0\.000000000000001/);
   assert.ok(!html.includes(secretAccessKey) && !html.includes(sessionToken));
+  assert.match(html,/data-aws-cost-explorer-comparison-period="day"/);
+  const week = await get(path+'?comparison=week');
+  assert.equal(week.status,200);
+  assert.match(await week.text(),/data-aws-cost-explorer-comparison-period="week"/);
+  assert.equal((await get(path+'?comparison=week',viewer)).status,403);
   assert.equal((await paid()).length, 2);
+});
+
+test('AWS Cost Explorer compares two complete saved months without any new provider request', {timeout:60_000}, async t => {
+  const {DB,id,path,get,configure,prepare,confirm,report,paid}=await awsFixture(t);
+  const withoutReport=await get(path+'?comparison=month');
+  assert.equal(withoutReport.status,200);
+  assert.doesNotMatch(await withoutReport.text(),/data-aws-cost-explorer-comparison-period/);
+  await configure(1,'comparison');
+  const quote=await prepare({from:'2026-10-01',to:'2026-11-30',grouping:'service'});
+  assert.deepEqual(await paid(),[]);
+  assert.equal((await confirm(quote)).status,303);
+  assert.equal((await report()).days.length,61);
+  const upstream=await paid();
+  assert.equal(upstream.length,2);
+  assert.deepEqual(upstream.map(row=>row.NextPageToken),[undefined,'fixture-november']);
+  const byMonth=await get(path+'?comparison=month');
+  assert.equal(byMonth.status,200);
+  const html=await byMonth.text();
+  const first=html.indexOf('data-aws-cost-explorer-comparison-period="month"');
+  const after=html.indexOf('</section>',first);
+  assert.ok(first>0 && after>first);
+  const comparison=html.slice(first,after);
+  assert.match(comparison,/data-aws-cost-explorer-comparison-currency="USD"/);
+  for (const value of ['31','87','56']) assert.match(comparison,new RegExp('USD\\s+'+value+'(?:[.][0-9]+)?'));
+  assert.match(comparison,/Amazon Elastic Compute Cloud - Compute/);
+  assert.match(comparison,/AWS Support/);
+  const other=comparison.match(/<tr\b[^>]*data-aws-cost-explorer-comparison-other[^>]*>[\s\S]*?<\/tr>/)?.[0];
+  assert.ok(other,'the comparison reports the sum of omitted service rows');
+  assert.match(other,/USD\s+0\.90?/);
+  assert.deepEqual(await paid(),upstream);
+  await DB.prepare('UPDATE credentials SET encrypted=? WHERE connection_id=?').bind('replacement-fixture-ciphertext',id).run();
+  const rotated=await get(path+'?comparison=month');
+  assert.equal(rotated.status,200);
+  assert.doesNotMatch(await rotated.text(),/data-aws-cost-explorer-comparison-period/);
+  assert.deepEqual(await paid(),upstream);
 });
 
 test('AWS Cost Explorer preserves the saved service report when throttled or when pagination exceeds its request cap',

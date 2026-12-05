@@ -5,7 +5,7 @@ const usdCentsPerRequest = 1;
 export const awsCostExplorerMaxRequests = 3;
 export const awsCostExplorerCostPerRequestUsd = (usdCentsPerRequest / 100).toFixed(2);
 export const awsCostExplorerMaxCostUsd = (usdCentsPerRequest * awsCostExplorerMaxRequests / 100).toFixed(2);
-export const awsCostExplorerMaxDays = 31;
+export const awsCostExplorerMaxDays = 62;
 
 export type AwsCostExplorerInput = {from:string;to:string;grouping:'total' | 'service'};
 

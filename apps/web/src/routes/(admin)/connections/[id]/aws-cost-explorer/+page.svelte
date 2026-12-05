@@ -3,6 +3,7 @@
   import { formatCalendarDate, formatDateTime, formatNumber, t } from '$lib/i18n';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import { lookup } from '$lib/ui/measurements';
+  import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -10,6 +11,19 @@
   const locale = $derived(data.locale);
   const quote = $derived(form?.quote);
   const report = $derived(data.report);
+  const comparison = $derived(data.comparison);
+  const comparisonPeriod = $derived(data.comparisonSelection ?? 'day');
+  const actionQuery = $derived(data.comparisonSelection ? '&comparison=' + data.comparisonSelection : '');
+  const comparisonSides = [
+    ['current', 'costChanges.current'],
+    ['previous', 'costChanges.previous']
+  ] as const;
+  const coverageIssues = [
+    ['estimated', 'awsCostExplorer.comparisonEstimated'],
+    ['estimateUnknown', 'awsCostExplorer.comparisonEstimateUnknown'],
+    ['missing', 'awsCostExplorer.comparisonMissing'],
+    ['amountsMissing', 'awsCostExplorer.comparisonAmountsMissing']
+  ] as const;
   const groupingLabels = { total: 'awsCostExplorer.dailyTotal', service: 'awsCostExplorer.byService' } as const;
   const errorLabels = {
     invalidInput: 'awsCostExplorer.invalidInput',
@@ -34,6 +48,19 @@
     .map(row => ({
       at: day.date, calendarDate: true, value: row.amount, currency: row.currency
     }))), sample => sample.currency));
+
+  function inclusiveEnd(exclusiveEnd: string) {
+    const end = new Date(exclusiveEnd);
+    end.setUTCDate(end.getUTCDate() - 1);
+    return end.toISOString().slice(0, 10);
+  }
+
+  function eligibleDays(observed: number, expected: number) {
+    return t(locale, 'awsCostExplorer.comparisonEligible', {
+      observed: formatNumber(locale, observed),
+      expected: formatNumber(locale, expected)
+    });
+  }
 
   function estimateLabel(estimated: boolean | null) {
     if (estimated === null) return t(locale, 'common.unknown');
@@ -70,7 +97,7 @@
   </p>
 
   {#if data.available}
-    <form class="filter-bar query-form" method="POST" action="?/prepare" aria-describedby="aws-cost-explorer-range aws-cost-explorer-pricing">
+    <form class="filter-bar query-form" method="POST" action={'?/prepare' + actionQuery} aria-describedby="aws-cost-explorer-range aws-cost-explorer-pricing">
       <label class="field">
         <span>{t(locale, 'common.from')}</span>
         <input type="date" name="from" value={form?.input?.from ?? quote?.from ?? data.defaults.from} max={data.defaults.to} required />
@@ -132,7 +159,7 @@
     <p id="aws-cost-explorer-expiry">
       {t(locale, 'awsCostExplorer.expiresAt', { when: formatDateTime(locale, 'UTC', quote.expiresAt) })}
     </p>
-    <form class="stack-form confirm-form" method="POST" action="?/confirm" aria-describedby="aws-cost-explorer-expiry aws-cost-explorer-pricing">
+    <form class="stack-form confirm-form" method="POST" action={'?/confirm' + actionQuery} aria-describedby="aws-cost-explorer-expiry aws-cost-explorer-pricing">
       <input type="hidden" name="quoteId" value={quote.id} />
       <label class="charge-acceptance">
         <input type="checkbox" name="acceptCharge" value="yes" required />
@@ -143,7 +170,151 @@
   </section>
 {/if}
 
+{#snippet comparisonColumns(first: 'common.currency' | 'costChanges.service')}
+  <thead>
+    <tr>
+      <th scope="col">{t(locale, first)}</th>
+      {#each comparisonSides as [side, label] (side)}
+        <th scope="col" class="numeric-value">{t(locale, label)}</th>
+      {/each}
+      <th scope="col" class="numeric-value">{t(locale, 'metric.delta')}</th>
+    </tr>
+  </thead>
+{/snippet}
+
+{#snippet comparisonAmounts(row: { current: string; previous: string; delta: string }, currency: string)}
+  {#each comparisonSides as [side] (side)}
+    <td class="numeric-value"><bdi>{formatAlertValue(locale, row[side], currency, 'money')}</bdi></td>
+  {/each}
+  <td class="numeric-value"><bdi>{formatAlertValue(locale, row.delta, currency, 'money')}</bdi></td>
+{/snippet}
+
 {#if report}
+  <section id="aws-cost-explorer-comparison" class="panel" aria-labelledby="aws-cost-explorer-comparison-title"
+    data-aws-cost-explorer-comparison data-aws-cost-explorer-comparison-period={comparisonPeriod}>
+    <header class="panel-heading">
+      <div>
+        <h2 id="aws-cost-explorer-comparison-title">{t(locale, 'awsCostExplorer.comparisonTitle')}</h2>
+        <p>{t(locale, 'awsCostExplorer.comparisonMethod')}</p>
+        {#if report.grouping === 'service'}
+          <p>{t(locale, 'awsCostExplorer.comparisonServiceSource')}</p>
+        {/if}
+      </div>
+    </header>
+    <nav class="comparison-periods" aria-label={t(locale, 'common.period')}>
+      {#each costChangePeriods as period (period)}
+        <a href={'?comparison=' + period + '#aws-cost-explorer-comparison'}
+          aria-current={period === comparisonPeriod ? 'page' : undefined}>
+          {t(locale, `costChanges.${period}`)}
+        </a>
+      {/each}
+    </nav>
+    {#if comparison}
+      <dl class="comparison-windows">
+        {#each comparisonSides as [side, label] (side)}
+          {@const window = comparison.windows[side]}
+          {@const coverage = comparison.coverage[side]}
+          <div class="comparison-window">
+            <dt>{t(locale, label)}</dt>
+            <dd>{@render dateRange(window.start, inclusiveEnd(window.end))}</dd>
+            <dd class="comparison-coverage">
+              {eligibleDays(coverage.observed, coverage.expected)}
+              {#if coverage.observed < coverage.expected}
+                <ul class="comparison-issues">
+                  {#each coverageIssues as [issue, issueLabel] (issue)}
+                    {#if coverage[issue]}
+                      {@const dates = coverage.unavailable?.filter(day => day.reason === issue) ?? []}
+                      {#snippet issueCount()}
+                        <span>{t(locale, issueLabel)}</span>
+                        <bdi>{formatNumber(locale, coverage[issue])}</bdi>
+                      {/snippet}
+                      <li>
+                        {#if dates.length}
+                          <details class="coverage-issue">
+                            <summary>{@render issueCount()}</summary>
+                            <ul class="coverage-dates">
+                              {#each dates as { date } (date)}
+                                <li><time datetime={date}>{formatCalendarDate(locale, date)}</time></li>
+                              {/each}
+                            </ul>
+                          </details>
+                        {:else}
+                          {@render issueCount()}
+                        {/if}
+                      </li>
+                    {/if}
+                  {/each}
+                </ul>
+              {/if}
+            </dd>
+          </div>
+        {/each}
+      </dl>
+      {#if comparison.comparisons.length || comparison.gaps.length}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+        <div class="table-scroll" role="region" aria-labelledby="aws-cost-explorer-comparison-title" tabindex="0">
+          <table>
+            {@render comparisonColumns('common.currency')}
+            <tbody>
+              {#each comparison.comparisons as row (row.currency)}
+                <tr data-aws-cost-explorer-comparison-currency={row.currency}>
+                  <th scope="row"><bdi>{row.currency}</bdi></th>
+                  {@render comparisonAmounts(row, row.currency)}
+                </tr>
+              {/each}
+              {#each comparison.gaps as gap (gap.currency)}
+                <tr>
+                  <th scope="row"><bdi>{gap.currency}</bdi></th>
+                  <td class="numeric-value">{eligibleDays(gap.currentObservedDays, comparison.coverage.current.expected)}</td>
+                  <td class="numeric-value">{eligibleDays(gap.previousObservedDays, comparison.coverage.previous.expected)}</td>
+                  <td class="numeric-value">{t(locale, 'common.unavailable')}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p class="panel-empty">{t(locale, 'costChanges.unavailable')}</p>
+      {/if}
+      {#if report.grouping === 'service'}
+        {#each comparison.comparisons as row (row.currency)}
+          {#if row.items.length}
+            <details class="disclosure service-comparison">
+              <summary id={'aws-cost-explorer-services-' + row.currency}>
+                {t(locale, 'awsCostExplorer.comparisonServices', { currency: row.currency })}
+              </summary>
+              {#if row.other}
+                <p>{t(locale, 'awsCostExplorer.comparisonServicePreview')}</p>
+              {/if}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+              <div class="table-scroll" role="region" aria-labelledby={'aws-cost-explorer-services-' + row.currency} tabindex="0">
+                <table>
+                  {@render comparisonColumns('costChanges.service')}
+                  <tbody>
+                    {#each row.items as service (service.id)}
+                      <tr>
+                        <th scope="row"><bdi>{service.label}</bdi></th>
+                        {@render comparisonAmounts(service, row.currency)}
+                      </tr>
+                    {/each}
+                    {#if row.other}
+                      <tr data-aws-cost-explorer-comparison-other>
+                        <th scope="row">{t(locale, 'awsCostExplorer.comparisonOtherServices', { count: formatNumber(locale, row.other.count) })}</th>
+                        {@render comparisonAmounts(row.other, row.currency)}
+                      </tr>
+                    {/if}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          {/if}
+        {/each}
+      {/if}
+    {:else}
+      <p class="panel-empty">{t(locale, 'awsCostExplorer.comparisonWaiting')}</p>
+    {/if}
+  </section>
+
   <section class="panel" aria-labelledby="aws-cost-explorer-result">
     <header class="panel-heading">
       <div>
@@ -257,6 +428,111 @@
 
   .setup {
     margin-block-start: 0.8rem;
+  }
+
+  #aws-cost-explorer-comparison th.numeric-value {
+    text-align: end;
+  }
+
+  .comparison-periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    padding-inline: 16px;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .comparison-periods a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+    padding-inline: 0.25rem;
+    border-block-end: 2px solid transparent;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .comparison-periods a:hover {
+    color: var(--text);
+  }
+
+  .comparison-periods a[aria-current] {
+    border-color: var(--primary);
+    color: var(--text);
+    font-weight: 650;
+  }
+
+  .comparison-windows {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 0.75rem;
+    margin: 0;
+    padding: 16px;
+  }
+
+  .comparison-window {
+    display: grid;
+    align-content: start;
+    gap: 0.28rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-muted);
+  }
+
+  .comparison-window dt {
+    font-weight: 650;
+  }
+
+  .comparison-window dd {
+    margin: 0;
+  }
+
+  .comparison-coverage {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .comparison-issues {
+    display: grid;
+    gap: 0.2rem;
+    margin: 0.38rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .comparison-issues bdi {
+    margin-inline-start: 0.5rem;
+    font-weight: 650;
+  }
+
+  .coverage-issue summary {
+    min-block-size: 44px;
+    padding-block: 0.65rem;
+    cursor: pointer;
+  }
+
+  .coverage-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin-block-end: 0.35rem;
+    padding-inline-start: 1rem;
+    list-style: none;
+  }
+
+  .service-comparison {
+    margin: 0.75rem 16px;
+  }
+
+  .service-comparison summary {
+    min-block-size: 44px;
+  }
+
+  .service-comparison p {
+    padding: 0.5rem;
+    color: var(--muted);
+    font-size: 0.85rem;
   }
 
   .daily-charts {
