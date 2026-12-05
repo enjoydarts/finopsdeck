@@ -15,6 +15,9 @@
     fullReportLink: string;
   } = $props();
 
+  let selected = $derived(options?.archives?.find(archive => archive.id === options?.selectedId)?.id ?? '');
+  let previousSelected = $derived(options?.archives?.find(archive => archive.id === options?.previousSelectedId)?.id ?? '');
+
   const groupingLabels = {
     project_id: 'openaiCost.project',
     line_item: 'openaiCost.lineItem',
@@ -57,6 +60,40 @@
   </ul>
 {/snippet}
 
+{#snippet archiveSource(summary: OpenAiCostArchiveSummary)}
+  {#if connectionId}
+    <p class="archive-source">
+      <a href={'/connections/' + encodeURIComponent(connectionId) + '/openai-costs?' + new URLSearchParams({ archive: summary.id })}>
+        {t(locale, 'openaiCost.archiveOpen')}
+      </a>
+    </p>
+  {/if}
+  <dl class="data-facts">
+    <div>
+      <dt>{t(locale, 'openaiCost.archiveCaptured')}</dt>
+      <dd><time datetime={summary.readAt}>{formatDateTime(locale, 'UTC', summary.readAt)}</time></dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'costChanges.openAiArchiveRange')}</dt>
+      <dd>
+        <time datetime={summary.from}>{formatCalendarDate(locale, summary.from)}</time>
+        {#if summary.from !== summary.to}
+          <span aria-hidden="true"> – </span>
+          <time datetime={summary.to}>{formatCalendarDate(locale, summary.to)}</time>
+        {/if}
+      </dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'openaiCost.grouping')}</dt>
+      <dd>{t(locale, groupingLabels[summary.grouping])}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'openaiCost.archiveMatchedPairs')}</dt>
+      <dd class="numeric-value">{formatNumber(locale, summary.matchedCount)}</dd>
+    </div>
+  </dl>
+{/snippet}
+
 <section class="panel" aria-labelledby="openai-archive-comparison-title" data-openai-archive-comparison={archiveComparison?.state}>
   <header class="panel-heading">
     <div>
@@ -69,22 +106,33 @@
   </header>
 
   {#if options?.archives?.length}
-    {@const selected = options.archives.some(archive => archive.id === options.selectedId) ? options.selectedId : ''}
     <form class="filter-bar archive-picker" action="/costs/changes" method="GET" aria-labelledby="openai-archive-comparison-title">
       <input type="hidden" name="provider" value="openai" />
       <input type="hidden" name="period" value={period} />
       <input type="hidden" name="connectionId" value={options.connectionId} />
       <label class="field">
-        <span>{t(locale, 'openaiCost.archiveBadge')}</span>
-        <select name="openAiArchiveId" value={selected} required>
+        <span>{t(locale, 'costChanges.openAiArchiveCurrent')}</span>
+        <select name="openAiArchiveId" bind:value={selected} required>
           <option value="" disabled>{t(locale, 'costChanges.openAiArchiveChoose')}</option>
           {#each options.archives as archive (archive.id)}
-            <option value={archive.id}>{archiveOption(archive)}</option>
+            <option value={archive.id} disabled={archive.id === previousSelected}>{archiveOption(archive)}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="field">
+        <span>{t(locale, 'costChanges.openAiArchivePrevious')}</span>
+        <select name="openAiPreviousArchiveId" bind:value={previousSelected} aria-describedby="openai-archive-grouping-help">
+          <option value="">{t(locale, 'costChanges.openAiArchiveSame')}</option>
+          {#each options.archives as archive (archive.id)}
+            <option value={archive.id} disabled={archive.id === selected}>{archiveOption(archive)}</option>
           {/each}
         </select>
       </label>
       <button class="button button-secondary" type="submit">{t(locale, 'costChanges.openAiArchiveCompare')}</button>
     </form>
+    {#if archiveComparison?.state !== 'different_grouping'}
+      <p id="openai-archive-grouping-help" class="panel-note">{t(locale, 'costChanges.openAiArchiveGroupingHelp')}</p>
+    {/if}
   {:else if options?.archives === null}
     <p class="panel-empty" role="status">{t(locale, 'common.unavailable')}</p>
   {:else if options}
@@ -92,38 +140,21 @@
   {/if}
 
   {#if archiveComparison?.state === 'ready'}
-    {@const { summary, series } = archiveComparison}
-    {#if connectionId}
-      <p class="archive-source">
-        <a href={'/connections/' + encodeURIComponent(connectionId) + '/openai-costs?' + new URLSearchParams({ archive: summary.id })}>
-          {t(locale, 'openaiCost.archiveOpen')}
-        </a>
-      </p>
+    {@const { summary, previousSummary, series } = archiveComparison}
+    {#if previousSummary}
+      <div class="archive-sources">
+        <div data-openai-archive-source="current">
+          <h3>{t(locale, 'costChanges.current')}</h3>
+          {@render archiveSource(summary)}
+        </div>
+        <div data-openai-archive-source="previous">
+          <h3>{t(locale, 'costChanges.previous')}</h3>
+          {@render archiveSource(previousSummary)}
+        </div>
+      </div>
+    {:else}
+      {@render archiveSource(summary)}
     {/if}
-    <dl class="data-facts">
-      <div>
-        <dt>{t(locale, 'openaiCost.archiveCaptured')}</dt>
-        <dd><time datetime={summary.readAt}>{formatDateTime(locale, 'UTC', summary.readAt)}</time></dd>
-      </div>
-      <div>
-        <dt>{t(locale, 'costChanges.openAiArchiveRange')}</dt>
-        <dd>
-          <time datetime={summary.from}>{formatCalendarDate(locale, summary.from)}</time>
-          {#if summary.from !== summary.to}
-            <span aria-hidden="true"> – </span>
-            <time datetime={summary.to}>{formatCalendarDate(locale, summary.to)}</time>
-          {/if}
-        </dd>
-      </div>
-      <div>
-        <dt>{t(locale, 'openaiCost.grouping')}</dt>
-        <dd>{t(locale, groupingLabels[summary.grouping])}</dd>
-      </div>
-      <div>
-        <dt>{t(locale, 'openaiCost.archiveMatchedPairs')}</dt>
-        <dd class="numeric-value">{formatNumber(locale, summary.matchedCount)}</dd>
-      </div>
-    </dl>
 
     {#each series as entry (entry.currency)}
       {@const { currency } = entry}
@@ -193,6 +224,8 @@
     {:else}
       <p class="panel-empty" role="status">{t(locale, 'costChanges.openAiArchiveUnavailable')}</p>
     {/each}
+  {:else if archiveComparison?.state === 'different_grouping'}
+    <p id="openai-archive-grouping-help" class="panel-empty" role="status">{t(locale, 'costChanges.openAiArchiveDifferentGrouping')}</p>
   {:else if archiveComparison}
     <p class="panel-empty" role="status">
       {t(locale, archiveComparison.state === 'too_many' ? 'costChanges.tooMany' : 'costChanges.openAiArchiveUnavailable')}
@@ -211,6 +244,15 @@
   }
 
   .archive-source {
+    padding: 0.65rem 1.15rem 0;
+  }
+
+  .archive-sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  }
+
+  .archive-sources h3 {
     padding: 0.65rem 1.15rem 0;
   }
 

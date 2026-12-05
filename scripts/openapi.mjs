@@ -510,20 +510,22 @@ const openAiArchiveSeries = { oneOf: [
     missingDates: array(date), changedDates: array(date)
   })
 ] };
+const openAiArchiveSummary = object({
+  id: uuidV4, from: date, to: date,
+  grouping: choices('project_id', 'line_item', 'api_source', 'completion_window'),
+  readAt: utc,
+  matchedCount: { ...integers(1, 496), description: 'Matched day and currency partitions in the archived date range.' }
+});
 const costChangeOpenAiArchive = {
-  description: 'Optional detail from the selected OpenAI cost archive. Unavailable means the archive cannot be used for the selected scope. Too many means a report limit withheld the detail.',
+  description: 'Optional detail from one or two selected OpenAI cost archives. Unavailable means the selected scope or archive evidence is unusable. Different grouping means both archives are accessible and their groupings differ. Too many means a report limit withheld the detail.',
   oneOf: [
     object({
       state: literal('ready'),
-      summary: object({
-        id: uuidV4, from: date, to: date,
-        grouping: choices('project_id', 'line_item', 'api_source', 'completion_window'),
-        readAt: utc,
-        matchedCount: { ...integers(1, 496), description: 'Matched day and currency partitions in the archived date range.' }
-      }),
+      summary: { ...openAiArchiveSummary, description: 'Archive used for the current window in a pair, or for both windows with a single archive.' },
+      previousSummary: { ...openAiArchiveSummary, description: 'Archive used for the previous window. Present only in ready paired reports.' },
       series: array(openAiArchiveSeries)
-    }),
-    object({ state: choices('unavailable', 'too_many') })
+    }, ['state', 'summary', 'series']),
+    object({ state: choices('unavailable', 'too_many', 'different_grouping') })
   ]
 };
 const costChangeReportFields = {
@@ -667,9 +669,9 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting an OpenAI cost archive requires an administrator or owner session cookie. Read tokens can access the native comparison when the archive parameter is omitted. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting either OpenAI archive parameter requires an administrator or owner session cookie. Read tokens can access the native comparison by omitting both archive parameters. With a pair, each archive supplies its corresponding window, up to 31 days per archive in one D1 query. A missing day stays missing even when the other archive contains it. The month period supports the last two fully reported calendar months. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'),
-        parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId')],
+        parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
@@ -788,7 +790,11 @@ const document = {
       },
       CostChangeOpenAiArchiveId: {
         name: 'openAiArchiveId', in: 'query', schema: uuidV4,
-        description: 'Select one saved OpenAI cost archive. Requires provider=openai, an explicit valid connectionId, and an administrator or owner session cookie.'
+        description: 'Select a saved OpenAI cost archive for both windows, or for the current window when paired with openAiPreviousArchiveId. Requires provider=openai, an explicit valid connectionId, and an administrator or owner session cookie.'
+      },
+      CostChangeOpenAiPreviousArchiveId: {
+        name: 'openAiPreviousArchiveId', in: 'query', schema: uuidV4,
+        description: 'Select the saved OpenAI cost archive for the previous window. Requires a distinct openAiArchiveId, provider=openai, an explicit valid connectionId, and an administrator or owner session cookie.'
       },
       ExportFormat: { name: 'format', in: 'query', schema: { ...choices('json', 'csv'), default: 'json' } }
     },

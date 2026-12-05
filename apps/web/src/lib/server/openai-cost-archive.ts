@@ -74,10 +74,9 @@ function decode(summary:OpenAiCostArchiveSummary,raw:unknown):OpenAiCostArchive|
   return {summary,report:{from,to,grouping,readAt,days,breakdownError:null},savedReconciliation};
 }
 
-export async function readOpenAiCostArchive(db:D1Database,connectionId:string,archiveId:string):Promise<OpenAiCostArchive|null> {
-  const row = await db.prepare(`SELECT ${columns},a.snapshot ${activeArchives} AND a.id=?2
-    AND length(CAST(a.snapshot AS BLOB))<=?3`)
-    .bind(connectionId,archiveId,maxBytes).first<OpenAiCostArchiveSummary & {snapshot:string}>();
+type ArchiveRow = OpenAiCostArchiveSummary & {snapshot:string};
+
+function decodeRow(row:ArchiveRow|null|undefined):OpenAiCostArchive|null {
   if (!row) return null;
   const {snapshot,...summary} = row;
   try {
@@ -85,6 +84,29 @@ export async function readOpenAiCostArchive(db:D1Database,connectionId:string,ar
   } catch {
     return null;
   }
+}
+
+export async function readOpenAiCostArchive(db:D1Database,connectionId:string,archiveId:string):Promise<OpenAiCostArchive|null> {
+  const row = await db.prepare(`SELECT ${columns},a.snapshot ${activeArchives} AND a.id=?2
+    AND length(CAST(a.snapshot AS BLOB))<=?3`)
+    .bind(connectionId,archiveId,maxBytes).first<ArchiveRow>();
+  return decodeRow(row);
+}
+
+export async function readOpenAiComparisonArchives(db:D1Database,connectionId:string,currentId:string,previousId?:string) {
+  if (previousId === undefined) {
+    const current = await readOpenAiCostArchive(db,connectionId,currentId);
+    return current && {previous:current,current};
+  }
+  if (currentId === previousId) return null;
+  // Both IDs must pass the same connection and generation guard in one SQLite snapshot.
+  const {results} = await db.prepare(`SELECT ${columns},a.snapshot ${activeArchives} AND a.id IN (?2,?3)
+    AND length(CAST(a.snapshot AS BLOB))<=?4`)
+    .bind(connectionId,currentId,previousId,maxBytes).all<ArchiveRow>();
+  if (results.length !== 2) return null;
+  const current = decodeRow(results.find(row=>row.id === currentId));
+  const previous = decodeRow(results.find(row=>row.id === previousId));
+  return current && previous && {previous,current};
 }
 
 export async function saveOpenAiCostArchive(db:D1Database,connectionId:string,guard:{generation:number;encrypted:string},

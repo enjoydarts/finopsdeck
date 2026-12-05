@@ -135,7 +135,8 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     assert.match(html,/name="connectionId"/);
     assert.match(html,new RegExp('/dashboards/openai\\?connection='+connectionId));
     assert.ok(html.includes(formatAlertValue('ja',exact,'USD','money')));
-    await assertArchivedCostComparison(DB,request,browser,{cookie,bearer,base,changes,api,scope,previous,current,observedAt,exact});
+    const viewerCookie = await assertArchivedCostComparison(DB,request,browser,{cookie,bearer,base,changes,api,scope,previous,current,observedAt,exact});
+    await assertPairedMonthlyArchives(DB,request,browser,{cookie,bearer,base,observedAt,viewerCookie});
     await DB.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)').bind(connectionId,current.slice(0,10),observedAt).run();
     assert.deepEqual((await readComparison(scope)).comparisons,[]);
 
@@ -245,6 +246,129 @@ async function assertArchivedCostComparison(db,request,browser,context) {
   const retired = await ownerApi();
   assert.deepEqual(retired.openAiArchive,{state:'unavailable'});
   assert.deepEqual(retired.comparisons,native.comparisons);
+  return viewerCookie;
+}
+
+async function assertPairedMonthlyArchives(db,request,browser,{cookie,bearer,base,observedAt,viewerCookie}) {
+  const previousArchiveId = '31371786-887a-4c37-b3fc-8e54eef0ff1a';
+  const currentArchiveId = '31371786-887a-4c37-b3fc-8e54eef0ff1b';
+  const project = 'project-paired-month-cost-evidence';
+  const originalApi = '/api/v1/cost-changes?provider=openai&period=month&connectionId='+otherId;
+  const currentSelection = '&openAiArchiveId='+currentArchiveId;
+  const pairSelection = currentSelection+'&openAiPreviousArchiveId='+previousArchiveId;
+  const entries = (start,end,capturedAt,total,allocated,remaining) => {
+    const data = [];
+    for (let time=Date.parse(start);time<Date.parse(end);time+=dayMs) {
+      data.push({day:new Date(time).toISOString().slice(0,10),currency:'USD',total,groupedTotal:total,
+        savedTotal:total,savedObservedAt:capturedAt,groups:[
+          {name:project,amount:allocated,quantity:null,quantityUnit:null},
+          {name:null,amount:remaining,quantity:null,quantityUnit:null}
+        ]});
+    }
+    return data;
+  };
+  const previousCapture = '2026-11-03T12:00:00.000Z';
+  const currentCapture = '2026-12-03T12:00:00.000Z';
+  const previous = entries('2026-10-01','2026-11-01',previousCapture,'1.000000000000000001','0.5','0.500000000000000001');
+  const current = entries('2026-11-01','2026-12-01',currentCapture,'2','1.5','0.5');
+  const save = (id,capturedAt,rows) => db.prepare(`INSERT INTO openai_cost_breakdown_archives
+    (id,connection_id,generation,grouping,from_day,to_day,read_at,matched_count,snapshot)
+    VALUES (?,?,0,'project_id',?,?,?,?,?)`)
+    .bind(id,otherId,rows[0].day,rows.at(-1).day,capturedAt,rows.length,JSON.stringify(rows));
+  await db.batch([
+    db.prepare("UPDATE connections SET status='connected' WHERE id=?").bind(otherId),
+    db.prepare("INSERT INTO credentials (connection_id,encrypted) VALUES (?,'fixture-unused')").bind(otherId),
+    ...[...previous,...current].map(row=>dailyCost(db,otherId,row.day+'T00:00:00.000Z',row.total,observedAt)),
+    save(previousArchiveId,previousCapture,previous),save(currentArchiveId,currentCapture,current)
+  ]);
+  const read = async selection => {
+    const response = await request(originalApi+selection,{headers:{cookie}});
+    assert.equal(response.status,200);
+    return (await response.json()).data;
+  };
+  const pair = await read(pairSelection);
+  assert.deepEqual(pair.windows,{
+    previous:{start:'2026-10-01',end:'2026-11-01'},
+    current:{start:'2026-11-01',end:'2026-12-01'}
+  });
+  assert.equal(pair.openAiArchive.state,'ready');
+  assert.equal(pair.openAiArchive.previousSummary.id,previousArchiveId);
+  assert.equal(pair.openAiArchive.previousSummary.readAt,previousCapture);
+  assert.equal(pair.openAiArchive.summary.id,currentArchiveId);
+  assert.equal(pair.openAiArchive.summary.readAt,currentCapture);
+  assert.deepEqual(pair.openAiArchive.series,[{state:'ready',currency:'USD',previous:'31.000000000000000031',
+    current:'60',delta:'28.999999999999999969',matched:1,groups:[{name:project,previous:'15.5',current:'45',delta:'29.5'}],
+    other:null,residual:'-0.500000000000000031'}]);
+  assert.deepEqual(pair.comparisons,(await read('')).comparisons);
+  const single = await read(currentSelection);
+  assert.equal(single.openAiArchive.previousSummary,undefined);
+  assert.deepEqual(single.openAiArchive.series,[{state:'incomplete',currency:'USD',
+    missingDates:previous.map(({day})=>day),changedDates:[]}]);
+  const callMcp = (auth,archives) => request('/mcp',{method:'POST',headers:{origin:base,...auth,'content-type':'application/json',
+    accept:'application/json, text/event-stream'},body:JSON.stringify({
+      jsonrpc:'2.0',id:8,method:'tools/call',params:{name:'get_cost_changes',arguments:{
+        provider:'openai',period:'month',connectionId:otherId,...archives
+      }}
+    })});
+  const pairArguments = {openAiArchiveId:currentArchiveId,openAiPreviousArchiveId:previousArchiveId};
+  const mcp = await callMcp({cookie},pairArguments);
+  assert.equal(mcp.status,200);
+  assert.deepEqual((await mcp.json()).result.structuredContent.data,pair);
+  const view = '/costs/changes?provider=openai&period=month&connectionId='+otherId;
+  const page = await browser(view+pairSelection);
+  assert.equal(page.status,200);
+  const html = await page.text();
+  assert.match(html,/name="openAiPreviousArchiveId"/);
+  assert.match(html,/data-openai-archive-source="previous"/);
+  assert.match(html,/data-openai-archive-source="current"/);
+  assert.match(html,/data-openai-archive-series="ready"/);
+  assert.ok(html.includes(project));
+  const blankEarlier = await browser(view+currentSelection+'&openAiPreviousArchiveId=');
+  assert.equal(blankEarlier.status,200);
+  assert.match(await blankEarlier.text(),/data-openai-archive-series="incomplete"/);
+  assert.equal((await browser(view+'&openAiPreviousArchiveId=')).status,400);
+  for (const invalid of [
+    '&openAiPreviousArchiveId='+previousArchiveId,
+    currentSelection+'&openAiPreviousArchiveId='+currentArchiveId.toUpperCase(),
+    pairSelection+'&openAiPreviousArchiveId='+previousArchiveId
+  ]) {
+    assert.equal((await request(originalApi+invalid,{headers:{cookie}})).status,400);
+    assert.equal((await browser(view+invalid)).status,400);
+  }
+  const restricted = new RegExp(project+'|'+previousArchiveId+'|'+currentArchiveId);
+  for (const headers of [bearer,{cookie:viewerCookie}]) {
+    const denied = await request(originalApi+pairSelection,{headers});
+    assert.equal(denied.status,403);
+    assert.doesNotMatch(await denied.text(),restricted);
+    assert.equal((await request(originalApi+'&openAiPreviousArchiveId='+previousArchiveId,{headers})).status,403);
+    const deniedMcp = await callMcp(headers,pairArguments);
+    assert.equal(deniedMcp.status,200);
+    const tool = await deniedMcp.json();
+    assert.equal(tool.result.isError,true);
+    assert.doesNotMatch(JSON.stringify(tool),restricted);
+  }
+  assert.equal((await request(view+pairSelection,{headers:{cookie:viewerCookie}})).status,403);
+  const otherConnectionId = '16d3343f-3901-41af-b9d6-6d8a5641852c';
+  const crossConnection = await read(currentSelection+'&openAiPreviousArchiveId='+otherConnectionId);
+  assert.deepEqual(crossConnection.openAiArchive,{state:'unavailable'});
+
+  await db.prepare("UPDATE openai_cost_breakdown_archives SET grouping='line_item' WHERE id=?").bind(previousArchiveId).run();
+  const mixedGrouping = await read(pairSelection);
+  assert.deepEqual(mixedGrouping.openAiArchive,{state:'different_grouping'});
+  assert.deepEqual(mixedGrouping.comparisons,pair.comparisons);
+  const mixedPage = await browser(view+pairSelection);
+  assert.equal(mixedPage.status,200);
+  const mixedMarkup = await mixedPage.text();
+  assert.match(mixedMarkup,/data-openai-archive-comparison="different_grouping"/);
+  assert.doesNotMatch(mixedMarkup,new RegExp(project));
+  await db.prepare("UPDATE openai_cost_breakdown_archives SET grouping='project_id' WHERE id=?").bind(previousArchiveId).run();
+
+  const revise = (day,amount) => db.prepare(`UPDATE cost_records SET reported_cost=?
+    WHERE connection_id=? AND billing_currency='USD' AND charge_period_start=?`).bind(amount,otherId,day+'T00:00:00.000Z');
+  await db.batch([revise('2026-11-09','2.1'),revise('2026-11-10','1.9')]);
+  const revised = await read(pairSelection);
+  assert.deepEqual(revised.comparisons,pair.comparisons);
+  assert.deepEqual(revised.openAiArchive.series,[{state:'incomplete',currency:'USD',missingDates:[],changedDates:['2026-11-09','2026-11-10']}]);
 }
 
 async function assertMonthEndForecast(db,request,browser,bearer) {

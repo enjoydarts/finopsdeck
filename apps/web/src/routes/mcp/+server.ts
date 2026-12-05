@@ -102,21 +102,27 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional(),
       connectionId: z.uuid().optional(),
       openAiArchiveId: z.uuidv4().optional().describe(
-        'Saved OpenAI cost archive. Requires provider openai, an explicit connectionId, and a workspace admin or owner session.'
+        'Saved OpenAI cost archive for both windows, or the current window when paired with openAiPreviousArchiveId. Requires provider openai, an explicit connectionId, and a workspace admin or owner session.'
+      ),
+      openAiPreviousArchiveId: z.uuidv4().optional().describe(
+        'Saved OpenAI cost archive for the previous window. Requires a distinct openAiArchiveId for the current window and the same connection and session scope.'
       )
     }),
     annotations
-  }, async ({ provider, period, displayCurrency, connectionId, openAiArchiveId }) => {
-    if (openAiArchiveId !== undefined) {
+  }, async ({ provider, period, displayCurrency, connectionId, openAiArchiveId, openAiPreviousArchiveId }) => {
+    const archiveId = openAiArchiveId?.toLowerCase();
+    const previousArchiveId = openAiPreviousArchiveId?.toLowerCase();
+    if (archiveId !== undefined || previousArchiveId !== undefined) {
       if (!hasWorkspacePermission(locals.member?.role, 'admin')) {
         return { isError: true, content: [{ type: 'text', text: t(locals.locale, 'error.forbidden') }] };
       }
-      if (provider !== 'openai' || connectionId === undefined) return invalidToolInput(locals.locale);
+      if (provider !== 'openai' || connectionId === undefined || archiveId === undefined ||
+        archiveId === previousArchiveId) return invalidToolInput(locals.locale);
     }
     if (connectionId !== undefined && !costChangeConnectionProviders.has(provider)) return invalidToolInput(locals.locale);
     const now = new Date();
     return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
-      connectionId:connectionId?.toLowerCase(), openAiArchiveId:openAiArchiveId?.toLowerCase() }), now.toISOString());
+      connectionId:connectionId?.toLowerCase(), openAiArchiveId:archiveId, openAiPreviousArchiveId:previousArchiveId }), now.toISOString());
   });
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {
     const now = new Date();

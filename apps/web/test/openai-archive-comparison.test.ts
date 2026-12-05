@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import type { OpenAiCostGroup } from '../../../packages/providers/openai/cost-breakdown.ts';
+import type { OpenAiCostGroup, OpenAiCostGrouping } from '../../../packages/providers/openai/cost-breakdown.ts';
 import type { DailyCostReading } from '../src/lib/server/daily-cost-evidence.ts';
 import { loadOpenAiArchivedCostChanges } from '../src/lib/server/openai-archive-comparison.ts';
 
@@ -19,7 +19,8 @@ function ledger(day:string,currency:string,amount:string):DailyCostReading {
     chargeEnd:new Date(Date.parse(day)+86_400_000).toISOString(),observedAt:readAt,sourceRecordKey:day,projects:[]};
 }
 
-function fixture(partitions:ReturnType<typeof partition>[]) {
+type ArchiveOptions = {from?:string;to?:string;at?:string;grouping?:OpenAiCostGrouping};
+function fixture(partitions:ReturnType<typeof partition>[],options:ArchiveOptions = {}) {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const name of readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort()) {
@@ -28,17 +29,20 @@ function fixture(partitions:ReturnType<typeof partition>[]) {
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,generation,created_at,due_at)
     VALUES ('one','openai','OpenAI','connected',1,'2026-01-01',0);
     INSERT INTO credentials VALUES ('one','credential');`);
-  function store(id:string,items:typeof partitions) {
+  function store(id:string,items:typeof partitions,{from = dates[0],to = dates[3],grouping = 'line_item',
+    at = id === 'selected' ? readAt : '2026-03-04T01:00:00.000Z'}:ArchiveOptions = {}) {
     sql.prepare(`INSERT INTO openai_cost_breakdown_archives
       (id,connection_id,generation,grouping,from_day,to_day,read_at,matched_count,snapshot)
-      VALUES (?,'one',1,'line_item',?,?,?,?,?)`)
-      .run(id,dates[0],dates[3],id === 'selected' ? readAt : '2026-03-04T01:00:00.000Z',items.length,JSON.stringify(items));
+      VALUES (?,'one',1,?,?,?,?,?,?)`)
+      .run(id,grouping,from,to,at,items.length,JSON.stringify(items));
   }
-  store('selected',partitions);
+  store('selected',partitions,options);
+  const queries:string[] = [];
   const db = {prepare:(query:string)=>({bind:(...values:SQLInputValue[])=>({
-    first:()=>sql.prepare(query).get(...values) ?? null
+    first:()=>{queries.push(query); return sql.prepare(query).get(...values) ?? null;},
+    all:()=>{queries.push(query); return {results:sql.prepare(query).all(...values)};}
   })})} as unknown as D1Database;
-  return {db,store,sql,[Symbol.dispose]:()=>sql.close()};
+  return {db,store,sql,queries,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('matches only the two selected UTC windows, retaining signed, zero, quantity and residual evidence',async()=>{
@@ -56,6 +60,7 @@ test('matches only the two selected UTC windows, retaining signed, zero, quantit
   const result = await loadOpenAiArchivedCostChanges(f.db,'one','selected',windows,rows,['EUR','USD'],readAt);
   assert.equal(result.state,'ready');
   assert.equal(result.summary.id,'selected');
+  assert.equal('previousSummary' in result,false);
   assert.deepEqual(result.series,[
     {state:'ready',currency:'EUR',previous:'0',current:'0',delta:'0',matched:1,
       groups:[{name:'cost',previous:'0',current:'0',delta:'0'}],other:null,residual:'0'},
@@ -113,4 +118,81 @@ test('returns all missing dates for complete ledger windows that exceed a single
   assert.equal(series.missingDates.at(-1),'2026-02-28');
   assert.deepEqual(await loadOpenAiArchivedCostChanges(f.db,'one','selected',
     {...range,previous:{start:'2025-11-01',end:'2026-02-01'}},[],['USD'],readAt),{state:'too_many'});
+});
+
+test('compares two closed calendar months from their assigned archives with exact native totals and quantity drivers',async()=>{
+  const range = {previous:{start:'2026-01-01',end:'2026-02-01'},current:{start:'2026-02-01',end:'2026-03-01'}};
+  const january = Array.from({length:31},(_,i)=>'2026-01-'+String(i+1).padStart(2,'0'));
+  const february = Array.from({length:28},(_,i)=>'2026-02-'+String(i+1).padStart(2,'0'));
+  const previous = january.map(day=>partition(day,'USD','2',[group('usage','2','2')]));
+  const current = february.map(day=>partition(day,'USD','3',[group('usage','3','1')]));
+  previous[30] = partition(january[30]!,'USD','1.999999999999999989',[group('usage','2','2'),group('credit','-0.000000000000000011')]);
+  current[0] = partition(february[0]!,'USD','3.000000000000000009',[group('usage','3','1'),group('adjustment','0.000000000000000009')]);
+  const previousEur = january.map(day=>partition(day,'EUR','0.00'));
+  const currentEur = february.map(day=>partition(day,'EUR','-1'));
+  using f = fixture([...current,...currentEur],{from:february[0],to:february.at(-1)});
+  f.store('previous',[...previous,...previousEur],{from:january[0],to:january.at(-1),at:readAt});
+  const rows = [...previous,...previousEur,...current,...currentEur].map(r=>ledger(r.day,r.currency,r.total));
+  const compare = (current:string,previous:string)=>
+    loadOpenAiArchivedCostChanges(f.db,'one',current,range,rows,['USD','EUR'],readAt,previous);
+  const result = await compare('selected','previous');
+  assert.equal(f.queries.length,1);
+  assert.equal(result.state,'ready');
+  assert.equal(result.summary.id,'selected');
+  assert.equal(result.previousSummary?.id,'previous');
+  assert.deepEqual(result.series,[
+    {state:'ready',currency:'EUR',previous:'0',current:'-28',delta:'-28',matched:1,
+      groups:[{name:'cost',previous:'0',current:'-28',delta:'-28'}],other:null,residual:'0'},
+    {state:'ready',currency:'USD',previous:'61.999999999999999989',current:'84.000000000000000009',
+      delta:'22.00000000000000002',matched:1,other:null,residual:'0.00000000000000002',
+      groups:[{name:'usage',previous:'62',current:'84',delta:'22',quantityDrivers:{unit:'tokens',
+        previousQuantity:'62',currentQuantity:'28',previousAverage:'1',currentAverage:'3',
+        quantityEffect:'-34',averageCostEffect:'56',residual:'0'}}]}
+  ]);
+  const swapped = await compare('previous','selected');
+  assert.equal(swapped.state,'ready');
+  assert.deepEqual(swapped.series,['EUR','USD'].map(currency=>({state:'incomplete',currency,
+    missingDates:[...january,...february],changedDates:[]})));
+});
+
+test('uses each assigned partition exclusively even if the other archive contains the missing or revised day',async()=>{
+  const correct = dates.map(day=>partition(day,'USD','1'));
+  using f = fixture([correct[0]!,correct[1]!,partition(dates[2],'USD','1.000000000000000001')]);
+  f.store('previous',[partition(dates[0],'USD','0.999999999999999999'),correct[2]!,correct[3]!]);
+  const rows = correct.map(r=>ledger(r.day,r.currency,r.total));
+  const result = await loadOpenAiArchivedCostChanges(f.db,'one','selected',windows,rows,['USD'],
+    '2026-03-05T00:00:00.000Z','previous');
+  assert.equal(result.state,'ready');
+  assert.deepEqual(result.series,[{state:'incomplete',currency:'USD',
+    missingDates:[dates[1],dates[3]],changedDates:[dates[0],dates[2]]}]);
+});
+
+test('requires both authorized, valid, distinct archives before reporting a grouping mismatch',async()=>{
+  const items = dates.map(day=>partition(day,'USD','0'));
+  using f = fixture(items);
+  f.store('previous',items,{grouping:'project_id'});
+  const rows = items.map(r=>ledger(r.day,r.currency,r.total));
+  const cutoff = '2026-03-05T00:00:00.000Z';
+  const compare = (current = 'selected',previous = 'previous',asOf = cutoff)=>
+    loadOpenAiArchivedCostChanges(f.db,'one',current,windows,rows,['USD'],asOf,previous);
+  assert.deepEqual(await compare(),{state:'different_grouping'});
+  assert.deepEqual(await compare('previous','selected'),{state:'different_grouping'});
+  for (const [current,previous] of [['selected','absent'],['absent','previous'],['selected','selected']]) {
+    assert.deepEqual(await compare(current,previous),{state:'unavailable'});
+  }
+  assert.deepEqual(await compare('selected','previous',readAt),{state:'unavailable'});
+  assert.deepEqual(await compare('previous','selected',readAt),{state:'unavailable'});
+  f.sql.exec(`INSERT INTO connections (id,provider_id,label,status,generation,created_at,due_at)
+    VALUES ('other','openai','Other','connected',1,'2026-01-01',0);
+    INSERT INTO credentials VALUES ('other','credential');`);
+  for (const damage of ["UPDATE openai_cost_breakdown_archives SET connection_id='other' WHERE id='previous'",
+    "UPDATE openai_cost_breakdown_archives SET generation=0 WHERE id='previous'",
+    "UPDATE openai_cost_breakdown_archives SET snapshot='[]' WHERE id='previous'",
+    "UPDATE openai_cost_breakdown_archives SET snapshot='[]' WHERE id='selected'",
+    "UPDATE connections SET status='paused' WHERE id='one'", "DELETE FROM credentials WHERE connection_id='one'"]) {
+    f.sql.exec('SAVEPOINT damage');
+    f.sql.exec(damage);
+    assert.deepEqual(await compare(),{state:'unavailable'});
+    f.sql.exec('ROLLBACK TO damage; RELEASE damage');
+  }
 });

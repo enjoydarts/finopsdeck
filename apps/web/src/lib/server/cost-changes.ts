@@ -332,8 +332,9 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
 
 export async function loadCostChanges(db: D1Database, options: {
   provider: Provider; period: CostChangePeriod; now?: Date; displayCurrency?: string; connectionId?:string; openAiArchiveId?:string;
+  openAiPreviousArchiveId?:string;
 }) {
-  const {provider,period,now = new Date(),displayCurrency,connectionId,openAiArchiveId} = options;
+  const {provider,period,now = new Date(),displayCurrency,connectionId,openAiArchiveId,openAiPreviousArchiveId} = options;
   const oci = provider === 'oci';
   const requestedArchive = provider === 'openai' && connectionId ? openAiArchiveId : undefined;
   const archiveUnavailable = {state:'unavailable'} as const;
@@ -460,7 +461,7 @@ export async function loadCostChanges(db: D1Database, options: {
   if (requestedArchive) {
     const openAiArchive = report.comparisons.length && connection.id === connectionId
       ? await loadOpenAiArchivedCostChanges(db,connection.id,requestedArchive,windows,rows,
-        report.comparisons.map(({currency})=>currency),now.toISOString()).catch(()=>archiveUnavailable)
+        report.comparisons.map(({currency})=>currency),now.toISOString(),openAiPreviousArchiveId).catch(()=>archiveUnavailable)
       : archiveUnavailable;
     const detailed = {...report,openAiArchive};
     if (reportFits(detailed)) return detailed;

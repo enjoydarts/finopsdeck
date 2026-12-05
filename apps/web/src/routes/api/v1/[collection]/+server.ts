@@ -18,6 +18,11 @@ import { costChangePeriods } from '../../../../../../../packages/pricing/src/cos
 export const GET: RequestHandler = async ({ locals, params, url }) => {
   const db = locals.env.DB;
   const query = url.searchParams;
+  if (params.collection === 'cost-changes' &&
+    (query.has('openAiArchiveId') || query.has('openAiPreviousArchiveId')) &&
+    !hasWorkspacePermission(locals.member?.role, 'admin')) {
+    return json({ error: { code: 'forbidden', message: t(locals.locale, 'error.forbidden') } }, { status: 403 });
+  }
   const page = readPage(query);
   const invalid = () => json({ error: { code: 'invalid_input', message: t(locals.locale, 'error.invalidForm') } }, { status: 400 });
   if (!page) return invalid();
@@ -52,21 +57,24 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');
       const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
       const [displayCurrency, ...extraCurrencies] = query.getAll('displayCurrency');
-      const [openAiArchiveId, ...extraArchives] = query.getAll('openAiArchiveId');
-      if (openAiArchiveId !== undefined && !hasWorkspacePermission(locals.member?.role, 'admin')) {
-        return json({ error: { code: 'forbidden', message: t(locals.locale, 'error.forbidden') } }, { status: 403 });
-      }
+      const [archiveInput, ...extraArchives] = query.getAll('openAiArchiveId');
+      const [previousArchiveInput, ...extraPreviousArchives] = query.getAll('openAiPreviousArchiveId');
       if (extraProviders.length || extraPeriods.length || extraCurrencies.length || extraArchives.length ||
-        query.getAll('connectionId').length > 1 ||
-        [...query.keys()].some(key => !['provider','period','displayCurrency','connectionId','openAiArchiveId'].includes(key))) return invalid();
+        extraPreviousArchives.length || query.getAll('connectionId').length > 1 ||
+        [...query.keys()].some(key => !['provider','period','displayCurrency','connectionId','openAiArchiveId','openAiPreviousArchiveId'].includes(key))) return invalid();
       const provider = costChangeProviders.find(option => option === providerInput);
       const period = costChangePeriods.find(option => option === periodInput);
       if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency) ||
         connectionId !== undefined && (!costChangeConnectionProviders.has(provider) || !z.uuid().safeParse(connectionId).success)) return invalid();
+      const openAiArchiveId = archiveInput?.toLowerCase();
+      const openAiPreviousArchiveId = previousArchiveInput?.toLowerCase();
       if (openAiArchiveId !== undefined &&
-          (provider !== 'openai' || connectionId === undefined || !z.uuidv4().safeParse(openAiArchiveId).success)) return invalid();
+        (provider !== 'openai' || connectionId === undefined || !z.uuidv4().safeParse(openAiArchiveId).success)) return invalid();
+      if (openAiPreviousArchiveId !== undefined &&
+        (openAiArchiveId === undefined || openAiArchiveId === openAiPreviousArchiveId ||
+          !z.uuidv4().safeParse(openAiPreviousArchiveId).success)) return invalid();
       return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency,
-        connectionId:connectionId?.toLowerCase(), openAiArchiveId:openAiArchiveId?.toLowerCase() }), meta: { asOf } });
+        connectionId:connectionId?.toLowerCase(), openAiArchiveId, openAiPreviousArchiveId }), meta: { asOf } });
     }
     case 'forecast': {
       if (window || query.getAll('connectionId').length > 1 || !z.uuid().optional().safeParse(connectionId).success) return invalid();

@@ -20,18 +20,23 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const requestedConnections = url.searchParams.getAll('connectionId');
   const requestedConnection = z.uuid().safeParse(requestedConnections[0]);
   const requestedArchives = url.searchParams.getAll('openAiArchiveId');
+  const requestedPreviousArchives = url.searchParams.getAll('openAiPreviousArchiveId');
   const canReadArchives = hasWorkspacePermission(locals.member?.role, 'admin');
   let openAiArchiveId: string | undefined;
-  if (requestedArchives.length) {
+  let openAiPreviousArchiveId: string | undefined;
+  if (requestedArchives.length || requestedPreviousArchives.length) {
     if (!canReadArchives) error(403, t(locals.locale, 'error.forbidden'));
     const archiveId = z.uuidv4().safeParse(requestedArchives[0]);
+    const previousArchiveId = z.uuidv4().optional().safeParse(requestedPreviousArchives[0] || undefined);
     if (provider !== 'openai' || url.searchParams.getAll('provider').length !== 1 ||
       requestedConnections.length !== 1 || !requestedConnection.success ||
       requestedPeriods.length > 1 || (requestedPeriod !== undefined && requestedPeriod !== period) ||
-      requestedArchives.length !== 1 || !archiveId.success) {
+      requestedArchives.length !== 1 || requestedPreviousArchives.length > 1 || !archiveId.success || !previousArchiveId.success) {
       error(400, t(locals.locale, 'error.invalidForm'));
     }
     openAiArchiveId = archiveId.data.toLowerCase();
+    openAiPreviousArchiveId = previousArchiveId.data?.toLowerCase();
+    if (openAiArchiveId === openAiPreviousArchiveId) error(400, t(locals.locale, 'error.invalidForm'));
   }
   const openRouter = provider === 'openrouter';
   const moonshot = provider === 'moonshot';
@@ -63,12 +68,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       focus: { currency, dimension, state: detailState } as const, archiveOptions:null };
   }
   const [report,connections] = await Promise.all([
-    loadCostChanges(locals.env.DB, { provider, period, displayCurrency, connectionId:connectionId ?? undefined, now, openAiArchiveId }),accounts
+    loadCostChanges(locals.env.DB, {
+      provider, period, displayCurrency, connectionId:connectionId ?? undefined, now, openAiArchiveId, openAiPreviousArchiveId
+    }), accounts
   ]);
   const archiveOptions = canReadArchives && provider === 'openai' && report.connection
     ? {
       connectionId: report.connection.id,
       selectedId: openAiArchiveId ?? null,
+      previousSelectedId: openAiPreviousArchiveId ?? null,
       archives: await listOpenAiCostArchives(locals.env.DB, report.connection.id).catch(() => {
         console.warn('OpenAI cost archive list unavailable');
         return null;
