@@ -63,14 +63,21 @@ export async function listAzureFocusImports(db:D1Database,before?:string) {
 }
 
 export async function loadAzureFocusImport(db:D1Database,id:string,requestedPage = 1) {
-  const result = await db.prepare(`SELECT ${columns},(${current}) AS active,b.report FROM azure_focus_batches b WHERE b.id=?`)
-    .bind(id).first<BatchRow & {report:string|null}>();
+  const requested = Number.isSafeInteger(requestedPage) ? Math.max(1,requestedPage) : 1;
+  const result = await db.prepare(`WITH selected AS (
+      SELECT *,CASE WHEN undone_at IS NULL THEN MAX(1,CAST((row_count+?2-1)/?2 AS INTEGER)) ELSE 1 END AS totalPages
+      FROM azure_focus_batches WHERE id=?1
+    ), paged AS (SELECT *,MIN(?3,totalPages) AS page FROM selected)
+    SELECT ${columns},(${current}) AS active,b.page,b.totalPages,
+      COALESCE(b.report -> '$.totals','[]') AS totals,COALESCE(b.report -> '$.parts','[]') AS parts,
+      (SELECT json_group_array(json(r.value) ORDER BY r.key)
+       FROM json_each(b.report,'$.rows') r WHERE r.key>=(b.page-1)*?2 AND r.key<b.page*?2) AS rows
+    FROM paged b`)
+    .bind(id,rowPageSize,requested).first<BatchRow & {rows:string;totals:string;parts:string;page:number;totalPages:number}>();
   if (!result) return null;
-  const {report,...batch} = result;
-  const {rows,totals,parts}:Report = report === null ? {rows:[],totals:[],parts:[]} : JSON.parse(report);
-  const totalPages = Math.max(1,Math.ceil(rows.length / rowPageSize));
-  const page = Number.isSafeInteger(requestedPage) ? Math.min(Math.max(requestedPage,1),totalPages) : 1;
-  return {batch:asBatch(batch),rows:rows.slice((page-1)*rowPageSize,page*rowPageSize),totals,parts,page,totalPages};
+  const {rows,totals,parts,page,totalPages,...batch} = result;
+  const report:Report={rows:JSON.parse(rows),totals:JSON.parse(totals),parts:JSON.parse(parts)};
+  return {batch:asBatch(batch),...report,page,totalPages};
 }
 
 export async function loadAzureFocusSource(db:D1Database,id:string,part?:string) {

@@ -35,7 +35,7 @@ function exportRun(run:number, hour:number, groups:(string | Partial<typeof cost
   return {manifest,parts};
 }
 
-function fixture() {
+function fixture(observeRead?:(result:unknown)=>void) {
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0067_azure_focus_imports.sql',import.meta.url),'utf8'));
   function prepare(query:string,args:SQLInputValue[] = []) {
@@ -43,7 +43,11 @@ function fixture() {
     return {
       bind:(...values:SQLInputValue[]) => prepare(query,values),
       all:async () => ({results:statement.all(...args)}),
-      first:async () => statement.get(...args) ?? null,
+      first:async () => {
+        const result=statement.get(...args) ?? null;
+        observeRead?.(result);
+        return result;
+      },
       run:async () => ({meta:statement.run(...args)})
     };
   }
@@ -64,6 +68,37 @@ function fixture() {
   }
   return {db,key,tryPreview,confirm,preview,save,[Symbol.dispose]:() => sql.close()};
 }
+
+test('the last page transfers only its rows and keeps the four archived FOCUS amounts',async()=>{
+  let bytes=0;
+  let reads=0;
+  using f=fixture(result=>{bytes+=Buffer.byteLength(JSON.stringify(result));reads++;});
+  const large='Azure synthetic service '.repeat(45);
+  const {id}=await f.save(exportRun(1,8,[Array(150).fill(large),[{ServiceName:'final row',BilledCost:'-0.25',
+    EffectiveCost:'0',ContractedCost:'0.3',ListCost:'0.5'}]]));
+  bytes=0;
+  reads=0;
+  const final=await loadAzureFocusImport(f.db,id,999);
+  assert.deepEqual([final?.page,final?.totalPages,final?.rows.map(row=>[row.service,row.file,row.row])],[4,4,[['final row','part1.csv',2]]]);
+  assert.deepEqual(final?.totals.map(row=>[row.billed,row.effective,row.contracted,row.list]),[['14.75000015','15','30.3','45.5']]);
+  assert.deepEqual(final?.parts.map(part=>part.name),['part0.csv','part1.csv']);
+  assert.equal(reads,1);
+  assert.ok(bytes<8192,`one detail row returned ${bytes} bytes from D1`);
+  assert.equal((await loadAzureFocusImport(f.db,id,Number.NaN))?.page,1);
+  assert.equal(await loadAzureFocusImport(f.db,'missing'),null);
+  await undoAzureFocusImport(f.db,id,now);
+  const undone=await loadAzureFocusImport(f.db,id,4);
+  assert.deepEqual([undone?.page,undone?.totalPages,undone?.rows,undone?.totals,undone?.parts],[1,1,[],[],[]]);
+});
+
+test('a header-only Azure FOCUS archive retains one empty detail page',async()=>{
+  using f=fixture();
+  const {id}=await f.save(exportRun(1,8,[[]]));
+  const detail=await loadAzureFocusImport(f.db,id,999);
+  assert.deepEqual([detail?.batch.active,detail?.batch.rowCount,detail?.page,detail?.totalPages,detail?.rows,detail?.totals],
+    [true,0,1,1,[],[]]);
+  assert.deepEqual(detail?.parts.map(part=>part.name),['part0.csv']);
+});
 
 test('confirmation keeps original files and separates same-currency billing periods across pages with an idempotent retry',async () => {
   using f = fixture();
