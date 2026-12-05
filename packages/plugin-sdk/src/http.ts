@@ -320,9 +320,17 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
     format === 'aws-cost-explorer' ? media === 'application/x-amz-json-1.1' :
     format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
-  if (!response.body) return {rows:[]}
+  const declaredLength = response.headers.get('content-length')
+  const encoding = response.headers.get('content-encoding')?.toLowerCase()
+  // Fetch decodes compressed bodies. Only identity lengths are comparable to the bytes we read.
+  const verifyLength = format === 'jsonl' && declaredLength !== null && (!encoding || encoding === 'identity')
+  if (verifyLength && !/^\d+$/.test(declaredLength)) throw new ProviderError('invalid_response')
   const maxBytes=options.maxBytes??maxResponseBytes
-  if (Number(response.headers.get('content-length')) > maxBytes) throw new ProviderError('response_too_large')
+  if (Number(declaredLength) > maxBytes) throw new ProviderError('response_too_large')
+  if (!response.body) {
+    if (verifyLength && Number(declaredLength) !== 0) throw new ProviderError('invalid_response')
+    return {rows:[]}
+  }
   const reader = response.body.getReader()
   const cancelRead = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancelRead, {once:true})
@@ -338,6 +346,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
       if (length > maxBytes) throw new ProviderError('response_too_large')
       body += decoder.decode(part.value, {stream:true})
     }
+    if (verifyLength && length !== Number(declaredLength)) throw new ProviderError('invalid_response')
     body += decoder.decode()
     if (format === 'csv') return {csv:body}
     if (format === 'jsonl') {
@@ -552,7 +561,10 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         const code = body?.code === 'billing_data_rate_limited' ? 'rate_limited' : 'upstream_error'
         throw new ProviderError(code,retryTimestamp(response),503)
       }
-      if (vercelCharges && response.ok && response.headers.has('content-range')) throw new ProviderError('invalid_response')
+      if (vercelCharges && response.ok && (responseHeaders.has('content-range') ||
+          ['x-next-cursor','x-next-page','x-continuation-token'].some(name => responseHeaders.get(name)?.trim()) ||
+          !/^(?:false|0)?$/i.test(responseHeaders.get('x-has-more') ?? '') ||
+          Number(responseHeaders.get('x-total-pages')) > 1)) throw new ProviderError('invalid_response')
       if (response.status === 429) {
         if (cloudflareRegistrar) throw new ProviderError('rate_limited',retryTimestamp(response),429)
         if (mailgun) {

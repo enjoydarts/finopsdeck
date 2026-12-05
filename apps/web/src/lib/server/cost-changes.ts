@@ -1,4 +1,5 @@
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
   type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -12,13 +13,15 @@ import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { loadOpenAiArchivedCostChanges, type OpenAiArchivedCostChanges } from './openai-archive-comparison.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
+import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
-export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot'] as const;
-export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot']);
+export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot','vercel'] as const;
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot','vercel']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
 const moonshotTimeZone = 'Asia/Shanghai';
+const vercelTimeZone = 'America/Los_Angeles';
 const dayMs = 86_400_000;
 const comparisonBytesLimit = 64 * 1024;
 const dashboardCurrencyLimit = 6;
@@ -63,7 +66,7 @@ export interface DashboardCostComparisonReport {
   provider: Provider;
   connection: DailyCostEvidenceReport['connection'];
   windows: CostChangeWindows | null;
-  reportingTimeZone?: typeof moonshotTimeZone;
+  reportingTimeZone?: typeof moonshotTimeZone | typeof vercelTimeZone;
   state: State | 'waiting_for_period';
   comparisons: NativeSummary['comparisons'];
   gaps: CoverageGap[];
@@ -73,6 +76,12 @@ export interface DashboardCostComparisonReport {
 
 function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date):
   Pick<DashboardCostComparisonReport, 'windows' | 'reportingTimeZone'> {
+  if (provider === 'vercel') {
+    if (!Number.isFinite(now.getTime())) return {windows:null,reportingTimeZone:vercelTimeZone};
+    const {date} = previousPacificDay(now.toISOString());
+    const today = new Date(Date.parse(date) + dayMs);
+    return {windows:getCostChangeWindows(period,today),reportingTimeZone:vercelTimeZone};
+  }
   if (provider !== 'moonshot') {
     // OCI reports can take up to 48 hours to appear.
     return {windows:getCostChangeWindows(period,now,provider === 'oci' ? 2 : 0)};
@@ -96,10 +105,11 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
     const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubOverviewCostEvidence;
     return loadGitHub(db,{...range,includeProjects,connectionId});
   }
-  if (provider !== 'cloudflare' && provider !== 'moonshot') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
+  if (provider !== 'cloudflare' && provider !== 'moonshot' && provider !== 'vercel') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
 
-  const evidence = provider === 'moonshot' ? await loadMoonshotCostEvidence(db,{...range,connectionId})
+  const evidence = provider === 'vercel' ? await loadVercelCostEvidence(db,windows,range.observedThrough,connectionId)
+    : provider === 'moonshot' ? await loadMoonshotCostEvidence(db,{...range,connectionId})
     : await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices,includeResources,rejectConflictingPeers:true});
   if (!includeProjects || evidence.state !== 'ready' || !evidence.rows.length) return evidence;
   const rules = await loadDailyProjectRules(db,evidence.connection.id,evidence.rows);
@@ -388,7 +398,7 @@ export async function loadCostChanges(db: D1Database, options: {
     if (reportFits(exceeded)) {
       const inDisplayCurrency = {...report,fx:{...requestedFx,
         comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,
-          {now,refreshRates:provider !== 'moonshot'})
+          {now,refreshRates:provider !== 'moonshot' && provider !== 'vercel'})
       }};
       report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
     }

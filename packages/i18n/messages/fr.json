@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "Les données SKU GitHub enregistrées doivent correspondre aux dépenses nettes de chaque jour des deux périodes. Si les données SKU manquent pour des dates antérieures, réimportez les données d’utilisation depuis l’historique de la connexion.",
   "costChanges.githubDriversTooMany": "Le détail comporte trop d’entrées SKU pour être affiché. Sélectionnez une période plus courte.",
   "costChanges.moonshotReporting": "Compare les frais d’utilisation quotidiens déclarés pour une organisation dans leur devise d’origine. Chaque prélèvement sur le solde en espèces ou sur les bons est compté une seule fois dans le total. Les montants par projet suivent les règles de répartition enregistrées.",
+  "costChanges.vercelReporting": "Compare les montants quotidiens FOCUS BilledCost enregistrés en USD pour une organisation ou une équipe facturée directement. Le montant dû figure sur la facture émise.",
+  "costChanges.vercelBreakdownsUnavailable": "Les montants par projet suivent les règles de répartition enregistrées. Les totaux quotidiens enregistrés ne permettent pas de ventilation par service ou par ressource.",
   "costChanges.moonshotNoBilling": "Pour comparer les coûts, il faut des relevés journaliers vérifiés obtenus avec une clé d’administration de l’organisation dotée des permissions billing:read et org:read.",
   "costChanges.openRouterReportedSpend": "Dépenses en crédits déclarées",
   "costChanges.openRouterReporting": "Compare en USD les dépenses quotidiennes en crédits indiquées dans le rapport d’activité d’une connexion OpenRouter. Les montants par projet suivent les règles de répartition enregistrées.",

@@ -40,7 +40,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   }
   const openRouter = provider === 'openrouter';
   const moonshot = provider === 'moonshot';
-  const invalidConnectionParameter = (provider === 'github' || openRouter || moonshot) && requestedConnections.length > 0 &&
+  const vercel = provider === 'vercel';
+  const validateOwnedConnection = openRouter || moonshot || vercel;
+  const invalidConnectionParameter = (provider === 'github' || validateOwnedConnection) && requestedConnections.length > 0 &&
     (requestedConnections.length !== 1 || !requestedConnection.success);
   const selectableConnection = costChangeConnectionProviders.has(provider);
   const connectionId = selectableConnection && requestedConnection.success && !invalidConnectionParameter
@@ -49,13 +51,13 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const accounts = provider === 'github' ? githubCostComparisonConnections(locals.env.DB,now.toISOString()).then(result=>result.accounts)
     : selectableConnection ? providerConnections(locals.env.DB,provider) : Promise.resolve([]);
   const invalidConnection = invalidConnectionParameter ||
-    ((openRouter || moonshot) && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
+    (validateOwnedConnection && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
   const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods,
     connectionId: invalidConnection ? null : connectionId, selectableConnection, invalidConnection };
   if (invalidConnection) {
     const connections = await accounts;
     const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined,
-      reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : undefined };
+      reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : vercel ? 'America/Los_Angeles' as const : undefined };
     return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions:null };
   }
   if (openAiArchiveId === undefined && period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&

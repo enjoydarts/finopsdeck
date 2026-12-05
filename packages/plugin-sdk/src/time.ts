@@ -43,6 +43,15 @@ function pacificDate(time: number) {
 
 function pacificMidnight(utcMidnight: number) {
   const date = new Date(utcMidnight).toISOString().slice(0,10)
+  // Modern Pacific midnights use these two offsets. Verify the civil date on
+  // both sides before accepting one, including on a daylight-saving change.
+  for (const hours of [7,8]) {
+    const candidate = utcMidnight + hours * 3_600_000
+    if (pacificDate(candidate) === date && pacificDate(candidate - 1) < date) {
+      return new Date(candidate).toISOString()
+    }
+  }
+  // Earlier local-mean time used a sub-hour offset.
   let lower = utcMidnight
   let upper = utcMidnight + dayMilliseconds
   while (lower < upper) {

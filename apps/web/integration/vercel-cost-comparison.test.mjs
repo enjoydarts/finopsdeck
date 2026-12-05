@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+import { formatAlertValue } from '../src/lib/alert-values.ts';
+import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
+
+const now = '2026-03-10T06:30:00.000Z'; // March 9 is still in progress in America/Los_Angeles.
+const sourceRef = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
+const metricId = 'vercel.daily_billed_cost';
+const team = { id:'a8090000-0000-4000-8000-000000000001', label:'Synthetic Vercel team', scope:'team/team_synthetic' };
+const org = { id:'a8090000-0000-4000-8000-000000000002', label:'Synthetic Vercel organization', scope:'organization/org_other' };
+const projectId = 'a8090000-0000-4000-8000-000000000003';
+const signed = '-1.250000000000000019';
+const amountTotal = '4.749999999999999981';
+const token = () => randomBytes(32).toString('base64url');
+const dayArgs = { provider:'vercel', period:'day', connectionId:team.id };
+const api = args => '/api/v1/cost-changes?' + new URLSearchParams(args);
+const comparisonPage = args => '/costs/changes?' + new URLSearchParams(args);
+
+test('Vercel native BilledCost comparisons follow closed Pacific dates across browser, REST and MCP', { timeout:40_000 }, async () => {
+  const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
+  const config = JSON.parse(await readFile(built, 'utf8'));
+  config.assets.directory = resolve(dirname(built), config.assets.directory);
+  const root = await mkdtemp(join(tmpdir(), 'finopsdeck-vercel-cost-comparison-'));
+  const bundle = join(root, 'worker');
+  const configPath = join(root, 'wrangler.json');
+  await cp(dirname(built), bundle, { recursive:true, filter:path => !basename(path).startsWith('.dev.vars') });
+  const fixture = join(bundle, 'fixed-clock.mjs');
+  await writeFile(fixture, `
+    import worker from ${JSON.stringify('./' + basename(config.main))};
+    const ActualDate = Date;
+    const now = ActualDate.parse(${JSON.stringify(now)});
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [now])); }
+      static now() { return now; }
+    };
+    let upstreamRequests = 0;
+    globalThis.fetch = async () => {
+      upstreamRequests++;
+      throw new Error('Unexpected upstream fetch in saved Vercel comparison');
+    };
+    export default { ...worker, fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === '/__fixture/upstream-requests') return Response.json(upstreamRequests);
+      return worker.fetch(request, env, ctx);
+    } };
+  `);
+  config.main = fixture;
+  const setupToken = token();
+  await writeFile(configPath, JSON.stringify(config));
+  const server = createTestHarness({ root, workers:[{configPath, secrets:{SETUP_TOKEN:setupToken, DATA_ENCRYPTION_KEY_V1:token()}}] });
+  try {
+    const base = (await server.listen()).url.origin;
+    const {DB} = await server.getWorker().getEnv();
+    const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(file, migrations), 'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
+    }
+    const request = (path, options) => server.fetch(new URL(path, base).href, { redirect:'manual', ...options });
+    const setup = await request('/setup', { method:'POST', headers:{origin:base, accept:'text/html'},
+      body:new URLSearchParams({setupToken, password:token(), locale:'en', timeZone:'Asia/Tokyo', displayCurrency:'USD'}) });
+    assert.equal(setup.status, 303);
+    const cookie = setup.headers.getSetCookie().map(line => line.split(';', 1)[0]).join('; ');
+    assert.match(cookie, /finopsdeck_session=/);
+    const issued = await request('/settings?/createToken', { method:'POST',
+      headers:{origin:base, cookie, 'x-sveltekit-action':'true', accept:'application/json'},
+      body:new URLSearchParams({label:'Vercel comparison fixture', days:'1'}) });
+    assert.equal(issued.status, 200);
+    const action = await issued.json();
+    assert.equal(action.type, 'success');
+    const values = JSON.parse(action.data);
+    const bearer = { authorization:'Bearer ' + values[values[0].token] };
+    const rest = async args => {
+      const response = await request(api(args), {headers:bearer});
+      if (response.status !== 200) assert.equal(response.status, 200, await response.text());
+      return response.json();
+    };
+    const compare = async args => {
+      const report = await rest(args);
+      assert.equal(report.meta.asOf, now);
+      const response = await request('/mcp', { method:'POST',
+        headers:{...bearer, 'content-type':'application/json', accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'get_cost_changes', arguments:args}}) });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assert.deepEqual(payload.result?.structuredContent, {data:report.data, asOf:now});
+      return report.data;
+    };
+    const html = async path => {
+      const response = await request(path, {headers:{cookie, accept:'text/html'}});
+      assert.equal(response.status, 200);
+      return response.text();
+    };
+
+    const addConnection = ({id,label}) => DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'vercel',?,'connected','2026-01-01T00:00:00.000Z',?)`).bind(id,label,Date.parse('2027-01-01'));
+    const payer = async ({scope}) => accountKey('vercel', scope.startsWith('team/') ? scope : scope.slice('organization/'.length));
+    const teamHash = await payer(team);
+    const orgHash = await payer(org);
+    const dayRow = (connection, hash, {date,periodStart:start,periodEnd:end}, cost, mapping = 'vercel/2') =>
+      DB.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+        focus_input_version,billing_account_key,billing_currency,reported_date,charge_period_start,charge_period_end,
+        billed_cost,effective_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES (?,?,?,'native_focus',?,'1.3',?,'USD',?,?,?,?,'88.125',?,'daily','account','complete',?)`)
+        .bind(connection.id,JSON.stringify([metricId,connection.scope,'USD',start,end]),mapping,sourceRef,hash,
+          date,start,end,cost,metricId,new Date(Date.parse(end) + 3_600_000).toISOString());
+    const march = Array.from({length:8}, (_,i) => pacificDay('2026-03-0' + (i + 1)));
+    const february = Array.from({length:8}, (_,i) => pacificDay('2026-02-0' + (i + 1)));
+    assert.equal(march[7].periodStart, '2026-03-08T08:00:00.000Z');
+    assert.equal(march[7].periodEnd, '2026-03-09T07:00:00.000Z');
+    await DB.batch([
+      addConnection(team),
+      ...march.map((day,i) => dayRow(team,teamHash,day,['1','1','1','1','1','1','0',signed][i])),
+      ...february.map(day => dayRow(team,teamHash,day,'2')),
+      dayRow(team,teamHash,{date:'2026-03-08',periodStart:'2026-03-08T00:00:00.000Z',periodEnd:'2026-03-09T00:00:00.000Z'},'1000','vercel/legacy_utc_day'),
+      DB.prepare(`INSERT INTO fx_rates VALUES
+        ('USD','EUR','2026-03-08','0.8','Synthetic stored rate'),
+        ('USD','EUR','2026-03-09','0.9','Synthetic stored rate')`),
+      DB.prepare(`INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
+        VALUES (?,?,'Project at Pacific close',10000,'2026-03-09T06:30:00.000Z')`).bind(team.id,projectId)
+    ]);
+
+    assert.equal((await request(api(dayArgs))).status, 401);
+    const report = await compare(dayArgs);
+    assert.equal(report.provider, 'vercel');
+    assert.equal(report.reportingTimeZone, 'America/Los_Angeles');
+    assert.equal(report.state, 'ready');
+    assert.deepEqual(report.windows, {
+      previous:{start:'2026-03-07',end:'2026-03-08'}, current:{start:'2026-03-08',end:'2026-03-09'}
+    });
+    assert.deepEqual(report.comparisons.map(({currency,current,previous,delta}) => [currency,current,previous,delta]),
+      [['USD',signed,'0',signed]]);
+    assert.deepEqual(report.comparisons[0].projects, {
+      items:[{id:projectId, label:'Project at Pacific close', current:signed, previous:'0', delta:signed}],
+      residual:{current:'0',previous:'0',delta:'0'}
+    });
+    assert.deepEqual(report.comparisons[0].services.items, []);
+    assert.deepEqual(report.comparisons[0].resources.items, []);
+    assert.ok(!JSON.stringify(report).includes(teamHash), 'payer key remains internal');
+
+    const inEuro = await compare({...dayArgs,displayCurrency:'EUR'});
+    assert.deepEqual(inEuro.comparisons, report.comparisons);
+    assert.deepEqual(inEuro.fx.comparisons[0].rates, [
+      {date:'2026-03-07', rateDate:'2026-03-08', rate:'0.8', source:'Synthetic stored rate'},
+      {date:'2026-03-08', rateDate:'2026-03-09', rate:'0.9', source:'Synthetic stored rate'}
+    ]);
+
+    const page = await html(comparisonPage(dayArgs));
+    assert.match(page, /America\/Los_Angeles/);
+    assert.match(page, /name="connectionId"/);
+    assert.match(page, /data-vercel-comparison-source/);
+    assert.ok(page.includes(formatAlertValue('en',signed,'USD','money')));
+    const monthArgs = {...dayArgs, period:'monthToDate'};
+    const month = await compare(monthArgs);
+    assert.deepEqual(month.windows, {
+      previous:{start:'2026-02-01',end:'2026-02-09'}, current:{start:'2026-03-01',end:'2026-03-09'}
+    });
+    assert.deepEqual(month.comparisons.map(({current,previous}) => [current,previous]), [[amountTotal,'16']]);
+    assert.match(await html('/'), /data-comparison-provider="vercel" data-comparison-state="ready"/);
+
+    await DB.batch([addConnection(org), dayRow(org,orgHash,march[6],'5'), dayRow(org,orgHash,march[7],'9')]);
+    const ambiguous = await compare({provider:'vercel',period:'day'});
+    assert.equal(ambiguous.state, 'ambiguous_scope');
+    assert.deepEqual(ambiguous.comparisons, []);
+    const orgReport = await compare({...dayArgs, connectionId:org.id.toUpperCase()});
+    assert.deepEqual(orgReport.comparisons.map(({current,previous}) => [current,previous]), [['9','5']]);
+    assert.equal((await request(api({...dayArgs,connectionId:'malformed'}), {headers:bearer})).status, 400);
+    assert.equal((await compare({...dayArgs,connectionId:projectId})).state, 'no_connection');
+
+    const {periodStart:start,periodEnd:end} = march[7];
+    const emptyReceipt = '2026-03-09T09:00:00.000Z';
+    await DB.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'vercel/empty-report','provider_api',?,?,'USD',?,?,?,?,'daily','account','unknown',?)`)
+      .bind(team.id,JSON.stringify(['vercel/empty-report',teamHash,start,emptyReceipt]),sourceRef,teamHash,start,end,team.scope,metricId,emptyReceipt).run();
+    const withdrawn = await compare(dayArgs);
+    assert.equal(withdrawn.state, 'unavailable');
+    assert.deepEqual(withdrawn.comparisons, []);
+    assert.deepEqual(withdrawn.gaps, [{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
+    assert.equal((await compare({...dayArgs,connectionId:org.id})).state, 'ready');
+
+    await DB.prepare(`UPDATE cost_records SET billed_cost='0', observed_at='2026-03-09T10:00:00.000Z'
+      WHERE connection_id=? AND source_record_key=?`).bind(team.id, JSON.stringify([metricId,team.scope,'USD',start,end])).run();
+    const restored = await compare(dayArgs);
+    assert.equal(restored.state, 'ready');
+    assert.deepEqual(restored.comparisons.map(({current,previous,delta}) => [current,previous,delta]), [['0','0','0']]);
+    assert.equal(await (await request('/__fixture/upstream-requests')).json(), 0);
+  } finally {
+    await server.close();
+    await rm(root, { recursive:true, force:true });
+  }
+});

@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "已儲存的 GitHub SKU 明細必須與兩個期間每天的淨支出一致，才能顯示明細。若缺少較早日期的 SKU 明細，請從該連線的歷史資料重新匯入用量資料。",
   "costChanges.githubDriversTooMany": "SKU 記錄過多，無法顯示明細。請選擇較短的比較期間。",
   "costChanges.moonshotReporting": "以原始幣別比較單一組織回報的每日用量費用。現金餘額與折抵券的扣款各計入總額一次。專案金額依已儲存的分攤規則計算。",
+  "costChanges.vercelReporting": "比較單一組織或直接計費團隊已儲存的每日 FOCUS BilledCost，幣別為 USD。應付金額以已開立的帳單為準。",
+  "costChanges.vercelBreakdownsUnavailable": "專案金額採用已儲存的分攤規則。已儲存的每日合計無法提供按服務或資源劃分的明細。",
   "costChanges.moonshotNoBilling": "比較費用需要已驗證的每日帳單，並須使用具備 billing:read 與 org:read 權限的組織管理金鑰取得。",
   "costChanges.openRouterReportedSpend": "回報的點數支出",
   "costChanges.openRouterReporting": "比較單一 OpenRouter 連線的 Activity 報告中以美元計價的每日點數支出。專案金額採用已儲存的分攤規則。",

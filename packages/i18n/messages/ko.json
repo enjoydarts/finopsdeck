@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "내역을 표시하려면 두 기간의 모든 날짜에 대해 저장된 GitHub SKU 내역과 해당 날짜의 순 지출이 일치해야 합니다. 이전 날짜의 SKU 내역이 없다면 연결의 기록 가져오기에서 사용량 데이터를 다시 가져오세요.",
   "costChanges.githubDriversTooMany": "SKU 항목이 너무 많아 내역을 표시할 수 없습니다. 기간을 더 짧게 선택하세요.",
   "costChanges.moonshotReporting": "한 조직에 대해 보고된 일별 사용 요금을 원래 통화로 비교합니다. 현금 잔액과 바우처에서 차감된 금액은 각각 합계에 한 번씩 포함됩니다. 프로젝트별 금액에는 저장된 배분을 적용합니다.",
+  "costChanges.vercelReporting": "조직 또는 직접 청구되는 팀 하나의 저장된 일별 FOCUS BilledCost를 USD로 비교합니다. 납부할 금액은 발행된 청구서에서 확인하세요.",
+  "costChanges.vercelBreakdownsUnavailable": "프로젝트별 금액에는 저장된 배분 규칙을 적용합니다. 저장된 일별 합계에서는 서비스별 또는 리소스별 세부 내역을 확인할 수 없습니다.",
   "costChanges.moonshotNoBilling": "비용을 비교하려면 billing:read 및 org:read 권한이 있는 조직의 관리자 키로 가져온 검증된 일별 청구 내역이 필요합니다.",
   "costChanges.openRouterReportedSpend": "보고된 크레딧 지출",
   "costChanges.openRouterReporting": "단일 OpenRouter 연결의 활동 보고서에 기록된 일별 크레딧 지출을 USD로 비교합니다. 프로젝트별 금액에는 저장된 배분을 적용합니다.",

@@ -114,7 +114,24 @@ test('Vercel rejects a team export that advertises an unsupported continuation',
   }
 })
 
-test('Vercel timestamps team evidence when the complete response arrives without changing its reporting day', async () => {
+test('Vercel accepts only whole, final JSONL responses as billing receipts', async () => {
+  const page = (body: string | null, headers: Record<string,string>) => collectProviderPage('vercel',vercel,asOf,undefined,
+    async () => new Response(body,{headers:{'content-type':'application/jsonl',...headers}}))
+  for (const [name,value] of [['x-next-cursor','another'],['x-next-page','2'],['x-has-more','true'],
+    ['content-length','450'],['content-length','invalid']] as const) {
+    await assert.rejects(page('',{[name]:value}),{code:'invalid_response'},name)
+  }
+  await assert.rejects(page(null,{'content-length':'450'}),{code:'invalid_response'})
+  const row = JSON.stringify({...directTeamCharge,BillingAccountId:'org_example',ChargeDescription:'日本語'})
+  const bytes = new TextEncoder().encode(row).byteLength
+  await assert.rejects(page(row,{'content-length':String(bytes+1),'content-encoding':'identity'}),{code:'invalid_response'})
+  assert.equal((await page(row,{'content-length':String(bytes)})).observations[0]?.value,'-0.000000000000000123')
+  // Fetch exposes decoded bytes while Content-Length on a gzipped response describes its wire representation.
+  assert.equal((await page(row,{'content-encoding':'gzip','content-length':'113'})).observations[0]?.value,'-0.000000000000000123')
+  assert.ok((await page(null,{'content-length':'0','x-has-more':'false','x-next-page':''})).vercelEmptyBillingDay)
+})
+
+test('Vercel timestamps billing evidence when the complete response arrives without changing its reporting day', async () => {
   const received = '2026-11-30T08:01:02.345Z'
   const bytes = (payer: string) => new TextEncoder().encode(JSON.stringify({...directTeamCharge,BillingAccountId:payer}))
   for (const payer of [vercelTeam.teamId,'org_parent']) {
@@ -146,8 +163,8 @@ test('Vercel timestamps team evidence when the complete response arrives without
   }
   const organization = await collectProviderPage('vercel',vercel,asOf,undefined,
     async () => jsonl(JSON.stringify({...directTeamCharge,BillingAccountId:vercel.organizationId})),
-    () => assert.fail('the organization retains its existing observation timestamp'))
-  assert.equal(organization.observations[0]?.observedAt,'2026-11-29T11:00:00.000Z')
+    () => received)
+  assert.equal(organization.observations[0]?.observedAt,received)
 })
 
 test('Vercel team daily history distinguishes an ambiguous 404 from a verified empty export', async () => {
@@ -159,7 +176,8 @@ test('Vercel team daily history distinguishes an ambiguous 404 from a verified e
     sources:[{id:'vercel_team_billing',status:'unavailable',error:'vercel_team_report_unavailable'}]
   })
   const empty = await collectProviderHistory('vercel',vercelTeam,'2026-11-28',asOf,async () => jsonl(''))
-  assert.deepEqual(empty,{observations:[],sources:[{id:'vercel_team_billing',status:'no_data'}]})
+  assert.deepEqual(empty,{observations:[],sources:[{id:'vercel_team_billing',status:'no_data'}],
+    vercelEmptyBillingDay:{resourceId:'team/team_fixture',periodStart:vercelStart,periodEnd:vercelEnd,observedAt:'2026-11-29T11:00:00.000Z'}})
 })
 
 test('Vercel FOCUS 503 errors preserve the documented retry delay and classify billing rate limits', async () => {
@@ -323,6 +341,19 @@ test('Vercel distinguishes a completed empty export from a partial stream or HTT
   assert.deepEqual(await collectProvider('vercel',vercel,asOf,async()=>jsonl('')),[])
   const history = await collectProviderHistory('vercel',vercel,'2026-11-28',asOf,async()=>jsonl(''))
   assert.deepEqual(history.observations,[])
+  const received = '2026-11-30T09:00:01.000Z'
+  for (const page of [
+    await collectProviderPage('vercel',vercel,asOf,undefined,async()=>jsonl(''),()=>received),
+    await collectProviderHistory('vercel',vercel,'2026-11-28',asOf,async()=>jsonl(''),undefined,()=>received)
+  ]) {
+    assert.deepEqual(page.vercelEmptyBillingDay,{resourceId:'organization/org_example',
+      periodStart:vercelStart,periodEnd:vercelEnd,observedAt:received})
+  }
+  const interrupted = () => new Response(new ReadableStream({
+    pull(controller) { controller.error(new Error('interrupted')) }
+  }),{headers:{'content-type':'application/jsonl'}})
+  await assert.rejects(collectProviderPage('vercel',vercel,asOf,undefined,async()=>interrupted(),
+    ()=>assert.fail('an interrupted body cannot establish receipt')),{code:'invalid_response'})
   const reset = Math.ceil(Date.now()/1000) + 300
   const body = await source('vercel.jsonl')
   for (const [status,code] of [[206,'invalid_response'],[400,'upstream_error'],[401,'unauthorized'],[403,'unauthorized'],

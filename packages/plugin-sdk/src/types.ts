@@ -165,6 +165,13 @@ export interface CollectionPage {
       readonly completeness: 'complete' | 'partial' | 'unknown'
     }
   }
+  /** The complete Vercel charges response contained no rows for the requested Pacific day. */
+  readonly vercelEmptyBillingDay?: {
+    readonly resourceId: string
+    readonly periodStart: string
+    readonly periodEnd: string
+    readonly observedAt: string
+  }
   /** A validated team billing report identified a different payer for this period. */
   readonly teamBillingScopeChange?: {
     readonly teamResourceId: string

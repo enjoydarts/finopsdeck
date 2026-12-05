@@ -14,7 +14,8 @@
   let selectedProvider = $derived(report.provider);
   let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
   let moonshot = $derived(report.provider === 'moonshot');
-  let selectedConnectionId = $derived(data.connectionId ?? (moonshot ? report.connection?.id : undefined));
+  let vercel = $derived(report.provider === 'vercel');
+  let selectedConnectionId = $derived(data.connectionId ?? (moonshot || vercel ? report.connection?.id : undefined));
   let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
     provider: report.provider, period: report.period, ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {})
   }));
@@ -26,9 +27,9 @@
   let openRouter = $derived(report.provider === 'openrouter');
   let productBreakdown = $derived(cloudflare || github);
   const spendLabel = $derived(openRouter ? 'costChanges.openRouterReportedSpend' : cloudflare ? 'costChanges.cloudflareMetered'
-    : moonshot ? 'providerDashboard.reported' : null);
+    : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported' : null);
   let reportingTimeZone = $derived(report.reportingTimeZone ?? 'UTC');
-  let requireConnection = $derived(github || openRouter || moonshot);
+  let requireConnection = $derived(github || openRouter || moonshot || vercel);
   let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === selectedConnectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
     (requireConnection && data.connections.length === 1 && (data.invalidConnection || (data.connectionId !== null && !hasSelectedConnection))));
@@ -50,7 +51,7 @@
         query.set('to', inclusiveEnd(report.windows.current));
       }
     }
-    if (moonshot) query.set('section', 'billing');
+    if (moonshot || vercel) query.set('section', 'billing');
     return '/dashboards/' + encodeURIComponent(report.provider) + '?' + query;
   });
 
@@ -75,7 +76,7 @@
     if (openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')) {
       return 'costChanges.openRouterChooseConnection';
     }
-    if ((github || moonshot) && data.invalidConnection) return 'error.invalidForm';
+    if ((github || moonshot || vercel) && data.invalidConnection) return 'error.invalidForm';
     if (moonshot && (report.state === 'no_connection' || report.state === 'unavailable' && report.windows && !report.gaps.length)) {
       return 'costChanges.moonshotNoBilling';
     }
@@ -231,9 +232,10 @@
       {#if github}<p>{t(locale, 'costChanges.githubManualReporting')}</p>{/if}
       {#if openRouter}<p>{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
       {#if moonshot}<p>{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
+      {#if vercel}<p>{t(locale, 'costChanges.vercelReporting')}</p>{/if}
     </div>
     {#if sourceLink}
-      <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
+      <a href={sourceLink} data-vercel-comparison-source={vercel ? '' : undefined}>{t(locale, 'costChanges.source')}</a>
     {/if}
   </header>
   {#if report.windows}
@@ -255,8 +257,10 @@
         <a class="button button-secondary mt-3" href={'/connections/' + encodeURIComponent(selectedConnectionId)}>
           {t(locale, 'common.details')}
         </a>
+      {:else if vercel && report.state === 'unavailable' && historyLink}
+        <a class="button button-secondary mt-3" href={historyLink}>{t(locale, 'history.title')}</a>
       {:else if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection) &&
-        (!moonshot || !data.connections.length)}
+        (!(moonshot || vercel) || !data.connections.length)}
         <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
           {t(locale, 'connections.add')}
         </a>
@@ -418,7 +422,9 @@
     {:else if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
-    {#if (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
+    {#if vercel && !data.focus}
+      <p class="panel-note">{t(locale, 'costChanges.vercelBreakdownsUnavailable')}</p>
+    {:else if (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
       (comparison.services.items.length || openRouter && (providerCoverage === 'complete' || data.focus))}
       {@render breakdown(comparison.services, currency, 'services')}
     {:else if openRouter && !data.focus}
@@ -436,7 +442,7 @@
         <p class="panel-note">{t(locale, 'costChanges.openaiBreakdownsUnavailable')}</p>
       </section>
     {/if}
-    {#if !data.focus}
+    {#if !data.focus && !vercel}
       {#if cloudflare ? zoneCoverage === 'complete'
         : comparison.resources.items.length || openRouter && modelCoverage === 'complete'}
         {@render breakdown(comparison.resources, currency, 'resources')}

@@ -107,19 +107,20 @@
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
     if (report.connection && (report.provider === 'cloudflare' || report.provider === 'openai' ||
-      report.provider === 'github' || report.provider === 'openrouter' || report.provider === 'moonshot')) {
+      report.provider === 'github' || report.provider === 'openrouter' || report.provider === 'moonshot' ||
+      report.provider === 'vercel')) {
       query.set('connectionId', report.connection.id);
     }
     return '/costs/changes?' + query;
   }
 
-  function providerSourceHref(provider: 'openai' | 'moonshot', connectionId: string, from?: string, through?: string) {
+  function providerSourceHref(provider: 'openai' | 'moonshot' | 'vercel', connectionId: string, from?: string, through?: string) {
     const query = new URLSearchParams({ connection: connectionId });
     if (from && through) {
       query.set('from', from.slice(0, 10));
       query.set('to', inclusiveEnd(through));
     }
-    if (provider === 'moonshot') query.set('section', 'billing');
+    if (provider === 'moonshot' || provider === 'vercel') query.set('section', 'billing');
     return '/dashboards/' + provider + '?' + query;
   }
 
@@ -297,8 +298,10 @@
       {#each comparison as report (report.provider)}
         {@const name = providerName(locale, report.provider)}
         {@const moonshot = report.provider === 'moonshot'}
+        {@const vercel = report.provider === 'vercel'}
         {@const spendLabel = report.provider === 'openrouter' ? 'costChanges.openRouterReportedSpend'
-          : report.provider === 'cloudflare' ? 'costChanges.cloudflareMetered' : moonshot ? 'providerDashboard.reported' : null}
+          : report.provider === 'cloudflare' ? 'costChanges.cloudflareMetered'
+          : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported' : null}
         <div class="month-group" data-comparison-provider={report.provider} data-comparison-state={report.state}>
           <div class="group-heading">
             <div>
@@ -308,8 +311,9 @@
               {#if report.provider === 'github'}<p class="secondary">{t(locale, 'costChanges.githubManualReporting')}</p>{/if}
               {#if report.provider === 'openrouter'}<p class="secondary">{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
               {#if moonshot}<p class="secondary">{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
+              {#if vercel}<p class="secondary">{t(locale, 'costChanges.vercelReporting')}</p>{/if}
               {#if report.connection}
-                <a class="secondary" href={report.provider === 'openai' || report.provider === 'moonshot'
+                <a class="secondary" href={report.provider === 'openai' || report.provider === 'moonshot' || report.provider === 'vercel'
                   ? providerSourceHref(report.provider, report.connection.id, report.windows?.previous.start, report.windows?.current.end)
                   : '/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
@@ -363,7 +367,7 @@
                   {/if}
                   {#if breakdownRequested}
                     {#each breakdownDimensions as dimension (dimension)}
-                      {#if !moonshot || dimension === 'projects'}
+                      {#if !(moonshot || vercel) || dimension === 'projects'}
                         {@render breakdown(report, row.currency, dimension)}
                       {/if}
                     {/each}

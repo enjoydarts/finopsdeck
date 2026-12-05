@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "Die gespeicherten GitHub-SKU-Daten müssen an jedem Tag beider Zeiträume mit den jeweiligen Nettoausgaben übereinstimmen. Fehlen SKU-Daten für ältere Tage, importieren Sie die Nutzungsdaten im Verlauf der Verbindung erneut.",
   "costChanges.githubDriversTooMany": "Die Aufschlüsselung umfasst zu viele SKU-Einträge. Wählen Sie einen kürzeren Zeitraum.",
   "costChanges.moonshotReporting": "Vergleicht die gemeldeten täglichen Nutzungskosten einer Organisation in der Originalwährung. Abbuchungen vom Geld- und Gutscheinguthaben fließen jeweils einmal in die Gesamtsumme ein. Für Projektbeträge gelten die gespeicherten Zuweisungen.",
+  "costChanges.vercelReporting": "Vergleicht gespeicherte tägliche FOCUS BilledCost in USD für eine Organisation oder ein direkt abgerechnetes Team. Der fällige Betrag steht auf der ausgestellten Rechnung.",
+  "costChanges.vercelBreakdownsUnavailable": "Projektbeträge verwenden gespeicherte Zuordnungsregeln. Die gespeicherten Tagessummen erlauben keine Aufschlüsselung nach Dienst oder Ressource.",
   "costChanges.moonshotNoBilling": "Für Kostenvergleiche sind verifizierte Tagesabrechnungen erforderlich, die mit einem Admin Key der Organisation mit billing:read und org:read abgerufen wurden.",
   "costChanges.openRouterReportedSpend": "Gemeldete Ausgaben in Credits",
   "costChanges.openRouterReporting": "Vergleicht die im Aktivitätsbericht einer OpenRouter-Verbindung gemeldeten täglichen Ausgaben in Credits in USD. Für Projektbeträge gelten die gespeicherten Zuweisungen.",

@@ -2,7 +2,7 @@ import { githubPersonalAbsence, githubPersonalAbsenceVersion, githubPersonalMark
   githubPersonalMarkerKey } from './github-cost-coverage.ts';
 import { githubOrganizationAbsence, githubOrganizationMarkerCompletenessTie,
   verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
-import { vercelTeamScopeChanged } from './vercel-billing-coverage.ts';
+import { vercelBillingDayMarker } from './vercel-billing-coverage.ts';
 
 /** A sibling with saved evidence can still depend on a receipt after the originating credential is removed. */
 export function preserveBillingDayMarkers(db: D1Database, connectionId: string) {
@@ -20,7 +20,7 @@ export function preserveBillingDayMarkers(db: D1Database, connectionId: string) 
               AND (${verifiedGitHubOrganizationAmount('evidence')} OR ${githubOrganizationAbsence('evidence')}))))
       ORDER BY peer.id LIMIT 1
     ) AS keeper FROM connections origin JOIN cost_records absent ON absent.connection_id=origin.id
-    WHERE origin.id = ? AND (${githubPersonalAbsence('absent')} OR ${githubOrganizationAbsence('absent')} OR ${vercelTeamScopeChanged('absent')})
+    WHERE origin.id = ? AND (${githubPersonalAbsence('absent')} OR ${githubOrganizationAbsence('absent')} OR ${vercelBillingDayMarker('absent')})
   )
   INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
     billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)

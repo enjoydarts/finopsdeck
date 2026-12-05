@@ -10,14 +10,17 @@ const vercelScopeIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,126}$/
 export const vercelTeamBillingSource = 'vercel_team_billing'
 const optionalCostFields = ['EffectiveCost','ListCost','ContractedCost'] as const
 
+export function isVercelOrganizationScope(id: string) {
+  return vercelScopeIdPattern.test(id) && !id.startsWith('team_')
+}
+
 export function resolveVercelBillingScope(credentials: Readonly<Record<string,string>>) {
   if (!credentials || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
   const {organizationId,teamId} = credentials
   if (typeof teamId === 'string' && organizationId === undefined && vercelTeamIdPattern.test(teamId)) {
     return {kind:'team' as const,id:teamId,resourceId:'team/' + teamId}
   }
-  if (teamId === undefined && typeof organizationId === 'string' && vercelScopeIdPattern.test(organizationId) &&
-      !organizationId.startsWith('team_')) {
+  if (teamId === undefined && typeof organizationId === 'string' && isVercelOrganizationScope(organizationId)) {
     return {kind:'organization' as const,id:organizationId,resourceId:'organization/' + organizationId}
   }
   throw new ProviderError('invalid_credentials')
@@ -102,7 +105,7 @@ export async function collectVercelBilling(manifest: Manifest, credentials: Reco
   const http = createProviderHttp(manifest,adapter,credentials,fetcher,undefined,asOf)
   try {
     const payload = object(await http.get())
-    const observedAt = scope.kind === 'team' && receivedAt ? instant(receivedAt(),true) : historyObservedAt ?? asOf
+    const observedAt = receivedAt ? instant(receivedAt(),true) : historyObservedAt ?? asOf
     const ctx = {manifest,asOf,resourceId:scope.resourceId}
     let raw: RawMetric[]
     try {
@@ -116,9 +119,14 @@ export async function collectVercelBilling(manifest: Manifest, credentials: Reco
         teamBillingScopeChange:{teamResourceId:scope.resourceId,periodStart,periodEnd,observedAt}
       }
     }
-    const points = raw.length ? observations({...ctx,asOf:observedAt},raw) : []
+    if (!raw.length) {
+      const {periodStart,periodEnd} = previousPacificDay(asOf)
+      return {observations:[],vercelEmptyBillingDay:{resourceId:scope.resourceId,periodStart,periodEnd,observedAt},
+        ...(scope.kind === 'team' && {sources:[{id:vercelTeamBillingSource,status:'no_data'}]})}
+    }
+    const points = observations({...ctx,asOf:observedAt},raw)
     return scope.kind === 'organization' ? {observations:points} : {
-      observations:points,sources:[{id:vercelTeamBillingSource,status:points.length ? 'available' : 'no_data'}]
+      observations:points,sources:[{id:vercelTeamBillingSource,status:'available'}]
     }
   } catch (cause) {
     if (scope.kind !== 'team' || !(cause instanceof ProviderError)) throw cause

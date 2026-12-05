@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "I dati SKU di GitHub salvati devono corrispondere alla spesa netta di ogni giorno di entrambi i periodi. Se mancano i dati SKU per date meno recenti, importa di nuovo i dati di utilizzo dalla cronologia della connessione.",
   "costChanges.githubDriversTooMany": "Ci sono troppe voci SKU per mostrare il dettaglio. Prova con un periodo più breve.",
   "costChanges.moonshotReporting": "Confronta nella valuta originale gli addebiti giornalieri per l’utilizzo comunicati per un’organizzazione. Il totale include una sola volta gli importi detratti dal saldo in denaro e dai buoni. Gli importi per progetto seguono le allocazioni salvate.",
+  "costChanges.vercelReporting": "Confronta gli importi giornalieri FOCUS BilledCost salvati in USD per un’organizzazione o un team con fatturazione diretta. L’importo da pagare è riportato nella fattura emessa.",
+  "costChanges.vercelBreakdownsUnavailable": "Gli importi per progetto usano le regole di allocazione salvate. I totali giornalieri salvati non consentono una ripartizione per servizio o risorsa.",
   "costChanges.moonshotNoBilling": "Per confrontare i costi servono rendiconti giornalieri verificati, ottenuti con una chiave da amministratore dell’organizzazione con le autorizzazioni billing:read e org:read.",
   "costChanges.openRouterReportedSpend": "Spesa in crediti riportata",
   "costChanges.openRouterReporting": "Confronta in USD la spesa giornaliera in crediti riportata nel report delle attività di una connessione OpenRouter. Gli importi per progetto usano le allocazioni salvate.",

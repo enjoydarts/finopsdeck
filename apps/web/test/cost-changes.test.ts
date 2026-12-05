@@ -16,7 +16,7 @@ const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISO
 
 const openaiRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs';
 
-function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moonshot') {
+function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moonshot'|'vercel') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -61,6 +61,213 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moo
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+const vercelMetric = 'vercel.daily_billed_cost';
+const vercelRef = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
+const fall = {start:'2026-11-01T07:00:00.000Z',end:'2026-11-02T08:00:00.000Z'};
+const october = {start:'2026-10-01T07:00:00.000Z',end:'2026-10-02T07:00:00.000Z'};
+const fallAsOf = new Date('2026-11-02T08:30:00.000Z');
+const fallComparison = {provider:'vercel',period:'monthToDate',now:fallAsOf} as const;
+
+async function vercelCost(f:ReturnType<typeof fixture>,day:typeof fall,amount:string,options:{
+  connection?:string;resource?:string;observed?:string;sourceKey?:string;version?:string;
+}={}) {
+  const {connection='one',resource='organization/org_fixture',observed=fallAsOf.toISOString(),version='vercel/2'}=options;
+  const payer=await accountKey('vercel',resource.startsWith('team/') ? resource : resource.slice('organization/'.length));
+  const key=options.sourceKey ?? JSON.stringify([vercelMetric,resource,'USD',day.start,day.end]);
+  f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,focus_input_version,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,?,'native_focus','1.3',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`)
+    .run(connection,key,version,vercelRef,payer,day.start,day.end,day.start.slice(0,10),amount,vercelMetric,observed);
+  return key;
+}
+
+test('Vercel compares the 25-hour Pacific fall-back date, exact signed USD and historical project remainder', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  await vercelCost(f,october,'0');
+  await vercelCost(f,fall,'-8.000000000000000002');
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Before Pacific close',2500,'2026-11-02T04:00:00.000Z')`);
+  const [overview]=await loadDashboardCostComparison(f.db,{now:fallAsOf,connections:[{providerId:'vercel'}]});
+  assert.equal(overview?.state,'ready');
+  assert.equal(f.queries.length,1);
+  assert.equal(overview.reportingTimeZone,'America/Los_Angeles');
+  assert.equal(overview.comparisons[0]?.delta,'-8.000000000000000002');
+  const report=await loadCostChanges(f.db,fallComparison);
+  assert.deepEqual(report.windows,{previous:{start:'2026-10-01',end:'2026-10-02'},current:{start:'2026-11-01',end:'2026-11-02'}});
+  const comparison=report.comparisons[0]!;
+  assert.equal(comparison.currency,'USD');
+  assert.deepEqual(comparison.projects.items,[{id:'p',label:'Before Pacific close',current:'-2.0000000000000000005',previous:'0',delta:'-2.0000000000000000005'}]);
+  assert.equal(comparison.projects.residual.delta,'-6.0000000000000000015');
+  for (const dimension of [comparison.services,comparison.resources]) {
+    assert.deepEqual(dimension,{items:[],residual:{current:'-8.000000000000000002',previous:'0',delta:'-8.000000000000000002'}});
+  }
+});
+
+test('Vercel waits for Pacific midnight across spring-forward and rejects a synthetic 24-hour interval', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  const first={start:'2026-03-07T08:00:00.000Z',end:'2026-03-08T08:00:00.000Z'};
+  const spring={start:first.end,end:'2026-03-09T07:00:00.000Z'};
+  const observed='2026-03-09T07:00:00.000Z';
+  const day=(asOf:string)=>loadCostChanges(f.db,{provider:'vercel',period:'day',now:new Date(asOf)});
+  await vercelCost(f,first,'3',{observed});
+  assert.equal((await day('2026-03-09T06:59:59.999Z')).windows?.current.end,'2026-03-08');
+  await vercelCost(f,{...spring,end:'2026-03-09T08:00:00.000Z'},'50',{observed});
+  assert.deepEqual((await day(observed)).gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
+  await vercelCost(f,spring,'0',{observed});
+  assert.equal((await day(observed)).comparisons[0]?.delta,'-3');
+});
+
+test('Vercel requires an explicit connection and withholds contrary same-payer receipts without borrowing a missing day', async () => {
+  using f=fixture('vercel');
+  f.connect(); f.connect('two');
+  const team={resource:'team/team_fixture'};
+  await vercelCost(f,october,'4',team);
+  const second=await vercelCost(f,fall,'12',{...team,connection:'two'});
+  const select=(connectionId?:string)=>loadCostChanges(f.db,{...fallComparison,connectionId});
+  assert.equal((await select()).state,'ambiguous_scope');
+  assert.equal((await select('missing')).state,'no_connection');
+  assert.deepEqual((await select('one')).gaps,[{currency:'USD',previousObservedDays:1,currentObservedDays:0}]);
+  await vercelCost(f,fall,'11',team);
+  assert.equal((await select('one')).state,'unavailable');
+  f.sql.prepare("UPDATE cost_records SET billed_cost='11' WHERE connection_id='two' AND source_record_key=?").run(second);
+  assert.equal((await select('one')).comparisons[0]?.delta,'7');
+  await vercelCost(f,fall,'11',{resource:'organization/org_new'});
+  assert.equal((await select('one')).state,'ambiguous_scope');
+});
+
+test('Vercel uses the newest peer evidence as of the request and ignores unrelated payers', async () => {
+  using f=fixture('vercel');
+  for (const id of ['one','two','three','other']) f.connect(id);
+  const ownAt='2026-11-02T08:01:00.000Z';
+  const revised='2026-11-02T08:02:00.000Z';
+  const confirmed='2026-11-02T08:03:00.000Z';
+  await vercelCost(f,october,'2',{observed:ownAt});
+  await vercelCost(f,fall,'5',{observed:ownAt});
+  await vercelCost(f,fall,'6',{connection:'two',observed:revised});
+  await vercelCost(f,fall,'5',{connection:'three',observed:confirmed});
+  await vercelCost(f,fall,'40',{connection:'other',resource:'organization/org_unrelated',observed:confirmed});
+  const asOf=(instant:string)=>loadCostChanges(f.db,{...fallComparison,connectionId:'one',now:new Date(instant)});
+  assert.equal((await asOf(ownAt)).comparisons[0]?.delta,'3');
+  assert.equal((await asOf(revised)).state,'unavailable');
+  assert.equal((await asOf(confirmed)).comparisons[0]?.delta,'3');
+});
+
+test('Vercel withholds withdrawals at the as-of boundary, recovers on a later charge, and detects a changed payer in an empty report', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  const observed='2026-11-02T08:05:00.000Z';
+  const recovered='2026-11-02T08:20:00.000Z';
+  await vercelCost(f,october,'0',{observed});
+  const key=await vercelCost(f,fall,'2',{observed});
+  async function marker(resource:string,at:string) {
+    const payer=await accountKey('vercel',resource.slice('organization/'.length));
+    const version='vercel/empty-report';
+    f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('one',?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account','unknown',?)`)
+      .run(JSON.stringify([version,payer,fall.start,at]),version,vercelRef,payer,fall.start,fall.end,resource,vercelMetric,at);
+  }
+  const withdrawn='2026-11-02T08:10:00.000Z';
+  await marker('organization/org_fixture',withdrawn);
+  const asOf=(instant:string)=>loadCostChanges(f.db,{...fallComparison,now:new Date(instant)});
+  assert.equal((await asOf(observed)).comparisons[0]?.delta,'2');
+  assert.deepEqual((await asOf(withdrawn)).gaps,[{currency:'USD',previousObservedDays:1,currentObservedDays:0}]);
+  f.sql.prepare("UPDATE cost_records SET billed_cost='1.5',observed_at=? WHERE source_record_key=?").run(recovered,key);
+  assert.equal((await asOf(recovered)).comparisons[0]?.delta,'1.5');
+  await marker('organization/org_new',recovered);
+  assert.equal((await asOf(recovered)).state,'ambiguous_scope');
+});
+
+test('Vercel recognizes both historical and timestamped team-to-parent receipts when the saved payer has changed', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  await vercelCost(f,october,'1');
+  await vercelCost(f,fall,'2');
+  const resource='team/team_former';
+  const payer=await accountKey('vercel',resource);
+  const version='vercel/team-payer-change';
+  const at=fallAsOf.toISOString();
+  for (const key of [[version,payer,fall.start],[version,payer,fall.start,at]]) {
+    f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('one',?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account','unknown',?)`)
+      .run(JSON.stringify(key),version,vercelRef,payer,fall.start,fall.end,resource,vercelMetric,at);
+    assert.equal((await loadCostChanges(f.db,fallComparison)).state,'ambiguous_scope');
+    f.sql.prepare('DELETE FROM cost_records WHERE source_record_key=?').run(JSON.stringify(key));
+  }
+});
+
+test('Vercel compares only complete native BilledCost with verified day, stable source identity and payer hash', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  await vercelCost(f,october,'2.5');
+  const key=await vercelCost(f,fall,'3.5');
+  const changes=[
+    ["source_type='provider_api'","source_type='native_focus'"],
+    ["mapping_version='vercel/legacy_utc_day'","mapping_version='vercel/2'"],
+    ["metric_id='vercel.cli_total_cost'","metric_id='vercel.daily_billed_cost'"],
+    ["focus_input_version='1.2'","focus_input_version='1.3'"],
+    ["billing_currency='EUR'","billing_currency='USD'"],
+    ["source_ref='https://example.test/other'","source_ref='"+vercelRef+"'"],
+    ["completeness='partial'","completeness='complete'"],
+    ["reported_date='2026-10-31'","reported_date='2026-11-01'"],
+    ["billed_cost='-0'","billed_cost='3.5'"],
+    ["billed_cost=x'31'","billed_cost='3.5'"],
+    ["billed_cost=NULL,effective_cost='3.5'","billed_cost='3.5',effective_cost=NULL"],
+    ["observed_at='2026-11-01T12:00:00.000Z'","observed_at='"+fallAsOf.toISOString()+"'"],
+    ["billing_account_key='"+'b'.repeat(64)+"'","billing_account_key='"+await accountKey('vercel','org_fixture')+"'"]
+  ];
+  for (const [invalid,restore] of changes) {
+    f.sql.prepare('UPDATE cost_records SET '+invalid+' WHERE source_record_key=?').run(key);
+    assert.equal((await loadCostChanges(f.db,fallComparison)).state,'unavailable',invalid);
+    f.sql.prepare('UPDATE cost_records SET '+restore+' WHERE source_record_key=?').run(key);
+  }
+  await vercelCost(f,fall,'30',{sourceKey:'broken at same receipt'});
+  assert.equal((await loadCostChanges(f.db,fallComparison)).state,'unavailable');
+});
+
+test('Vercel weekly and calendar-month windows follow the Pacific month boundary and cached FX uses the UTC closing date', async () => {
+  using f=fixture('vercel');
+  const month=(now:string)=>loadCostChanges(f.db,{provider:'vercel',period:'month',now:new Date(now)});
+  assert.deepEqual((await month('2026-12-01T07:59:59.999Z')).windows,{
+    previous:{start:'2026-09-01',end:'2026-10-01'},current:{start:'2026-10-01',end:'2026-11-01'}});
+  assert.deepEqual((await month('2026-12-01T08:00:00.000Z')).windows,{
+    previous:{start:'2026-10-01',end:'2026-11-01'},current:{start:'2026-11-01',end:'2026-12-01'}});
+  assert.deepEqual((await loadCostChanges(f.db,{...fallComparison,period:'week'})).windows,{
+    previous:{start:'2026-10-19',end:'2026-10-26'},current:{start:'2026-10-26',end:'2026-11-02'}});
+  f.connect();
+  await vercelCost(f,october,'2');
+  await vercelCost(f,fall,'3');
+  f.sql.exec(`INSERT INTO fx_rates(base_currency,quote_currency,rate_date,rate,source) VALUES
+    ('USD','JPY','2026-10-02','100','saved'),('USD','JPY','2026-11-01','120','saved'),('USD','JPY','2026-11-02','150','saved')`);
+  const result=await loadCostChanges(f.db,{...fallComparison,displayCurrency:'JPY'});
+  assert.deepEqual(result.fx?.comparisons,[{currency:'USD',state:'ready',previous:'200',current:'450',delta:'250',constantRateDelta:'100',
+    fxEffect:'150',referenceDate:'2026-10-01',rates:[
+      {date:'2026-10-01',rateDate:'2026-10-02',rate:'100',source:'saved'},
+      {date:'2026-11-01',rateDate:'2026-11-02',rate:'150',source:'saved'}
+    ]}]);
+});
+
+test('Vercel retains a corrected month after repeated empty backfills for the same payer and charge day', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  await vercelCost(f,october,'2');
+  await vercelCost(f,fall,'5');
+  const payer=await accountKey('vercel','org_fixture');
+  f.sql.prepare(`WITH RECURSIVE times(t) AS (VALUES(0) UNION ALL SELECT t+1 FROM times WHERE t<512),
+    receipts(at) AS (SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?, '+'||t||' hours') FROM times)
+    INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+      charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    SELECT 'one',json_array('vercel/empty-report',?2,?3,at),'vercel/empty-report','provider_api',?4,?2,'USD',?3,?1,
+      'organization/org_fixture',?5,'daily','account','unknown',at FROM receipts`).run(october.end,payer,october.start,vercelRef,vercelMetric);
+  const [report]=await loadDashboardCostComparison(f.db,{now:fallAsOf,connections:[{providerId:'vercel'}]});
+  assert.equal(report?.state,'ready');
+  assert.equal(report.comparisons[0]?.delta,'3');
+  assert.equal(f.queries.length,1);
+});
 
 test('Moonshot calendar compares ready Shanghai dates across leap month and year boundaries', async () => {
   using f = fixture('moonshot');
@@ -440,12 +647,13 @@ test('the dashboard uses one native ledger read per listed comparison provider, 
   f.reading({date:'2026-12-01',key:'gap',amount:'5',currency:'GBP',observedAt:asOf.toISOString()});
   f.reading({date:'2026-12-02',key:'still-open',amount:'90',observedAt:asOf.toISOString()});
   const reports = await loadDashboardCostComparison(f.db,{now:asOf,connections:[
-    {providerId:'oci'},{providerId:'anthropic'},{providerId:'oci'},{providerId:'vercel'}
+    {providerId:'oci'},{providerId:'anthropic'},{providerId:'oci'},{providerId:'vercel'},{providerId:'stripe'}
   ]});
-  assert.equal(f.queries.length,2);
+  assert.equal(f.queries.length,3);
   assert.ok(f.queries.every(query => query.includes('cost_records') && query.includes('LIMIT 513') &&
     !/project_allocation|oci_cost_detail_receipts|fx_ecb/.test(query)));
-  assert.equal(reports.length,2);
+  assert.equal(reports.length,3);
+  assert.equal(reports.find(row => row.provider === 'vercel')?.state,'no_connection');
   const report = reports.find(row => row.provider === 'oci')!;
   const absent = reports.find(row => row.provider === 'anthropic')!;
   assert.equal(absent.state,'no_connection');

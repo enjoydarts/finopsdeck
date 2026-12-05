@@ -28,7 +28,7 @@ async function settledConnections(db, count) {
   assert.fail('Vercel collection did not settle: ' + JSON.stringify(rows));
 }
 
-test('Vercel team wizard publishes exact FOCUS charges until the team is billed by a parent', { timeout: 30_000 }, async () => {
+test('Vercel team billing follows verified amounts, parent payers and empty reports through the wizard and backfill', { timeout: 30_000 }, async () => {
   const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-vercel-team-'));
@@ -54,7 +54,9 @@ test('Vercel team wizard publishes exact FOCUS charges until the team is billed 
       const profiles = new Map([
         ['Bearer fixture-token-team_exact', ['team_exact', 'team_exact']],
         ['Bearer fixture-token-team_child', ['team_child', 'org_parent']],
-        ['Bearer fixture-token-team_exact_parent', ['team_exact', 'org_parent']]
+        ['Bearer fixture-token-team_exact_parent', ['team_exact', 'org_parent']],
+        ['Bearer fixture-token-team_empty', ['team_exact', 'empty']],
+        ['Bearer fixture-token-team_zero', ['team_exact', 'zero']]
       ]);
       const [requestedTeam, payer] = profiles.get(request.headers.get('authorization')) ?? [];
       if (request.method !== 'GET' || url.origin !== 'https://api.vercel.com' ||
@@ -63,13 +65,16 @@ test('Vercel team wizard publishes exact FOCUS charges until the team is billed 
           from !== '2026-11-26T08:00:00.000Z' || to !== '2026-11-27T08:00:00.000Z') {
         throw new Error('Unexpected upstream request in Vercel team test');
       }
+      if (payer === 'empty') return new Response('',{headers:{'content-type':'application/jsonl'}});
       const data = {
-        BillingAccountId: payer,
+        BillingAccountId: payer === 'zero' ? teamId : payer,
         SubAccountId: teamId,
         BillingCurrency: 'USD',
         ChargePeriodStart: from,
         ChargePeriodEnd: to
       };
+      if (payer === 'zero') return new Response(JSON.stringify({...data,BilledCost:'-0',EffectiveCost:0}),
+        {headers:{'content-type':'application/jsonl'}});
       const row = JSON.stringify(data).slice(0, -1);
       // Keep long decimals as JSON number tokens so the test exercises lossless parsing.
       const charge = row + ',"BilledCost":8.000000000000000019,"EffectiveCost":10.45,"ListCost":12.1,"ContractedCost":11.75}';
@@ -173,6 +178,47 @@ test('Vercel team wizard publishes exact FOCUS charges until the team is billed 
     assert.deepEqual(costRows(await readMetrics('costs', exact.id)), []);
     assert.deepEqual(costRows(await readMetrics('usage', exact.id)), []);
     assert.deepEqual(costRows(await readMetrics('exports', exact.id)), directRows);
+
+    await submit('team_zero','team_exact');
+    const zero = (await settledConnections(DB,4)).find(row => row.label === 'team_zero');
+    assert.deepEqual(costRows(await readMetrics('costs', zero.id)),[['vercel.daily_billed_cost','team/team_exact','0','USD']]);
+    await submit('team_empty','team_exact');
+    const empty = (await settledConnections(DB,5)).find(row => row.label === 'team_empty');
+    const receipt = await DB.prepare(`SELECT charge_period_start,charge_period_end,resource_id,billing_account_key,
+      billed_cost,reported_cost,observed_at FROM cost_records WHERE connection_id=? AND mapping_version='vercel/empty-report'`).bind(empty.id).first();
+    assert.ok(receipt, 'a successful routine empty response leaves a scoped receipt');
+    assert.deepEqual([receipt.charge_period_start,receipt.charge_period_end,receipt.resource_id,receipt.billing_account_key,
+      receipt.billed_cost,receipt.reported_cost],['2026-11-26T08:00:00.000Z','2026-11-27T08:00:00.000Z','team/team_exact',
+      await accountKey('vercel','team/team_exact'),null,null]);
+    assert.deepEqual(costRows(await readMetrics('costs',zero.id)),[]);
+    assert.deepEqual(costRows(await readMetrics('usage',zero.id)),[]);
+    assert.deepEqual(costRows(await readMetrics('exports',zero.id)),[
+      ['vercel.daily_billed_cost','team/team_exact','0','USD'],['vercel.daily_effective_cost','team/team_exact','0','USD']]);
+
+    const backfill = async connectionId => {
+      const response = await request('/connections/'+connectionId+'?/history',{
+        method:'POST',headers:{cookie,origin:base,accept:'application/json','x-sveltekit-action':'true'},
+        body:new URLSearchParams({from:'2026-11-26',to:'2026-11-26'})
+      });
+      assert.equal(response.status,200);
+      assert.equal((await response.json()).type,'success');
+      for (let retry=0; retry<30; retry++) {
+        const row = await DB.prepare('SELECT status,last_error FROM connection_backfills WHERE connection_id=?').bind(connectionId).first();
+        if (row?.status === 'completed') {
+          assert.equal(row.last_error,null);
+          return;
+        }
+        await delay(100);
+      }
+      assert.fail('history collection did not complete');
+    };
+    await backfill(empty.id);
+    assert.equal(await DB.prepare("SELECT COUNT(*) AS n FROM cost_records WHERE connection_id=? AND mapping_version='vercel/empty-report' AND observed_at>?")
+      .bind(empty.id,receipt.observed_at).first('n'),1);
+    await backfill(zero.id);
+    const latest = await DB.prepare(`SELECT mapping_version,billed_cost FROM cost_records WHERE billing_account_key=?
+      ORDER BY observed_at DESC LIMIT 1`).bind(receipt.billing_account_key).first();
+    assert.deepEqual(latest,{mapping_version:'vercel/2',billed_cost:'0'});
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

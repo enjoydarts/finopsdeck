@@ -815,6 +815,8 @@
   "costChanges.githubDriversUnavailable": "両期間のすべての日で、保存された GitHub の SKU 明細がその日の純利用額と一致すると内訳を表示できます。以前の日付の SKU 明細がない場合は、対象の接続の「過去データの取り込み」から使用量データを再取得してください。",
   "costChanges.githubDriversTooMany": "SKU 明細が多いため内訳を表示できません。比較期間を短くしてください。",
   "costChanges.moonshotReporting": "1 つの組織について、報告された日次利用費用を元の通貨で比較します。現金とクーポンからの差し引き額は、合計に 1 回ずつ含まれます。プロジェクト別の金額には保存済みの配賦を適用します。",
+  "costChanges.vercelReporting": "組織または直接請求チームを 1 件選び、保存済みの日次 FOCUS BilledCost を USD で比較します。支払額は発行済みの請求書で確認してください。",
+  "costChanges.vercelBreakdownsUnavailable": "プロジェクト別の金額には保存済みの配賦ルールを適用します。保存済みの日次合計からサービス別やリソース別の内訳は取得できません。",
   "costChanges.moonshotNoBilling": "費用の比較には、billing:read と org:read を付与した組織の Admin Key で取得した確認済みの日次明細が必要です。",
   "costChanges.openRouterReportedSpend": "報告されたクレジット消費額",
   "costChanges.openRouterReporting": "1 つの OpenRouter 接続について、Activity に記録された日次クレジット消費額を USD で比較します。プロジェクト別の金額には保存済みの配賦を適用します。",
