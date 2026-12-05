@@ -7,7 +7,7 @@
 
   type Props =
     | (Pick<StandardPageProps, 'data' | 'form'> & { variant: 'standard'; batchComparison: Snippet; comparisonOpen: boolean })
-    | (Pick<FocusPageProps, 'data' | 'form'> & { variant: 'focus'; batchComparison?: never; comparisonOpen?: never });
+    | (Pick<FocusPageProps, 'data' | 'form'> & { variant: 'focus'; batchComparison: Snippet; comparisonOpen: boolean });
   type Detail = NonNullable<Props['data']['batch']>;
   type Batch = Detail['batch'];
   type Preview = NonNullable<NonNullable<Props['form']>['preview']>;

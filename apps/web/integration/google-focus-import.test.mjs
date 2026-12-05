@@ -71,8 +71,8 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
       }
       return server.fetch(base+path,{method:'POST',redirect:'manual',headers,body});
     };
-    const preview = async (text,at,count) => {
-      const response = await post(focus+'?/preview',upload(text,at,count));
+    const preview = async (text,at,count,invoiceMonth='2026-10') => {
+      const response = await post(focus+'?/preview',upload(text,at,count,invoiceMonth));
       assert.equal(response.status,200);
       const html = await response.text();
       assert.match(html,/data-gcp-focus-preview/);
@@ -140,6 +140,27 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
     assert.equal((await request(download(first))).status,200);
     const restored = await request(focus+'?batch='+first);
     assert.match(await restored.text(),/data-gcp-focus-batch-state="active"/);
+
+    const focusCompare = focus+'?batch='+first+'&compare=1';
+    assert.equal((await request(focusCompare,{})).status,303);
+    assert.doesNotMatch(await (await request(focus+'?batch='+first)).text(),/data-gcp-focus-month-comparison-state/);
+    assert.ok(/data-gcp-focus-month-comparison-state="missing_previous"/.test(await (await request(focusCompare)).text()),
+      'The on-demand FOCUS comparison identifies the absent earlier month.');
+    const previousFocusLine = {...line,BillingPeriodStart:'2026-09-01T00:00:00Z',BillingPeriodEnd:'2026-10-01T00:00:00Z',
+      BilledCost:'0.25',EffectiveCost:'0',ContractedCost:'0',ListCost:'2',x_ExportTime:'2026-10-03T00:00:00Z'};
+    const priorFocus = await confirm(await preview(content([previousFocusLine]),'2026-10-04T00:00:00Z',1,'2026-09'));
+    const comparison = await request(focusCompare);
+    assert.equal(comparison.status,200);
+    assert.match(comparison.headers.get('cache-control'),/no-store/);
+    const focusHtml = await comparison.text();
+    assert.match(focusHtml,/data-gcp-focus-month-comparison-state="ready"/);
+    assert.match(focusHtml,/data-gcp-focus-month-comparison-currency="USD"/);
+    assert.doesNotMatch(focusHtml,/data-gcp-focus-month-comparison-currency="JPY"/);
+    assert.ok(focusHtml.includes(priorFocus));
+    assert.match(focusHtml,/0\.750000001/);
+    assert.match(focusHtml,/data-gcp-focus-month-comparison-axis="effective"[^>]*data-gcp-focus-month-comparison-axis-state="unavailable"/);
+    assert.equal((await post(focus+'?/undo',new URLSearchParams({batchId:priorFocus}))).status,303);
+    assert.match(await (await request(focusCompare)).text(),/data-gcp-focus-month-comparison-state="missing_previous"/);
 
     const saveStandard = async (invoiceMonth,rows) => {
       const body=content(rows.map(([cost_type,currency,cost,credit])=>({billing_account_id:account,
