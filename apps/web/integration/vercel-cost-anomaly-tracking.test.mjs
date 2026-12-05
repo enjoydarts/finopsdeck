@@ -23,7 +23,8 @@ const openingDay = '2026-03-08';
 const spike = '12.125000000000000001';
 const windows = Object.fromEntries([
   ['2026-03-07','1','Usage'],[openingDay,spike,'Usage'],['2026-03-09','1','Usage'],
-  ['2026-03-10','50','Purchase'],['2026-03-11','1','Usage'],['2026-03-12','1','Usage']
+  ['2026-03-10','50','Purchase'],['2026-03-11','1','Usage'],['2026-03-12','1','Usage'],
+  ['2026-03-13','-10','Credit']
 ].map(([date,amount,category])=>{
   const {periodStart,periodEnd} = pacificDay(date);
   return [periodEnd,{date,amount,category,periodStart}];
@@ -33,13 +34,26 @@ function fixtureWorker(entrypoint) {
   return `
     import worker from ${JSON.stringify('./'+basename(entrypoint))};
     import {AsyncLocalStorage} from 'node:async_hooks';
+    import {env as workerEnv} from 'cloudflare:workers';
     const context = new AsyncLocalStorage();
     const ActualDate = Date;
     globalThis.Date = class extends ActualDate {
       constructor(...args) { super(...(args.length ? args : [Date.now()])); }
       static now() { return context.getStore()?.now ?? ActualDate.now(); }
     };
+    const fixtureDatabases = new WeakSet();
+    const injectDatabaseClock = database => {
+      if (fixtureDatabases.has(database)) return;
+      const prepare = database.prepare.bind(database);
+      database.prepare = sql => prepare(sql.replaceAll(
+        "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
+      ));
+      fixtureDatabases.add(database);
+    };
     const withClock = name => async (event,env,ctx) => {
+      injectDatabaseClock(env.DB);
+      injectDatabaseClock(workerEnv.DB);
       const now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
       return context.run({db:env.DB,now},async () => {
         const result = await worker[name](event,env,ctx);
@@ -80,7 +94,7 @@ function fixtureWorker(entrypoint) {
   `;
 }
 
-test('Vercel monitors classified Pacific usage once per payer and recovers on consecutive verified days', {timeout:45_000}, async () => {
+test('Vercel monitors Pacific usage anomalies and budgets using their respective saved charges', {timeout:45_000}, async () => {
   const config = JSON.parse(await readFile(new URL('../.svelte-kit/cloudflare/worker/wrangler.json',import.meta.url),'utf8'));
   const built = new URL('../.svelte-kit/cloudflare/worker/',import.meta.url);
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-vercel-incident-'));
@@ -121,8 +135,8 @@ test('Vercel monitors classified Pacific usage once per payer and recovers on co
     const act = async (path,fields) => {
       const response = await request(path,{method:'POST',headers:{origin,cookie,accept:'application/json','x-sveltekit-action':'true'},
         body:new URLSearchParams(fields)});
-      assert.equal(response.status,200,path);
       const payload = await response.json();
+      assert.equal(response.status,200,path+' '+JSON.stringify(payload));
       assert.equal(payload.type,'success',JSON.stringify(payload));
     };
     const page = async path => {
@@ -221,6 +235,42 @@ test('Vercel monitors classified Pacific usage once per payer and recovers on co
     assert.equal(await DB.prepare('SELECT count(*) AS n FROM cost_anomaly_incidents WHERE metric_id=?').bind(metric).first('n'),1);
     assert.equal(await DB.prepare('SELECT count(*) AS n FROM fixture_requests').first('n'),7);
     assert.equal((await deliveries()).results.length,1);
+
+    const budgetTarget=JSON.stringify([primary.id,'account',metric,'USD']);
+    await act('/alerts/rules?/saveBudget',{target:budgetTarget,revision:'',threshold:'70',notify:'on'});
+    const budget=()=>DB.prepare(`SELECT id,amount,period_start AS start,period_end AS end,resolved_at AS resolved
+      FROM threshold_alerts WHERE connection_id=? AND kind='budget_threshold' AND metric_id=?`).bind(primary.id,metric).first();
+    const waiting=await page('/');
+    assert.ok(waiting.includes('data-budget-state="waiting" data-budget-connection="'+primary.id+'"'));
+    assert.ok(waiting.includes('data-budget-time-zone="America/Los_Angeles"'));
+    assert.equal(await budget(),null,'the peer receipt alone cannot fill the selected connection’s missing day');
+
+    await act('/connections/'+primary.id+'?/history',{from:'2026-03-09',to:'2026-03-09'});
+    const historyJob=DB.prepare("SELECT 1 FROM fixture_jobs WHERE connection_id=? AND history_date='2026-03-09'")
+      .bind(primary.id);
+    for (let attempt=0;attempt<80 && !await historyJob.first();attempt++) await delay(100);
+    assert.ok(await historyJob.first(),'backfill collected the missing native day');
+    const budgetEvent=await budget();
+    assert.deepEqual([budgetEvent?.amount,budgetEvent?.start,budgetEvent?.end,budgetEvent?.resolved],[
+      '72.125000000000000001','2026-03-01T08:00:00.000Z','2026-04-01T07:00:00.000Z',null
+    ]);
+    const over=await page('/');
+    assert.ok(over.includes('data-budget-amount="72.125000000000000001"'));
+    assert.ok(over.includes('data-budget-difference="-2.125000000000000001"'));
+    assert.ok(over.includes('data-attention-id="budget:'+budgetEvent.id+'"'));
+    await runCron('2026-03-13T08:20:00.000Z');
+    const thresholdMessages=(await deliveries()).results;
+    assert.equal(thresholdMessages.length,2);
+    assert.match(thresholdMessages[1].message,/March 2026 \(America\/Los_Angeles\)/);
+    assert.ok(thresholdMessages[1].message.includes('/dashboards/vercel?connection='+primary.id+'&section=billing&from=2026-03-01'));
+
+    await collect(epoch(14));
+    assert.ok((await budget()).resolved,'a signed FOCUS credit can bring actual spend below the recovery threshold');
+    const recovered=await page('/');
+    assert.ok(recovered.includes('data-budget-amount="62.125000000000000001"'));
+    assert.ok(recovered.includes('data-budget-difference="7.874999999999999999"'));
+    assert.ok(!recovered.includes('data-attention-id="budget:'+budgetEvent.id+'"'));
+    assert.equal((await deliveries()).results.length,2);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

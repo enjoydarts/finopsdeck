@@ -2,6 +2,8 @@ import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics, githubOrganizationBu
 import { cloudflareBudgetKey, isCloudflareBudgetMetric, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
+import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { loadVercelBudgetEvidence, vercelBudgetMonth } from './vercel-budget-evidence.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
@@ -19,6 +21,7 @@ export type DashboardBudgetRow = {
   state: 'ready' | 'waiting' | 'stale' | 'paused' | 'collection_error';
   periodStart: string;
   periodEnd: string;
+  reportingTimeZone?: 'America/Los_Angeles';
   observedAt: string | null;
 };
 
@@ -64,6 +67,11 @@ function usesCloudflareBudgetReceipts(row: BudgetReading) {
     row.coverage === 'account' && row.measurement === 'daily' && isCloudflareBudgetMetric(row.metricId);
 }
 
+function usesVercelBudgetReceipts(row: BudgetReading) {
+  return row.providerId === 'vercel' && row.status !== 'paused' && row.resourceId === 'account' &&
+    row.coverage === 'account' && row.measurement === 'daily' && row.metricId === vercelBilledMetric && row.currency === 'USD';
+}
+
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
@@ -103,7 +111,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
           END AS snapshotAt
       FROM budget_rules r CROSS JOIN connections c ON c.id = r.connection_id
       LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
-        AND c.provider_id <> 'cloudflare'
+        AND c.provider_id NOT IN ('cloudflare','vercel')
         AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
         AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
       LEFT JOIN cost_records orgProof ON orgProof.connection_id=m.connection_id
@@ -149,19 +157,31 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
     FROM candidates p ORDER BY p.connectionId, p.resourceId, p.metricId, p.currency
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
   const cloudflareConnections = [...new Set(results.filter(usesCloudflareBudgetReceipts).map(row => row.connectionId))];
-  const cloudflare = cloudflareConnections.length ? await loadCloudflareBudgetEvidence(db, now, cloudflareConnections) : null;
+  const vercelConnections = [...new Set(results.filter(usesVercelBudgetReceipts).map(row => row.connectionId))];
+  const [cloudflare, vercel] = await Promise.all([
+    cloudflareConnections.length ? loadCloudflareBudgetEvidence(db, now, cloudflareConnections) : null,
+    vercelConnections.length ? loadVercelBudgetEvidence(db, now, vercelConnections) : null
+  ]);
+  const pacificMonth = results.some(row => row.providerId === 'vercel') ? vercelBudgetMonth(now) : null;
   const rows = results.map((row): DashboardBudgetRow => {
     const {status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
       organizationPayer:_organizationPayer,coverage:_coverage,measurement:_measurement,...rule} = row;
-    const receiptBased = rule.providerId === 'cloudflare';
-    const scope = usesCloudflareBudgetReceipts(row) ? cloudflare?.get(rule.connectionId) : undefined;
-    const assessment = scope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency));
+    const receiptBased = rule.providerId === 'cloudflare' || rule.providerId === 'vercel';
+    const cloudflareScope = usesCloudflareBudgetReceipts(row) ? cloudflare?.get(rule.connectionId) : undefined;
+    const vercelScope = usesVercelBudgetReceipts(row) ? vercel?.get(rule.connectionId) : undefined;
+    const assessment = cloudflareScope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency)) ??
+      (vercelScope?.paused ? undefined : vercelScope?.assessment);
     const live = verifiedLedger === 1;
     const amount = receiptBased ? assessment?.amount ?? null : live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
     const observedAt = receiptBased ? assessment?.observedAt ?? null : live ? amount === null ? null : snapshotAt : cachedAt;
-    const currentReceipt = receiptBased ? scope?.latestReceiptAt ?? null : snapshotAt ?? currentCostAt;
+    const currentReceipt = receiptBased
+      ? cloudflareScope?.latestReceiptAt ?? vercelScope?.latestReceiptAt ?? null
+      : snapshotAt ?? currentCostAt;
+    const period = rule.providerId === 'vercel' && pacificMonth
+      ? {periodStart: pacificMonth.periodStart, periodEnd: pacificMonth.periodEnd, reportingTimeZone: 'America/Los_Angeles' as const}
+      : month;
     let state: DashboardBudgetRow['state'] = 'waiting';
-    if (status === 'paused') state = 'paused';
+    if (status === 'paused' || vercelScope?.paused) state = 'paused';
     // A partial snapshot can successfully measure this cost while an unrelated API fails.
     else if ((status === 'partial' || status === 'pending') && lastError &&
       (lastAttemptAt === null || (lastAttemptAt <= now.getTime() &&
@@ -169,10 +189,10 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       state = 'collection_error';
     }
     else if (observedAt !== null && amount !== null) {
-      // Cloudflare receipt coverage follows the closed-day import cutoff.
+      // Receipt-based coverage follows each provider's closed-day cutoff.
       state = !receiptBased && now.getTime() - Date.parse(observedAt) >= graceMs.get(rule.providerId)! ? 'stale' : 'ready';
     }
-    return {...rule,...month,state,observedAt,amount:state === 'ready' ? amount : null,
+    return {...rule,...period,state,observedAt,amount:state === 'ready' ? amount : null,
       difference:state === 'ready' && amount !== null ? subtractDecimal(rule.threshold,amount) : null};
   });
   // Stable sort keeps rule order within each group and never compares monetary values across currencies.

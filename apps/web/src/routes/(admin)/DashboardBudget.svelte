@@ -17,8 +17,11 @@
     paused: 'dashboard.budgetPaused',
     collection_error: 'dashboard.budgetCollectionError'
   } as const;
-  let month = $derived(budgetProgress?.rows[0]?.periodStart);
+  let month = $derived(budgetProgress?.rows.find(row => !row.reportingTimeZone)?.periodStart);
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: budgetTimeZone }));
+  let pacificMonthFormat = $derived(new Intl.DateTimeFormat(locale, {
+    month: 'long', year: 'numeric', timeZone: 'America/Los_Angeles'
+  }));
 </script>
 
 <section class="panel" id="dashboard-budget-progress" aria-labelledby="dashboard-budget-progress-title"
@@ -41,7 +44,8 @@
     <ul class="budget-list">
       {#each budgetProgress.rows as row (JSON.stringify([row.connectionId, row.metricId, row.resourceId, row.currency]))}
         {@const over = row.difference?.startsWith('-') ?? false}
-        <li data-budget-state={row.state} data-budget-connection={row.connectionId} data-budget-currency={row.currency}>
+        <li data-budget-state={row.state} data-budget-connection={row.connectionId} data-budget-currency={row.currency}
+          data-budget-time-zone={row.reportingTimeZone ?? budgetTimeZone}>
           <div>
             <h3>{metricName(locale, row)}</h3>
             <p class="table-secondary">
@@ -49,6 +53,12 @@
               <a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a> ·
               {row.resourceId === 'account' ? t(locale, 'metric.account') : row.resourceId}
             </p>
+            {#if row.reportingTimeZone}
+              <p class="table-secondary">
+                <time datetime={row.periodStart.slice(0, 7)}>{pacificMonthFormat.format(new Date(row.periodStart))}</time> ·
+                {row.reportingTimeZone}
+              </p>
+            {/if}
           </div>
           <dl class="budget-values">
             <div>
@@ -71,7 +81,9 @@
             {/if}
           </dl>
           {#if row.state !== 'ready'}
-            <p class="budget-note">{t(locale, stateMessages[row.state])}</p>
+            <p class="budget-note">
+              {t(locale, row.state === 'waiting' && row.reportingTimeZone ? 'dashboard.budgetVercelWaiting' : stateMessages[row.state])}
+            </p>
           {/if}
           {#if row.observedAt}
             <p class="table-secondary">

@@ -9,6 +9,8 @@ import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMe
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth,
+  vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
 import { loadVercelOpeningEvidence, vercelAnomalySnapshotCtes } from './vercel-cost-anomaly-tracking.ts';
 import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
 import type { ReportCadence } from './scheduled-reports.ts';
@@ -168,6 +170,34 @@ async function cloudflareBudgetDeliveryAmount(db:D1Database, job:ClaimedDelivery
   return subtractDecimal(assessment.amount,threshold).startsWith('-') ? null : assessment.amount;
 }
 
+async function vercelBudgetDeliveryAmount(db:D1Database,job:ClaimedDelivery,id:number,token:string,now:Date) {
+  const {connectionId,metricId,currency,threshold,thresholdResource,thresholdPeriodStart,thresholdPeriodEnd}=job;
+  if (!connectionId || metricId!==vercelBilledMetric || thresholdResource!=='account' || currency!=='USD' || !threshold) return null;
+  if (!thresholdPeriodStart) return null;
+  const previous=vercelBudgetMonth(now).periodStart!==thresholdPeriodStart ? thresholdPeriodStart : undefined;
+  const scope=(await loadVercelBudgetEvidence(db,now,[connectionId],previous)).get(connectionId);
+  if (!scope || scope.paused || scope.periodStart!==thresholdPeriodStart || scope.periodEnd!==thresholdPeriodEnd) return null;
+  if (!scope.assessment) throw new Error('vercel_budget_evidence_pending');
+
+  const deliverable=await db.prepare(`WITH ${vercelBudgetProofCtes('?6','?5')}
+    SELECT ${vercelBudgetProofCurrent('?5')} AS evidenceCurrent FROM notification_outbox o
+    JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN threshold_alerts v ON v.id=o.threshold_alert_id AND v.connection_id=?6
+      AND v.kind='budget_threshold' AND v.metric_id='${vercelBilledMetric}' AND v.currency='USD'
+      AND v.resource_id='account' AND v.period_start=?7 AND v.period_end=?8
+    JOIN connections c ON c.id=v.connection_id AND c.provider_id='vercel' AND c.status<>'paused'
+    JOIN budget_rules r ON r.connection_id=v.connection_id AND r.metric_id=v.metric_id
+      AND r.resource_id=v.resource_id AND r.currency=v.currency AND r.threshold=v.threshold
+      AND r.coverage='account' AND r.measurement='daily' AND r.notify=1
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending' AND v.resolved_at IS NULL AND v.threshold=?4`)
+    .bind(id,token,job.revision,threshold,scope.proof,connectionId,scope.periodStart,scope.periodEnd)
+    .first<{evidenceCurrent:number}>();
+  if (!deliverable) return null;
+  if (deliverable.evidenceCurrent!==1) throw new Error('vercel_budget_evidence_pending');
+  return subtractDecimal(scope.assessment.amount,threshold).startsWith('-') ? null :
+    {amount:scope.assessment.amount,periodStart:scope.periodStart,through:scope.through};
+}
+
 function anomalyLink(origin: string, id: string) {
   return origin + '/costs?' + new URLSearchParams({ incident: id }) + '#cost-anomaly-' + encodeURIComponent(id);
 }
@@ -260,9 +290,18 @@ function deliveryMessage(job: ClaimedDelivery): string {
   }
   const title = quota ? 'alerts.quotaThreshold' : budget ? 'alerts.budgetThreshold'
     : low ? 'alerts.lowBalance' : 'alerts.connectionFailed';
+  let href='/alerts';
+  if (budget && job.providerId==='vercel' && job.connectionId && job.thresholdPeriodStart) {
+    const timeZone='America/Los_Angeles';
+    const period=new Intl.DateTimeFormat(job.locale,{timeZone,year:'numeric',month:'long'});
+    details.push(period.format(new Date(job.thresholdPeriodStart)) + ' (' + timeZone + ')');
+    href='/dashboards/vercel?' + new URLSearchParams({
+      connection:job.connectionId,section:'billing',from:job.thresholdPeriodStart.slice(0,10)
+    });
+  }
   return [
     t(job.locale, 'brand.name') + ' · ' + t(job.locale, title),
-    service, ...details, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + '/alerts'
+    service, ...details, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + href
   ].join('\n');
 }
 
@@ -298,6 +337,7 @@ export async function drainNotificationOutbox(
     let job: ClaimedDelivery | null = null;
     let result: DeliveryResult | 'unconfirmed';
     let retryAfter = 0;
+    let vercelBudget: Awaited<ReturnType<typeof vercelBudgetDeliveryAmount>>=null;
     try {
       job = await db.prepare(`
         SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
@@ -362,8 +402,11 @@ export async function drainNotificationOutbox(
           t(job.locale, 'contracts.cycleAmount') + ' · ' + formatAlertValue(job.locale, reminder.amount, reminder.currency, 'money'),
           job.origin + '/costs/contracts/' + encodeURIComponent(reminder.id)
         ].join('\n');
-      } else if (job.providerId === 'cloudflare' && job.alertKind === 'budget_threshold') {
-        const amount = await cloudflareBudgetDeliveryAmount(db,job,id,token,new Date(clock()));
+      } else if (job.alertKind==='budget_threshold' && (job.providerId==='cloudflare' || job.providerId==='vercel')) {
+        const currentTime=new Date(clock());
+        if (job.providerId==='vercel') vercelBudget=await vercelBudgetDeliveryAmount(db,job,id,token,currentTime);
+        const amount=job.providerId==='vercel' ? vercelBudget?.amount ?? null :
+          await cloudflareBudgetDeliveryAmount(db,job,id,token,currentTime);
         if (amount === null) {
           await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'")
             .bind(id,token).run();
@@ -410,6 +453,13 @@ export async function drainNotificationOutbox(
         }
       }
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
+      if (vercelBudget) {
+        const currentTime=new Date(clock());
+        const current=vercelBudgetMonth(currentTime);
+        const month=current.periodStart===vercelBudget.periodStart ? current : previousVercelBudgetMonth(currentTime);
+        if (month.periodStart!==vercelBudget.periodStart || month.through!==vercelBudget.through)
+          throw new Error('vercel_budget_evidence_pending');
+      }
       if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);
         result = delivery.state === 'rate-limited' ? 'retry' : delivery.state;

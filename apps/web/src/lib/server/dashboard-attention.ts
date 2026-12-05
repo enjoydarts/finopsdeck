@@ -11,7 +11,7 @@ import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-
 import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
   vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
-import { cloudflareBudgetKey, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
+import { loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
@@ -19,6 +19,7 @@ import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth } from './vercel-budget-evidence.ts';
 import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 
 export type AttentionItem = {
@@ -43,7 +44,8 @@ type Candidate = AttentionItem & { sortAt?: string };
 type Collector = { connection: Connection; grace: number; createdAt: string | null };
 type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
-type BudgetCandidate = (AlertReading & {cloudflare:0}) | {connectionId:string;cloudflare:1};
+type BudgetCandidate = (AlertReading & {receiptProvider:null}) |
+  {connectionId:string;receiptProvider:'cloudflare'|'vercel'};
 type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string };
 
 const dayMs = 86_400_000;
@@ -99,28 +101,36 @@ const accountIncidentFields = `a.id AS id,a.connection_id AS connectionId,a.open
 const actionableVercelIncident = `i.metric_id='${vercelBilledMetric}' AND i.currency='USD'
   AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2`;
 
-async function verifiedCloudflareBudgetAlerts(db:D1Database,ids:string[],now:string,month:ReturnType<typeof utcCalendarMonth>) {
-  if (!ids.length) return [];
-  const scopes = await loadCloudflareBudgetEvidence(db,new Date(now),ids);
-  const keys = [...scopes.values()].flatMap(scope => [...scope.assessments.keys()].map(key =>
-    [scope.connectionId,...JSON.parse(key) as [string,string]]));
+async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],now:string,closedVercelPeriod?:string) {
+  const cloudflareIds=candidates.filter(row=>row.receiptProvider==='cloudflare').map(row=>row.connectionId);
+  const vercelIds=candidates.filter(row=>row.receiptProvider==='vercel').map(row=>row.connectionId);
+  const date=new Date(now);
+  const [cloudflare,vercel]=await Promise.all([
+    cloudflareIds.length ? loadCloudflareBudgetEvidence(db,date,cloudflareIds) : null,
+    vercelIds.length ? loadVercelBudgetEvidence(db,date,vercelIds,closedVercelPeriod) : null
+  ]);
+  const keys=[
+    ...(cloudflare ? [...cloudflare.values()].flatMap(scope=>[...scope.assessments]
+      .map(([key,{amount}])=>[scope.connectionId,...JSON.parse(key) as [string,string],scope.periodStart,scope.periodEnd,'cloudflare',amount])) : []),
+    ...(vercel ? [...vercel.values()].flatMap(scope=>scope.assessment && !scope.paused
+      ? [[scope.connectionId,vercelBilledMetric,'USD',scope.periodStart,scope.periodEnd,'vercel',scope.assessment.amount]] : []) : [])
+  ];
   if (!keys.length) return [];
-  // Seek only eligible native-currency keys. Filtering before the display cap keeps
-  // missing newer receipts from hiding a verified warning from another connection.
-  const {results} = await db.prepare(`SELECT ${budgetFields}
+  // Filter incomplete receipts before applying the display cap.
+  const {results} = await db.prepare(`SELECT ${budgetFields},eligible.value ->> 6 AS assessedAmount
     FROM json_each(?1) eligible CROSS JOIN budget_rules r
       ON r.connection_id=eligible.value ->> 0 AND r.metric_id=eligible.value ->> 1 AND r.currency=eligible.value ->> 2
       AND r.resource_id='account' AND r.coverage='account' AND r.measurement='daily'
     CROSS JOIN threshold_alerts a ON a.connection_id=r.connection_id AND a.resource_id=r.resource_id AND
       a.metric_id=r.metric_id AND a.currency=r.currency AND a.threshold=r.threshold AND
-      a.kind='budget_threshold' AND a.period_start=?2 AND a.period_end=?3 AND a.resolved_at IS NULL AND a.created_at<=?4
-    JOIN connections c ON c.id=r.connection_id AND c.provider_id='cloudflare' AND c.status<>'paused'
-  `).bind(JSON.stringify(keys),month.periodStart,month.periodEnd,now).all<AlertReading>();
-  return results.flatMap(row => {
+      a.kind='budget_threshold' AND a.period_start=eligible.value ->> 3 AND a.period_end=eligible.value ->> 4
+      AND a.resolved_at IS NULL AND a.created_at<=?2
+    JOIN connections c ON c.id=r.connection_id AND c.provider_id=eligible.value ->> 5 AND c.status<>'paused'
+  `).bind(JSON.stringify(keys),now).all<AlertReading & {assessedAmount:string}>();
+  return results.flatMap(({assessedAmount:amount,...row}) => {
     if (!row.metricId || !row.currency) return [];
     const {limit} = safeReading(row);
-    const amount = scopes.get(row.connectionId)?.assessments.get(cloudflareBudgetKey(row.metricId,row.currency))?.amount;
-    if (amount == null || !limit || subtractDecimal(amount,limit.value).startsWith('-')) return [];
+    if (!limit || subtractDecimal(amount,limit.value).startsWith('-')) return [];
     return [{...row,amount}];
   });
 }
@@ -129,26 +139,31 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
   if (!collectors.size) return [];
   const allowed = JSON.stringify([...collectors.values()].map(({connection: c}) => [c.id,c.providerId]));
   const month = utcCalendarMonth(now);
+  const date = new Date(now);
+  const currentPacific = vercelBudgetMonth(date);
+  const closedPacific = currentPacific.through === currentPacific.periodStart ? previousVercelBudgetMonth(date) : undefined;
+  const pacific = closedPacific ?? currentPacific;
   const [budgets,balances,accounts,dimensions] = await Promise.all([
     db.prepare(`WITH standard AS (
-        SELECT ${budgetFields},0 AS cloudflare
+        SELECT ${budgetFields},NULL AS receiptProvider
         ${eligibleCollectors}
         CROSS JOIN threshold_alerts a ON a.id IN (
           SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
           WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
           ORDER BY b.created_at DESC,b.id LIMIT ?3)
-        WHERE c.provider_id<>'cloudflare'
+        WHERE c.provider_id NOT IN ('cloudflare','vercel')
         ORDER BY a.created_at DESC,a.id LIMIT ?3
       )
       SELECT * FROM standard
       UNION ALL
-      SELECT NULL,c.id,NULL,NULL,NULL,NULL,NULL,NULL,1
+      SELECT NULL,c.id,NULL,NULL,NULL,NULL,NULL,NULL,c.provider_id
       ${eligibleCollectors}
-      WHERE c.provider_id='cloudflare' AND EXISTS (
+      WHERE c.provider_id IN ('cloudflare','vercel') AND EXISTS (
         SELECT 1 FROM threshold_alerts b INDEXED BY dashboard_open_budget
         WHERE b.connection_id=c.id AND b.kind='budget_threshold' AND b.resolved_at IS NULL AND b.created_at<=?2
-          AND b.period_start=?4 AND b.period_end=?5 AND b.resource_id='account'
-      )`).bind(allowed,now,take,month.periodStart,month.periodEnd).all<BudgetCandidate>(),
+          AND b.period_start=CASE c.provider_id WHEN 'vercel' THEN ?6 ELSE ?4 END
+          AND b.period_end=CASE c.provider_id WHEN 'vercel' THEN ?7 ELSE ?5 END AND b.resource_id='account'
+      )`).bind(allowed,now,take,month.periodStart,month.periodEnd,pacific.periodStart,pacific.periodEnd).all<BudgetCandidate>(),
     db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,d.metric_id AS metricId,
         NULLIF(d.currency,'') AS currency,'money' AS unit,d.amount,d.threshold AS limitValue
       ${eligibleCollectors}
@@ -275,9 +290,8 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       ...(vercel && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
-  const cloudflareIds = budgets.results.filter(row => row.cloudflare === 1).map(row => row.connectionId);
-  const verified = await verifiedCloudflareBudgetAlerts(db,cloudflareIds,now,month);
-  const verifiedBudgets = [...budgets.results.filter(row => row.cloudflare === 0),...verified]
+  const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart);
+  const verifiedBudgets = [...budgets.results.filter(row => row.receiptProvider === null),...verified]
     .sort((a,b) => compare(b.at,a.at) || compare(a.id,b.id)).slice(0,take);
   return [...verifiedBudgets.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
     ...[...accounts.results,...dimensions.results].map(incidentItem).filter(item => item !== null)];

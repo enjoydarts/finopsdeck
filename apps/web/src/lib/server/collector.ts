@@ -37,6 +37,7 @@ import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostI
 import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, vercelCostAnomalyPendingWrites } from './vercel-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { reconcileVercelBudget, vercelCollectionBudgetJoin } from './vercel-budget-alerts.ts';
 import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
 import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-allowance-forecast.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
@@ -85,6 +86,8 @@ interface CollectionTarget {
   inventoryAt: string | null;
   retryCount: number;
   cloudflareDailyBilling: number;
+  vercelBudgetRevision: string | null;
+  vercelBudgetThreshold: string | null;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
 const providerFailure = (cause: unknown) => cause instanceof ProviderError ? cause.code : 'upstream_error';
@@ -419,6 +422,17 @@ function hasEmptyOciAccountReport(page: CollectionPage, error: string | null | u
     error === 'response_too_large' && page.refreshMetricIds?.includes('oci.daily_cost') === true);
 }
 
+const collectionClock = () => new Date().toISOString();
+
+async function reconcileCollectedVercelBudget(db:D1Database,job:CollectionJob,target:CollectionTarget,page:CollectionPage,
+  clock:()=>string) {
+  if (!target.vercelBudgetRevision || !target.vercelBudgetThreshold ||
+      !(page.observations.length || page.teamBillingScopeChange || page.vercelEmptyBillingDay)) return;
+  // The ledger and collection status have committed. A later collection retries a failed derived assessment.
+  await reconcileVercelBudget(db,job,{revision:target.vercelBudgetRevision,threshold:target.vercelBudgetThreshold},
+    clock === collectionClock ? undefined : clock).catch(()=>console.warn('vercel_budget_reconciliation_failed'));
+}
+
 async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget, receiptClock: () => string) {
   const { DB } = env;
   const history = await getBackfill(DB, job.connectionId);
@@ -525,7 +539,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   }
   const cloudflareReceipt = target.providerId === 'cloudflare'
     ? await prepareCloudflareBillingReceipt(job,page,records,receivedAt,cloudflareAccountId) : null;
-  await DB.batch([
+  const committed = await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...cloudflareDailyMeterBlockWrites(DB,job,page,receivedAt),
     ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
@@ -566,6 +580,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
   ]);
+  if (target.providerId === 'vercel' && committed.at(-1)?.meta.changes) {
+    await reconcileCollectedVercelBudget(DB,job,target,page,receiptClock);
+  }
 }
 
 async function collectCloudflareDailyBilling(db: D1Database, completed: CollectionJob, credentials: Record<string,string>,
@@ -600,7 +617,7 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
   }
 }
 
-export async function runCollection(env: Env, input: unknown, snapshotClock = () => new Date().toISOString()): Promise<void> {
+export async function runCollection(env: Env, input: unknown, snapshotClock = collectionClock): Promise<void> {
   if (!isJob(input)) return;
   let job = input;
   const { DB } = env;
@@ -622,8 +639,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
         EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1 AND s.cloudflare_connection_id=c.id
           AND s.cloudflare_daily_billing_enabled=1)
         AND NOT EXISTS (SELECT 1 FROM cloudflare_daily_billing_run r WHERE r.id=1 AND r.charge_date>=?4)
-        ELSE 0 END AS cloudflareDailyBilling
-    FROM connections c JOIN credentials k ON k.connection_id = c.id
+        ELSE 0 END AS cloudflareDailyBilling, vb.revision AS vercelBudgetRevision, vb.threshold AS vercelBudgetThreshold
+    FROM connections c JOIN credentials k ON k.connection_id = c.id ${vercelCollectionBudgetJoin}
     WHERE c.id = ?1 AND c.generation = ?2 AND c.lease_token = ?3 AND c.status <> 'paused'
   `).bind(job.connectionId,job.generation,job.leaseToken,job.historyDate ? null : cloudflareDailyBillingDate(now)).first<CollectionTarget>();
   if (!target) return;
@@ -992,6 +1009,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
   const committed = await DB.batch(writes);
+  if (target.providerId === 'vercel' && committed.at(-1)?.meta.changes) {
+    await reconcileCollectedVercelBudget(DB,job,target,page,snapshotClock);
+  }
   if (dailyBillingCredentials && committed.at(-1)?.meta.changes && !retry.notBefore) {
     const billing = (sources ? JSON.parse(sources) as CollectionSource[] : []).find(source=>source.id==='billing');
     if (billing && billing.status !== 'unavailable' && !billing.error) {

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
+import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 import { linkContractCharge, listEligibleCharges } from '../src/lib/server/contracts.ts';
 import { loadDashboardAttention } from '../src/lib/server/dashboard-attention.ts';
 import { connections, type Connection } from '../src/lib/server/data.ts';
@@ -34,7 +37,7 @@ function fixture() {
     sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,last_collected_at,last_error,due_at)
       VALUES (?,?,?,?,?,?,?,0)`).run(id,providerId,label,status,createdAt,lastCollectedAt,lastError);
   }
-  const load = async (extra: {windows?: QuotaWindowView[]; expanded?: boolean; connections?: Connection[]} = {}) =>
+  const load = async (extra: {now?:Date; windows?: QuotaWindowView[]; expanded?: boolean; connections?: Connection[]} = {}) =>
     loadDashboardAttention(db,{now,windows:[],connections:await connections(db),...extra});
   return {sqlite,db,connect,load,[Symbol.dispose]: () => sqlite.close()};
 }
@@ -526,4 +529,32 @@ test('critical items precede warnings and results cap at eight or twenty-four wi
   const reduced = await f.load({windows:[...windows,quota('warn',{used:'90'})]});
   assert.equal(reduced.more,false);
   assert.deepEqual(reduced.items.map(({severity}) => severity),['critical','critical','critical','warning']);
+});
+
+test('the first Pacific date shows a verified final-day budget alert with notifications disabled',async()=>{
+  using f = fixture();
+  const closed = '2026-12-01T08:00:00.000Z';
+  f.connect('v',{providerId:'vercel',lastCollectedAt:closed});
+  f.sqlite.prepare("INSERT INTO budget_rules VALUES ('v','account',?,'USD','account','daily','34',0,'initial')").run(vercelBilledMetric);
+  f.sqlite.prepare(`INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,
+      limit_value,threshold,period_start,period_end,created_at)
+    VALUES ('nov','v','budget_threshold','account',?,'USD','money','100','34','34','2026-11-01T07:00:00.000Z',?,?)`)
+    .run(vercelBilledMetric,closed,closed);
+  const payer = await accountKey('vercel','org_example');
+  const charge = f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,metric_id,
+    grain,scope,completeness,observed_at) VALUES ('v',?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,?,'daily','account','complete',?)`);
+  function put(day:number,amount:string) {
+    const date = '2026-11-'+String(day).padStart(2,'0');
+    const {periodStart,periodEnd} = pacificDay(date);
+    charge.run(JSON.stringify([vercelBilledMetric,'organization/org_example','USD',periodStart,periodEnd]),
+      vercelChargeDocs,payer,periodStart,periodEnd,date,amount,vercelBilledMetric,periodEnd);
+  }
+  const alerts = async (at:string) => (await f.load({now:new Date(at)})).items.filter(item=>item.category==='budget');
+  for (let day=1;day<30;day++) put(day,'1');
+  assert.deepEqual(await alerts(closed),[]);
+  put(30,'5.5');
+  assert.deepEqual((await alerts('2026-12-02T07:59:59.999Z')).map(({id,amount,href})=>[id,amount?.value,href]),
+    [['budget:nov','34.5','/alerts?alert=nov#alert-nov']]);
+  assert.deepEqual(await alerts('2026-12-02T08:00:00.000Z'),[]);
 });

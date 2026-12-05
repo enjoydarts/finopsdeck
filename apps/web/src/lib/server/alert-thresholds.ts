@@ -3,6 +3,8 @@ import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { githubOrganizationSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { cloudflareBudgetProofCurrent, isCloudflareBudgetMetric, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
+import { vercelBilledMetric } from './vercel-billing-coverage.ts';
+import { loadVercelBudgetEvidence, vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
 import { budgetDailyLedgerAmount, githubOrganizationBudgetDailyAmount, githubOrganizationSkuBudgetDailyAmount,
   usesBudgetDailyLedger } from './budget-daily-evidence.ts';
 import { githubOrganizationBudgetTargets, githubOrganizationProposedBudgetRules,
@@ -20,9 +22,9 @@ const quotaPairs: Readonly<Record<string, readonly (readonly [string, string])[]
   elevenlabs: [['characters_used', 'character_limit']],
   mailersend: [['daily_requests_used', 'daily_request_limit']]
 };
-// Daily budget windows require UTC-midnight buckets. Vercel bills Pacific days.
+// Generic daily budget windows require UTC-midnight buckets. Vercel uses its own receipt evidence.
 const actualCost = `kind = 'cost' AND source = 'api' AND quality = 'actual' AND completeness = 'complete' AND unit = 'money'
-  AND metric_id <> 'vercel.daily_billed_cost'`;
+  AND metric_id <> '${vercelBilledMetric}'`;
 const activeBudgetCost = `((${actualCost}) AND (${activeGitHubCostDay()} AND ${activeOpenRouterObservation}))`;
 const providerRevision = 'COALESCE(provider_updated_at, observed_at)';
 
@@ -118,12 +120,12 @@ interface LabeledConnection {
 }
 
 export async function budgetRuleSettings(db: D1Database, now = new Date()) {
-  const [costs, rules, cloudflare] = await Promise.all([
+  const [costs, rules, cloudflare, vercel] = await Promise.all([
     db.prepare(`
       SELECT costs.*, c.label, c.provider_id AS providerId
       FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}) costs
       JOIN connections c ON c.id = costs.connectionId
-      WHERE c.provider_id <> 'cloudflare'
+      WHERE c.provider_id NOT IN ('cloudflare','vercel')
       ORDER BY c.label, c.id, costs.metricId, costs.resourceId, costs.currency
     `).all<CurrentCost & LabeledConnection>(),
     db.prepare(`
@@ -131,7 +133,8 @@ export async function budgetRuleSettings(db: D1Database, now = new Date()) {
       JOIN connections c ON c.id = rules.connectionId
       ORDER BY c.label, c.id, rules.metricId, rules.resourceId, rules.currency
     `).all<BudgetRule & LabeledConnection>(),
-    loadCloudflareBudgetEvidence(db, now)
+    loadCloudflareBudgetEvidence(db, now),
+    loadVercelBudgetEvidence(db, now)
   ]);
   type Setting = LabeledConnection & BudgetTarget & {
     coverage: string; measurement: BudgetRule['measurement']; available: boolean; rule: BudgetRule | null
@@ -154,6 +157,13 @@ export async function budgetRuleSettings(db: D1Database, now = new Date()) {
         ...target, label, providerId: 'cloudflare', coverage: 'account', measurement: 'daily', available: true, rule: null
       });
     }
+  }
+  for (const { connectionId, label, available, paused } of vercel.values()) {
+    if (!available || paused) continue;
+    const target = { connectionId, resourceId: 'account', metricId: vercelBilledMetric, currency: 'USD' };
+    settings.set(targetKey(target), {
+      ...target, label, providerId: 'vercel', coverage: 'account', measurement: 'daily', available: true, rule: null
+    });
   }
   for (const row of rules.results) {
     const { connectionId, label, providerId, resourceId, metricId, currency, measurement, ...stored } = row;
@@ -185,7 +195,7 @@ export function parseBudgetTarget(input: unknown): BudgetTarget | null {
 }
 
 export async function saveBudgetRule(
-  db: D1Database, target: BudgetTarget, revision: string, input: string, notify: boolean, now = new Date()
+  db: D1Database, target: BudgetTarget, revision: string, input: string, notify: boolean, now?: Date
 ): Promise<'saved' | 'invalid' | 'changed'> {
   if (input.length > 128 || !/^\d+(?:\.\d+)?$/.test(input) || input.trim() !== input ||
     !currencies.has(target.currency)) return 'invalid';
@@ -198,9 +208,10 @@ export async function saveBudgetRule(
   let measurement: BudgetRule['measurement'];
   let evidence: string;
   let costStillCurrent: string;
+  let periodGuard: [start: string, end: string, fixedNow: string | null] | [] = [];
   if (isCloudflareBudgetMetric(metricId)) {
     if (resourceId !== 'account') return 'changed';
-    const scopes = await loadCloudflareBudgetEvidence(db, now, [connectionId]);
+    const scopes = await loadCloudflareBudgetEvidence(db, now ?? new Date(), [connectionId]);
     const available = scopes.get(connectionId)?.targets.find(candidate =>
       candidate.metricId === metricId && candidate.currency === currency);
     if (!available) return 'changed';
@@ -208,12 +219,29 @@ export async function saveBudgetRule(
     measurement = 'daily';
     evidence = JSON.stringify(available.proof);
     costStillCurrent = cloudflareBudgetProofCurrent('?9', '?1', '?4');
+  } else if (metricId === vercelBilledMetric) {
+    if (resourceId !== 'account' || currency !== 'USD') return 'changed';
+    const scopes = await loadVercelBudgetEvidence(db, now ?? new Date(), [connectionId]);
+    const scope = scopes.get(connectionId);
+    if (!scope?.available || scope.paused) return 'changed';
+    coverage = 'account';
+    measurement = 'daily';
+    evidence = scope.proof;
+    periodGuard = [scope.periodStart, scope.periodEnd, now?.toISOString() ?? null];
+    // The prior month's closure must not use an edit based on that month's evidence after rollover.
+    const writeTime = "COALESCE(?13,strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+    costStillCurrent = `EXISTS (
+      WITH ${vercelBudgetProofCtes('?1', '?9')}
+      SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'vercel' AND status <> 'paused'
+        AND ${writeTime} >= ?11 AND ${writeTime} < ?12
+        AND (${vercelBudgetProofCurrent('?9')})
+    )`;
   } else {
     const cost = await db.prepare(`
       SELECT costs.*, c.provider_id AS providerId
       FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}
         AND (connection_id = ? AND resource_id = ? AND metric_id = ? AND currency = ?)) costs
-      JOIN connections c ON c.id = costs.connectionId WHERE c.provider_id <> 'cloudflare'
+      JOIN connections c ON c.id = costs.connectionId WHERE c.provider_id NOT IN ('cloudflare','vercel')
     `).bind(...key).first<CurrentCost & { providerId: string }>();
     const window = cost && budgetWindow(cost);
     if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
@@ -223,7 +251,7 @@ export async function saveBudgetRule(
     costStillCurrent = `EXISTS (SELECT 1 FROM metric_current m WHERE ${activeBudgetCost}
       AND (connection_id = ?1 AND resource_id = ?2 AND metric_id = ?3 AND currency = ?4 AND observed_at = ?9 AND coverage = ?5))`;
   }
-  const args = [...key, coverage, measurement, threshold, Number(notify), evidence, crypto.randomUUID()];
+  const args = [...key, coverage, measurement, threshold, Number(notify), evidence, crypto.randomUUID(), ...periodGuard];
   if (!revision) {
     const { meta } = await db.prepare(`
       INSERT INTO budget_rules (connection_id, resource_id, metric_id, currency, coverage, measurement, threshold, notify, revision)
@@ -236,7 +264,7 @@ export async function saveBudgetRule(
     UPDATE budget_rules SET threshold = ?7, notify = ?8,
       revision = CASE WHEN threshold <> ?7 OR notify <> ?8 THEN ?10 ELSE revision END
     WHERE connection_id = ?1 AND resource_id = ?2 AND metric_id = ?3 AND currency = ?4
-      AND coverage = ?5 AND measurement = ?6 AND revision = ?11 AND (${costStillCurrent})
+      AND coverage = ?5 AND measurement = ?6 AND revision = ?${args.length + 1} AND (${costStillCurrent})
   `).bind(...args, revision).run();
   return meta.changes ? 'saved' : 'changed';
 }
@@ -426,7 +454,7 @@ export async function thresholdAlertWrites(
     Object.hasOwn(quotaPairs, providerId) && actual.some((point) => point.kind === 'limit')
       ? quotaAlertSettings(db).then((settings) => quotaSamples(providerId, actual, settings))
       : [],
-    providerId === 'cloudflare' ? [] : budgetSamples(db, job, actual, pendingCosts, organizationScope)
+    providerId === 'cloudflare' || providerId === 'vercel' ? [] : budgetSamples(db, job, actual, pendingCosts, organizationScope)
   ]);
   const samples = [...quotas, ...budgets];
   if (!samples.length) return [];

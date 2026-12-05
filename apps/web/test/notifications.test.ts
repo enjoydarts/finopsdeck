@@ -123,6 +123,94 @@ test('Vercel anomaly sends the Pacific evidence link only while the opening rema
   }
 });
 
+test('Vercel budget delivery uses the current signed Pacific total and rechecks it before sending',async()=>{
+  const periodStart=pacificDay('2026-03-01').periodStart;
+  const periodEnd=pacificDay('2026-04-01').periodStart;
+  const scope='team/team_budget_notice';
+  const payer=await accountKey('vercel',scope);
+  const metric='vercel.daily_billed_cost';
+  const candidate='12.125000000000000001';
+  for (const [scenario,expected] of [
+    ['valid','16.125000000000000001'],['missing',null],['paused',null],
+    ['late-below',null],['late-above','17.125000000000000001'],
+    ['clock-rollover',null],['closed-month','59.125000000000000001']
+  ] as const) {
+    let now=Date.parse(scenario==='closed-month' ? '2026-04-01T07:05:00.000Z'
+      : scenario==='clock-rollover' ? '2026-03-10T06:59:59.999Z' : '2026-03-09T08:00:00.000Z');
+    const {env,sqlite}=fixture('vercel');
+    sqlite.limits.exprDepth=100;
+    try {
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.prepare("INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')").run(metric);
+      sqlite.prepare(`INSERT INTO threshold_alerts
+        (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
+        VALUES ('event','c','budget_threshold','account',?,'USD','money','19','10','10',?,?,?)`)
+        .run(metric,periodStart,periodEnd,scenario==='closed-month' ? periodEnd : '2026-03-09T07:20:00.000Z');
+      const receipt=sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+        source_ref,focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,
+        reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ('c',?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,?,'daily','account','complete',?)`);
+      for (let index=1;index<=(scenario==='closed-month' ? 31 : 8);index++) {
+        if (scenario==='missing' && index===2) continue;
+        const date='2026-03-'+String(index).padStart(2,'0');
+        const {periodStart:start,periodEnd:end}=pacificDay(date);
+        receipt.run(JSON.stringify([metric,scope,'USD',start,end]),'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+          payer,start,end,date,index===8 ? candidate : index===7 ? '-2' : index===31 ? '21' : '1',metric,end);
+      }
+      if (scenario==='paused') sqlite.exec("UPDATE connections SET status='paused' WHERE id='c'");
+      if (scenario.startsWith('late-')) {
+        sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+          VALUES ('peer','vercel','Another fixture credential','connected','2026-01-01',0)`);
+        const prepare=env.DB.prepare.bind(env.DB);
+        let revised=false;
+        env.DB.prepare=sql=>{
+          if (!revised && sql.includes('vercel_snapshot') && sql.includes('AS evidenceCurrent')) {
+            revised=true;
+            sqlite.prepare(`UPDATE cost_records SET billed_cost=?,observed_at='2026-03-09T07:30:00.000Z'
+              WHERE connection_id='c' AND reported_date='2026-03-08'`)
+              .run(scenario==='late-below' ? '4' : '13.125000000000000001');
+            sqlite.exec(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+              focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,
+              billed_cost,metric_id,grain,scope,completeness,observed_at)
+              SELECT 'peer',source_record_key,mapping_version,source_type,source_ref,focus_input_version,billing_account_key,
+                billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,metric_id,grain,scope,completeness,
+                '2026-03-09T07:40:00.000Z' FROM cost_records WHERE connection_id='c' AND reported_date='2026-03-08'`);
+          }
+          return prepare(sql);
+        };
+      }
+      if (scenario==='clock-rollover') {
+        const prepare=env.DB.prepare.bind(env.DB);
+        env.DB.prepare=sql=>{
+          if (sql.includes('vercel_snapshot') && sql.includes('AS evidenceCurrent')) now+=2;
+          return prepare(sql);
+        };
+      }
+      const messages:string[]=[];
+      const transport:typeof fetch=async(_url,init)=>{
+        messages.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:200});
+      };
+      const outbox=()=>sqlite.prepare("SELECT state,due_at AS dueAt FROM notification_outbox WHERE threshold_alert_id='event'").get();
+      await drainNotificationOutbox(env,1,transport,()=>now);
+      if (scenario.startsWith('late-') || scenario==='missing' || scenario==='clock-rollover') {
+        assert.equal(messages.length,0,scenario);
+        assert.deepEqual({...outbox()},{state:'pending',dueAt:now+300_000},scenario);
+        if (scenario.startsWith('late-')) await drainNotificationOutbox(env,1,transport,()=>now+300_000);
+      }
+      assert.equal(messages.length,expected===null ? 0 : 1,scenario);
+      if (expected!==null) {
+        assert.ok(messages[0]?.includes(formatAlertValue('ja',expected,'USD','money')));
+        assert.match(messages[0]!,/2026年3月 \(America\/Los_Angeles\)/);
+        assert.match(messages[0]!,/\/dashboards\/vercel\?connection=c&section=billing&from=2026-03-01/);
+        assert.ok(!messages[0]?.includes(payer));
+      }
+      const pending=scenario==='missing' || scenario==='clock-rollover';
+      assert.equal(outbox()?.state,expected!==null ? 'sent' : pending ? 'pending' : undefined,scenario);
+    } finally {sqlite.close();}
+  }
+});
+
 test('Cloudflare budget delivery rechecks the saved charge after a same-payer revision', async () => {
   const now = '2026-12-02T12:00:00.000Z';
   const start = '2026-12-01T00:00:00.000Z';

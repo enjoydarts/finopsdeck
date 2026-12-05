@@ -132,6 +132,10 @@ Under **Alerts → Alert rules → Budgets**, choose the Cloudflare account or p
 
 Use **Import history** to fill gaps or refresh corrected dates. The existing opt-in for automatic daily billing also refreshes budgets when it saves a dated receipt. Threshold notification delivery checks the latest eligible month-to-date amount. Other invoices, taxes and subscriptions may include amounts outside the metered feed. [Cloudflare billing audit](audits/cloudflare.md#monthly-budget-evidence)
 
+### Vercel Pacific monthly budgets
+
+Under **Alerts → Alert rules → Budgets**, choose a Vercel organization or directly billed team with an eligible closed receipt. Overview shows the native USD budget and the sum of signed FOCUS `BilledCost` from the start of the Pacific calendar month through its latest closed date. An explicit zero counts. A missing, withdrawn or conflicting receipt leaves the comparison unavailable. The first Pacific day of the next month gives the existing rule a chance to evaluate the fully closed month. The issued invoice can follow a different cycle or contain additional charges. [Vercel billing audit](audits/vercel.md#pacific-monthly-budgets)
+
 ### Month-end forecasts
 
 Costs and Overview estimate the current UTC calendar month's OCI reported consumption costs in each original currency. If there are several saved OCI connections, choose one in the Costs forecast panel. Each currency needs a complete amount for every mature day since the month began, with a minimum of three days. A day matures 48 hours after it ends. Empty, missing, partial and conflicting reports leave gaps. Explicit zeros count as observations, and later revisions can change the estimate. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

@@ -5,7 +5,7 @@ import type { CollectionJob } from './collector.ts';
 import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelChargeDocs } from './vercel-billing-coverage.ts';
 import { assessVercelCostEvidence, vercelAnomalyWindow, vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
-import { resolveVercelEvidenceReceipts, vercelChargeDays, vercelCostEvidenceCtes, type VercelEvidenceReceipt } from './vercel-cost-evidence.ts';
+import { resolveVercelEvidenceReceipts, vercelChargeDays, vercelReceiptSnapshotCtes, type VercelEvidenceReceipt } from './vercel-cost-evidence.ts';
 
 const selected = `c.provider_id='vercel' AND c.status<>'paused' AND c.id=(
   SELECT vercel_connection_id FROM cost_anomaly_notification_settings WHERE id=1)`;
@@ -74,11 +74,7 @@ export function vercelCostAnomalyPendingWrites(db:D1Database,job:CollectionJob,r
 }
 
 export function vercelAnomalySnapshotCtes(connection:string,days:string,through:string) {
-  const ledger=vercelCostEvidenceCtes(`scope AS (SELECT 1 AS connections,${connection} AS id)`,days,through,true);
-  return `${ledger}, vercel_snapshot AS MATERIALIZED (
-    SELECT json_group_array(json_object('own',own,'version',version,'date',date,'chargeStart',chargeStart,'chargeEnd',chargeEnd,
-      'observedAt',observedAt,'payer',payer,'sourceKey',sourceKey,'resource',resource,'amount',amount,'chargeKind',chargeKind,
-      'active',active) ORDER BY date,observedAt DESC,receipt) AS signature FROM receipts)`;
+  return vercelReceiptSnapshotCtes(connection,days,through,true);
 }
 
 // Recompute every input, including prior healthy days and same-payer peers, inside the write.

@@ -120,6 +120,15 @@ export function vercelCostEvidenceCtes(accountScope:string,days:string,through:s
     )`;
 }
 
+// Keep the exact bounded receipt inputs in a deterministic order for in-transaction rechecks.
+export function vercelReceiptSnapshotCtes(connection:string,days:string,through:string,includeChargeKind:boolean) {
+  const ledger=vercelCostEvidenceCtes(`scope AS (SELECT 1 AS connections,${connection} AS id)`,days,through,includeChargeKind);
+  return `${ledger}, vercel_snapshot AS MATERIALIZED (
+    SELECT json_group_array(json_object('own',own,'version',version,'date',date,'chargeStart',chargeStart,'chargeEnd',chargeEnd,
+      'observedAt',observedAt,'payer',payer,'sourceKey',sourceKey,'resource',resource,'amount',amount,${includeChargeKind ? "'chargeKind',chargeKind," : ''}
+      'active',active) ORDER BY date,observedAt DESC,receipt) AS signature FROM receipts)`;
+}
+
 export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindow,observedThrough:string,
   connectionId?:string, options:{includeChargeKind?:boolean}={}):Promise<VercelEvidence> {
   const accountScope=`accounts AS MATERIALIZED (
