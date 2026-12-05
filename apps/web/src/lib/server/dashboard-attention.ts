@@ -7,9 +7,11 @@ import { contractAmounts, isContractDate, nextContractRenewal, type ContractSche
   type ContractTerms } from '../../../../../packages/pricing/src/contract-schedule.ts';
 import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
+import { aimlapiWalletCharge, moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiAnomalyEvidenceHref, githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
   vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
+import { aimlapiWalletBalanceSource } from './aimlapi-wallet-receipts.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
@@ -199,6 +201,21 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       END
       JOIN connections origin ON origin.id=a.connection_id AND origin.provider_id='vercel'
       WHERE c.provider_id='vercel' AND c.id=(SELECT vercel_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
+      UNION ALL
+      SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
+        NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+        a.recovery_threshold AS limitValue,c.label AS connectionLabel
+      ${eligibleCollectors}
+      JOIN aimlapi_wallet_forecast_receipts wallet ON wallet.connection_id=c.id AND wallet.generation=c.generation
+        AND wallet.collected_at<=c.last_collected_at
+      JOIN cost_anomaly_incidents a ON a.billing_account_key=wallet.billing_account_key
+        AND a.metric_id='${aimlapiWalletCharge}' AND a.currency='USD' AND a.resolved_at IS NULL AND a.acknowledged_at IS NULL AND a.opened_at<=?2
+      WHERE c.provider_id='aimlapi' AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
+        AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))
+        AND (SELECT count(*)=1 AND min(value->>'$.status')='available' AND count(value->>'$.error')=0
+          FROM json_each(CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END)
+          WHERE type='object' AND value->>'$.id'='${aimlapiWalletBalanceSource}')
+        AND c.id=(SELECT aimlapi_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
     db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
@@ -271,6 +288,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
   function incidentItem(row: Incident): Candidate | null {
     if (!isContractDate(row.openedDay) || row.openedDay > now.slice(0,10)) return null;
     const vercel = row.metricId === vercelBilledMetric;
+    const aimlapi = row.metricId === aimlapiWalletCharge;
     if (vercel && !vercelCostAnomalyDate(row.openedDay,new Date(now))) return null;
     // The selected credential can verify a payer whose episode opened under an earlier connection.
     const subject = vercel && row.connectionLabel !== undefined
@@ -285,9 +303,10 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     if (row.metricId === githubPersonalMeteredMetric && !detailLabel) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (vercel) href = vercelAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (aimlapi && aimlapiCostAnomalyDate(row.openedDay,new Date(now))) href = aimlapiAnomalyEvidenceHref(row.connectionId,row.openedDay);
     return {...subject,id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
-      ...(vercel && {incidentHref}),
+      ...((vercel || aimlapi) && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
   const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart);

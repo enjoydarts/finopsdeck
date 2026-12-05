@@ -7,6 +7,7 @@ import { formatCalendarDate, formatDateTime, t } from '../../../packages/i18n/sr
 import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { deliverScheduledWebhook, deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
+import { loadAimlapiOpeningEvidence } from '../src/lib/server/aimlapi-cost-anomaly-tracking.ts';
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '../src/lib/server/cost-anomaly-notification-settings.ts';
 import {
@@ -973,4 +974,167 @@ test('expired final leases stop retries and stale rejections leave replacement c
     assert.equal(await saveNotificationChannel(env, 'slack', revision(), '', true), 'conflict');
     assert.equal(await saveNotificationChannel(env, 'slack', revision(), slack, true), 'saved');
   } finally { sqlite.close(); }
+});
+
+test('AI/ML anomaly selection and monotonic payer history survive credential and monitor changes', async()=>{
+  const {sqlite,env}=fixture('aimlapi');
+  try {
+    const metric='aimlapi.daily_reported_model_cost',payer='a'.repeat(64),other='b'.repeat(64);
+    sqlite.exec('PRAGMA foreign_keys=ON');
+    assert.equal(sqlite.prepare('SELECT aimlapi_connection_id FROM cost_anomaly_notification_settings').get()?.aimlapi_connection_id,null);
+    sqlite.exec("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('peer','aimlapi','Peer','connected','2026-01-01',0)");
+    await saveNotificationChannel(env,'slack','',slack,true);
+    const open=sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+      (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key,aimlapi_opening_evidence)
+      VALUES (?1,?2,?3,'USD',?1,'2026-12-10T00:00:00Z',?4,?5,?1,?6,?7)`);
+    const insert=(date:string,connection:string,key:string,proof:string|null='[]')=>open.run(date,connection,metric,JSON.stringify(anomalyAssessment),anomalyAssessment.expected,key,proof);
+    const notices=()=>sqlite.prepare('SELECT anomaly_incident_id,state FROM notification_outbox ORDER BY id').all().map(r=>[r.anomaly_incident_id,r.state]);
+    sqlite.exec('UPDATE cost_anomaly_notification_settings SET enabled=1');
+    insert('2026-12-01','c',payer);
+    assert.deepEqual(notices(),[]);
+    sqlite.exec("UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id='c'");
+    insert('2026-12-02','c',other);
+    assert.deepEqual(notices(),[['2026-12-02','pending']]);
+    assert.throws(()=>insert('2026-12-03','peer',other),/UNIQUE/);
+    assert.throws(()=>sqlite.exec("UPDATE cost_anomaly_incidents SET aimlapi_opening_evidence='[1]'"),/immutable/);
+    assert.throws(()=>insert('2026-12-03','peer','d'.repeat(64),'{}'),/CHECK/);
+    sqlite.exec("UPDATE notification_outbox SET state='sent' WHERE anomaly_incident_id='2026-12-02'");
+    insert('2026-12-04','c','d'.repeat(64));
+    const pend=sqlite.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_billing_account_key,
+      pending_day,pending_generation,pending_token,pending_at) VALUES (?,?,'USD',?,?,0,'token','2026-12-10')`);
+    const consume=sqlite.prepare(`UPDATE cost_anomaly_progress SET last_assessed_day=pending_day,last_assessed_generation=pending_generation,
+      last_assessed_billing_account_key=pending_billing_account_key,pending_billing_account_key=NULL,pending_day=NULL,pending_at=NULL,
+      pending_generation=NULL,pending_token=NULL WHERE connection_id=?`);
+    pend.run('c',metric,payer,'2026-12-08');consume.run('c');
+    pend.run('peer',metric,payer,'2026-12-07');consume.run('peer');
+    sqlite.exec("UPDATE cost_anomaly_progress SET pending_day='2026-12-09',pending_generation=0,pending_token='token',pending_at='2026-12-10',pending_billing_account_key='new' WHERE connection_id='c'");
+    sqlite.exec("UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id='peer'");
+    assert.deepEqual(notices(),[['2026-12-02','sent']]);
+    assert.deepEqual({...sqlite.prepare("SELECT pending_day,last_assessed_day,last_assessed_billing_account_key FROM cost_anomaly_progress WHERE connection_id='c'").get()},
+      {pending_day:null,last_assessed_day:'2026-12-08',last_assessed_billing_account_key:payer});
+    sqlite.exec("DELETE FROM connections WHERE id='peer'");
+    assert.equal(sqlite.prepare('SELECT aimlapi_connection_id FROM cost_anomaly_notification_settings').get()?.aimlapi_connection_id,null);
+    assert.deepEqual({...sqlite.prepare('SELECT * FROM aimlapi_cost_anomaly_assessed_days').get()},
+      {billing_account_key:payer,last_assessed_day:'2026-12-08'});
+  } finally {sqlite.close();}
+});
+
+test('AI/ML opening without a current scoped proof never leaves the outbox', async()=>{
+  const {sqlite,env}=fixture('aimlapi');
+  try {
+    await saveNotificationChannel(env,'slack','',slack,true);
+    sqlite.exec("UPDATE cost_anomaly_notification_settings SET enabled=1,aimlapi_connection_id='c'");
+    sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,
+      recovery_threshold,last_anomaly_day,billing_account_key) VALUES ('event','c','aimlapi.daily_reported_model_cost','USD',
+      '2026-12-08','2026-12-09T00:00:00.000Z',?,?,'2026-12-08',?)`).run(JSON.stringify(anomalyAssessment),anomalyAssessment.expected,'a'.repeat(64));
+    let calls=0;
+    const transport:typeof fetch=async()=>{calls++;return new Response(null,{status:200});};
+    await drainNotificationOutbox(env,1,transport,()=>Date.parse('2026-12-09T01:00:00Z'));
+    assert.equal(calls,0);
+    assert.equal(sqlite.prepare('SELECT state FROM notification_outbox').get(),undefined);
+  } finally {sqlite.close();}
+});
+
+test('AI/ML notices require the original payer, verified UTC dates, exact amounts and full opening diagnostic', async()=>{
+  const date='2026-12-08', opened='2026-12-09T00:10:00.000Z',now='2026-12-09T01:00:00.000Z';
+  const payer='a'.repeat(64),metric='aimlapi.daily_reported_model_cost',candidate='12.500000000000000001';
+  const day=(offset:number)=>new Date(Date.parse(date)+offset*86_400_000).toISOString().slice(0,10);
+  for (const scenario of ['repeat','baseline','threshold','payer','generation','diagnostic','resolved','disabled','retention','race','rule-race','wallet-race','restored-wallet','lease-expiry','management-continuation']) {
+    const {sqlite,env}=fixture('aimlapi');
+    try {
+      sqlite.limits.exprDepth=100;
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.exec("UPDATE cost_anomaly_notification_settings SET enabled=1,aimlapi_connection_id='c'");
+      sqlite.prepare("UPDATE connections SET last_collected_at=?,collection_sources=? WHERE id='c'").run(opened,
+        JSON.stringify([{id:'aimlapi-wallet',status:'available'},{id:'aimlapi-model-charges',status:'available'}]));
+      sqlite.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,collected_at,posting_date,debit_observed_at)
+        VALUES ('c',0,?,?,?,?,?)`).run(payer,opened,opened,date,opened);
+      sqlite.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+        VALUES ('c','account','aimlapi.wallet_balance','balance','6','money','USD','api','actual','account','complete',?)`).run(opened);
+      const receipt=sqlite.prepare(`INSERT OR REPLACE INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
+        VALUES ('c',0,?,?,?,?)`);
+      const ledger=sqlite.prepare(`INSERT OR REPLACE INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+        billing_currency,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ('c',?,'aimlapi/2','provider_api',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`);
+      const revise=(offset:number,amount:string,at=day(offset+1)+'T00:00:00.000Z')=>{
+        const posted=day(offset);
+        receipt.run(payer,posted,at,amount);
+        ledger.run(JSON.stringify([metric,payer,posted]),'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions',
+          payer,posted,posted+'T00:00:00.000Z',day(offset+1)+'T00:00:00.000Z',amount,metric,at);
+      };
+      for(let offset=-8;offset<0;offset++) revise(offset,'1');
+      revise(0,candidate,opened);
+      const original=await loadAimlapiOpeningEvidence(env.DB,'c',date,new Date(opened));
+      assert.equal(original?.series?.assessment.kind,'spike');
+      const assessment=original!.series!.assessment;
+      sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,
+        recovery_threshold,last_anomaly_day,billing_account_key,aimlapi_opening_evidence) VALUES ('event','c',?,'USD',?,?,?,?,?,?,?)`)
+        .run(metric,date,opened,JSON.stringify(scenario==='diagnostic' ? {...assessment,mad:'999'} : assessment),assessment.expected!,
+          date,payer,JSON.parse(original!.proof).semantic);
+      const changed='2026-12-09T00:30:00.000Z';
+      const setRule=()=>sqlite.exec("INSERT INTO cost_anomaly_thresholds VALUES ('USD','2',7500,'r')");
+      const beforeSend=()=>sqlite.prepare("SELECT state FROM notification_outbox WHERE anomaly_incident_id='event'").get()?.state;
+      assert.equal(beforeSend(),'pending');
+      switch (scenario) {
+        case 'repeat': revise(-7,'1',changed);revise(0,candidate,changed);break;
+        case 'baseline': revise(-7,'2',changed);break; // Same median, MAD, classification, usable count and candidate.
+        case 'management-continuation':
+          revise(0,candidate,changed);
+          sqlite.prepare("UPDATE connections SET status='pending',collection_cursor=?,collection_started_at=?").run('aiml:'+date+':'+'d'.repeat(64)+':3:s',changed);
+          sqlite.prepare('UPDATE metric_current SET observed_at=?').run(changed);
+          sqlite.prepare('UPDATE aimlapi_wallet_forecast_receipts SET observed_at=?,collected_at=?,debit_observed_at=?').run(changed,changed,changed);
+          break;
+        case 'threshold': setRule();break;
+        case 'payer': sqlite.prepare('UPDATE aimlapi_wallet_forecast_receipts SET billing_account_key=?').run('b'.repeat(64));break;
+        case 'generation': sqlite.exec('UPDATE connections SET generation=1; UPDATE aimlapi_wallet_forecast_receipts SET generation=1; UPDATE aimlapi_model_cost_days SET generation=1');break;
+        case 'resolved': sqlite.exec("UPDATE cost_anomaly_incidents SET healthy_days=2,resolved_day='2026-12-10',resolved_at='2026-12-11T00:00:00Z'");break;
+        case 'disabled': sqlite.exec('UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id=NULL');break;
+        case 'race':
+        case 'rule-race':
+        case 'wallet-race':
+        case 'restored-wallet':
+        case 'lease-expiry': {
+          if (scenario==='restored-wallet') sqlite.exec("UPDATE connections SET status='pending'");
+          const prepare=env.DB.prepare.bind(env.DB);
+          let changedBetweenReads=false;
+          env.DB.prepare=query=>{
+            if (!changedBetweenReads && query.includes('AS openingCurrent')) {
+              changedBetweenReads=true;
+              if (scenario==='lease-expiry') sqlite.prepare('UPDATE notification_outbox SET due_at=?').run(Date.parse(now));
+              if (scenario==='race') revise(-7,'2',changed);
+              if (scenario==='rule-race') setRule();
+              if (scenario==='wallet-race') sqlite.exec("UPDATE connections SET status='pending'");
+              if (scenario==='restored-wallet') sqlite.exec("UPDATE connections SET status='connected'");
+            }
+            return prepare(query);
+          };
+        }
+      }
+      const messages:string[]=[];
+      const transport:typeof fetch=async(_url,init)=>{messages.push(JSON.parse(String(init?.body)).text);return new Response(null,{status:200});};
+      const deliveryTime=scenario==='retention' ? Date.parse('2027-03-01T01:00:00Z') : Date.parse(now);
+      await drainNotificationOutbox(env,1,transport,()=>deliveryTime);
+      if (scenario.endsWith('race') || scenario==='restored-wallet' || scenario==='lease-expiry') {
+        assert.deepEqual(messages,[],scenario);
+        assert.equal(beforeSend(),'pending',scenario+' retries a mutation between assessment and delivery');
+        await drainNotificationOutbox(env,1,transport,()=>deliveryTime+300_000);
+      }
+      if (scenario==='management-continuation') {
+        assert.deepEqual(messages,[]);
+        assert.equal(beforeSend(),'pending','a regular management continuation defers the queued opening');
+        sqlite.prepare("UPDATE connections SET status='connected',last_collected_at=?,collection_cursor=NULL,collection_started_at=NULL").run(now);
+        await drainNotificationOutbox(env,1,transport,()=>deliveryTime+300_000);
+        await drainNotificationOutbox(env,1,transport,()=>deliveryTime+600_000);
+      }
+      const sent=scenario==='management-continuation' || scenario==='repeat' || scenario==='restored-wallet' || scenario==='lease-expiry';
+      assert.equal(messages.length,Number(sent),scenario);
+      assert.equal(beforeSend(),sent ? 'sent' : undefined,scenario);
+      if (messages[0]) {
+        assert.match(messages[0],/\(UTC\)/);
+        assert.match(messages[0],/aimlapiAnomalyDate=2026-12-08#aimlapi-cost-anomaly-title/);
+        assert.match(messages[0],/incident=event#cost-anomaly-event/);
+        assert.ok(!messages[0].includes(payer));
+      }
+    } finally {sqlite.close();}
+  }
 });

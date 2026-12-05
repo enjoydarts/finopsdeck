@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
-import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
+import { getAimlapiCostAnomalyConnection, getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
   getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
-  setCloudflareCostAnomalyConnection,
+  setAimlapiCostAnomalyConnection, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
   setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection, setVercelCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
@@ -20,14 +20,15 @@ export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
     openrouter, openrouterConnections, moonshotConnectionId, moonshotConnections,
-    github, openai, vercelConnectionId, vercelConnections] = await Promise.all([
+    github, openai, vercelConnectionId, vercelConnections, aimlapiConnectionId, aimlapiConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalySettings(DB), providerConnections(DB, 'openrouter'),
     getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
     getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB),
-    getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel')
+    getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel'),
+    getAimlapiCostAnomalyConnection(DB), providerConnections(DB, 'aimlapi')
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
@@ -47,11 +48,23 @@ export const load: PageServerLoad = async ({ locals }) => {
     openaiChoices: openai.choices,
     vercelConnectionId,
     vercelChoices: vercelConnections.map(({ id, label, status }) => ({ id, label, status })),
+    aimlapiConnectionId,
+    aimlapiChoices: aimlapiConnections.map(({ id, label, status }) => ({ id, label, status })),
     decimalMark: decimalMark(locals.locale)
   };
 };
 
 export const actions: Actions = {
+  saveAimlapiAnomaly: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [submitted, ...duplicates] = form.getAll('aimlapiConnection');
+    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    if (duplicates.length || !selection.success ||
+      !await setAimlapiCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      return fail(400, { error: 'alertRules.aimlapiAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
+  },
   saveVercelAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('vercelConnection');

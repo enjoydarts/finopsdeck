@@ -152,7 +152,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <a class="button button-secondary button-compact" href={item.href}
               data-sveltekit-preload-data={item.category === 'anomaly' &&
-                (item.providerId === 'openrouter' || item.providerId === 'moonshot' || item.providerId === 'github' ||
+                (item.providerId === 'aimlapi' || item.providerId === 'openrouter' || item.providerId === 'moonshot' || item.providerId === 'github' ||
                   item.providerId === 'vercel') ? 'false' : undefined}
               id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
               aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>

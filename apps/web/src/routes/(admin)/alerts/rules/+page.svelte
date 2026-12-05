@@ -18,6 +18,11 @@
   let vercelReviewHref = $derived('/costs?' + new URLSearchParams(
     vercelConnection ? { vercelAnomaly: '1', vercelConnection: vercelConnection.id } : { vercelAnomaly: '1' }
   ) + '#vercel-cost-anomaly-title');
+  let aimlapiConnection = $derived(data.aimlapiChoices.find(({ id }) => id === data.aimlapiConnectionId));
+  let aimlapiReviewHref = $derived('/costs?' + new URLSearchParams(
+    aimlapiConnection && aimlapiConnection.status !== 'paused'
+      ? { aimlapiAnomaly: '1', aimlapiAnomalyConnection: aimlapiConnection.id } : { aimlapiAnomaly: '1' }
+  ) + '#aimlapi-cost-anomaly-title');
   const billingTimeZone = 'UTC';
   const cloudflareBillingStates = {
     running: 'history.pending',
@@ -224,6 +229,33 @@
       <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
       <a class="button button-secondary" href={vercelReviewHref}
         data-sveltekit-preload-data="false">{t(locale, 'anomaly.vercelTitle')}</a>
+    </div>
+  </form>
+  <form method="POST" action="?/saveAimlapiAnomaly" class="stack-form mt-6"
+    aria-labelledby="aimlapi-anomaly-settings-title" data-aimlapi-anomaly-settings
+    data-aimlapi-anomaly-monitoring={aimlapiConnection?.status === 'paused' ? 'paused' : aimlapiConnection ? 'active' : 'off'}>
+    <label class="field">
+      <span id="aimlapi-anomaly-settings-title">{t(locale, 'alertRules.aimlapiAnomalyConnection')}</span>
+      <select name="aimlapiConnection"
+        aria-invalid={form?.error === 'alertRules.aimlapiAnomalyInvalid' || undefined}
+        aria-describedby={aimlapiConnection?.status === 'paused'
+          ? 'aimlapi-anomaly-explanation aimlapi-anomaly-paused' : 'aimlapi-anomaly-explanation'}>
+        <option value="" selected={!aimlapiConnection}>{t(locale, 'alertRules.aimlapiAnomalyNone')}</option>
+        {#each data.aimlapiChoices as connection (connection.id)}
+          <option value={connection.id} selected={connection.id === aimlapiConnection?.id} disabled={connection.status === 'paused'}>
+            {connection.label}{connection.status === 'paused' ? ' · ' + t(locale, 'connections.statusPaused') : ''}
+          </option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="aimlapi-anomaly-explanation">{t(locale, 'alertRules.aimlapiAnomalyDescription')}</p>
+    {#if aimlapiConnection?.status === 'paused'}
+      <p class="panel-note" id="aimlapi-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
+    {/if}
+    <div class="flex flex-wrap gap-2">
+      <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
+      <a class="button button-secondary" href={aimlapiReviewHref}
+        data-sveltekit-preload-data="false">{t(locale, 'anomaly.aimlapiTitle')}</a>
     </div>
   </form>
   <form method="POST" action="?/saveGitHubAnomaly" class="stack-form mt-6"

@@ -1,9 +1,12 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
+import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
-import { openAIAnomalyEvidenceHref, vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { aimlapiAnomalyEvidenceHref, openAIAnomalyEvidenceHref, vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
+import { aimlapiOpeningSnapshotCtes, loadAimlapiOpeningEvidence } from './aimlapi-cost-anomaly-tracking.ts';
 import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMetric,
   loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
@@ -228,6 +231,42 @@ async function canDeliverVercelOpening(db:D1Database,job:ClaimedDelivery,id:numb
     series.assessment.observed === job.amount && series.assessment.expected === job.threshold;
 }
 
+async function canDeliverAimlapiOpening(db:D1Database,job:ClaimedDelivery,id:number,token:string,clock:()=>number) {
+  if (job.providerId!=='aimlapi' || job.metricId!==aimlapiWalletCharge || !job.connectionId || !job.anomalyDay || job.currency!=='USD')
+    return false;
+  const now=new Date(clock());
+  if (!aimlapiCostAnomalyDate(job.anomalyDay,now)) return false;
+  const evidence=await loadAimlapiOpeningEvidence(db,job.connectionId,job.anomalyDay,now);
+  const series=evidence?.series;
+  const snapshot=aimlapiOpeningSnapshotCtes('?4',"json_extract(?5,'$.start')","json_extract(?5,'$.end')",'?6',"'9999-12-31T23:59:59.999Z'");
+  const current=await db.prepare(`WITH ${snapshot}
+    SELECT o.due_at AS leaseExpiresAt,a.signature IS json_extract(?5,'$.signature') AS evidenceCurrent,
+      a.payer=i.billing_account_key AND a.payer=?7 AND a.semantic=i.aimlapi_opening_evidence
+      AND i.opening_assessment=?8 AS openingCurrent,
+      c.status='pending' AND c.collection_started_at IS NOT NULL AND c.collection_cursor GLOB 'aiml:????-??-??:*:[0-9]*:s'
+        AND c.generation=json_extract(i.aimlapi_opening_evidence,'$[1]') AND NOT EXISTS (
+          SELECT 1 FROM aimlapi_wallet_forecast_receipts r WHERE r.connection_id=c.id AND r.generation=c.generation
+            AND r.billing_account_key<>i.billing_account_key
+        ) AS awaitingManagement
+    FROM notification_outbox o JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.id=?9 AND i.connection_id=?4
+      AND i.metric_id='${aimlapiWalletCharge}' AND i.currency='USD' AND i.opened_day=?10 AND i.resolved_at IS NULL
+    JOIN cost_anomaly_notification_settings s ON s.id=1 AND s.enabled=1 AND s.aimlapi_connection_id=i.connection_id
+    JOIN connections c ON c.id=i.connection_id AND c.provider_id='aimlapi' AND c.status<>'paused'
+    LEFT JOIN aimlapi_snapshot a ON 1 WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'`)
+    .bind(id,token,job.revision,job.connectionId,evidence?.proof ?? null,now.toISOString(),evidence?.billingAccountKey ?? null,
+      series ? JSON.stringify(series.assessment) : null,job.anomalyId,job.anomalyDay)
+    .first<{leaseExpiresAt:number;evidenceCurrent:number;openingCurrent:number;awaitingManagement:number}>();
+  if (!current) return false;
+  // A change during evaluation (including a UTC retention rollover) needs a fresh, bounded outbox attempt.
+  const checkedAt=new Date(clock());
+  if (current.awaitingManagement===1 || current.leaseExpiresAt<=checkedAt.getTime() || current.evidenceCurrent!==1 ||
+    now.toISOString().slice(0,10)!==checkedAt.toISOString().slice(0,10))
+    throw new Error('aimlapi_notification_evidence_changed');
+  return current.openingCurrent===1 && series?.receiptState==='comparable' && series.assessment.kind===job.anomalyKind &&
+    series.assessment.observed===job.amount && series.assessment.expected===job.threshold;
+}
+
 function webhookLabel(kind: ChannelKind, label: string) {
   // Slack interprets angle brackets as links and mentions.
   return kind === 'slack' ? label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : label;
@@ -271,6 +310,8 @@ function deliveryMessage(job: ClaimedDelivery): string {
         ? [job.origin+openAIAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       ...(job.metricId===vercelBilledMetric && job.connectionId
         ? [job.origin+vercelAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
+      ...(job.providerId==='aimlapi' && job.metricId===aimlapiWalletCharge && job.connectionId
+        ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       anomalyLink(job.origin, job.anomalyId)
     ].join('\n');
   }
@@ -416,6 +457,7 @@ export async function drainNotificationOutbox(
       } else {
         message = deliveryMessage(job);
       }
+      const aimlapiOpening=job.anomalyId!==null && (job.providerId==='aimlapi' || job.metricId===aimlapiWalletCharge);
       if (job.scheduledReportCadence !== null) {
         const deliverable = await db.prepare(`SELECT 1 FROM notification_outbox o
           JOIN notification_channels n ON n.kind = o.channel
@@ -429,7 +471,7 @@ export async function drainNotificationOutbox(
           await db.prepare(`DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'`).bind(id,token).run();
           continue;
         }
-      } else if (job.anomalyId !== null) {
+      } else if (job.anomalyId !== null && !aimlapiOpening) {
         const deliverable = await db.prepare(`SELECT CASE WHEN i.github_product_id IS NOT NULL THEN EXISTS (
           SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.github_connection_id
           WHERE s.id=1 AND s.enabled=1 AND s.github_product_connection_id=c.id AND c.id=i.connection_id
@@ -453,6 +495,10 @@ export async function drainNotificationOutbox(
         }
       }
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
+      if (aimlapiOpening && !await canDeliverAimlapiOpening(db,job,id,token,clock)) {
+        await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'").bind(id,token).run();
+        continue;
+      }
       if (vercelBudget) {
         const currentTime=new Date(clock());
         const current=vercelBudgetMonth(currentTime);

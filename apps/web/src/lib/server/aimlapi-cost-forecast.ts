@@ -22,50 +22,54 @@ const isoFormat="'%Y-%m-%dT%H:%M:%fZ'";
 const canonicalInstant=(value:string)=>typeof value==='string' && value.length===24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
 const nonnegative=(value:unknown):value is string=>typeof value==='string' && !value.startsWith('-') && storedAmount(value);
 
-function available(id:string) {
+export function aimlapiSourceAvailable(id:string) {
   return `(SELECT count(*)=1 AND min(value->>'$.status')='available' AND count(value->>'$.error')=0
     FROM json_each(CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END)
     WHERE type='object' AND value->>'$.id'='${id}')`;
 }
 
-function ledger(alias:'m'|'peer') {
+export function aimlapiChargeLedger(alias:'m'|'peer',payer='w.payer',date='d.date',end='d.chargeEnd') {
   const a=alias;
   return `(${a}.metric_id='${aimlapiWalletCharge}' AND ${a}.scope='account' AND ${a}.grain='daily' AND ${a}.resource_id IS NULL)
     AND (${a}.source_type='provider_api' AND ${a}.mapping_version='aimlapi/2' AND ${a}.source_ref='${aimlapiWalletTransactionsSourceRef}'
       AND ${a}.billing_currency='USD' AND ${a}.completeness='complete')
-    AND (${a}.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
-      AND ${a}.charge_period_start=d.date||'T00:00:00.000Z' AND ${a}.charge_period_end=d.chargeEnd)
+    AND (${a}.source_record_key=json_array('${aimlapiWalletCharge}',${payer},${date})
+      AND ${a}.charge_period_start=${date}||'T00:00:00.000Z' AND ${a}.charge_period_end=${end})
     AND (${a}.source_revision IS NULL AND ${a}.focus_input_version IS NULL AND ${a}.billing_period_start IS NULL AND ${a}.billing_period_end IS NULL)
     AND (${a}.billed_cost IS NULL AND ${a}.effective_cost IS NULL AND ${a}.list_cost IS NULL AND ${a}.contracted_cost IS NULL
       AND ${a}.estimated_cost IS NULL AND ${a}.manual_cost IS NULL)
     AND (typeof(${a}.reported_cost)='text' AND length(CAST(${a}.reported_cost AS BLOB)) BETWEEN 1 AND 228
-      AND ${a}.observed_at>=d.chargeEnd AND ${a}.observed_at=strftime(${isoFormat},${a}.observed_at,'+0 days'))`;
+      AND ${a}.observed_at>=${end} AND ${a}.observed_at=strftime(${isoFormat},${a}.observed_at,'+0 days'))`;
 }
+
+export const aimlapiWalletMetricMatch=`b.connection_id=c.id AND b.metric_id='${aimlapiWalletMetric}' AND b.resource_id='account' AND b.currency='USD'
+        AND b.observed_at=r.observed_at AND b.source='api' AND b.quality='actual' AND b.completeness='complete' AND b.coverage='account'
+        AND b.kind='balance' AND b.unit='money' AND b.reported_date IS NULL AND b.period_start IS NULL AND b.period_end IS NULL`;
 
 // ?4 is the latest permissible positive source receipt. A correction may veto the
 // training data through the write itself, even if it arrived after the snapshot.
-function evidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string) {
-  const completed=`c.status IN ('connected','partial') AND c.last_collected_at>=r.collected_at AND c.last_collected_at<=?4
+export function aimlapiEvidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string,
+  {connection='?1',start='?2',end='?3',asOf='?4',positiveThrough=asOf}:
+    {connection?:string;start?:string;end?:string;asOf?:string;positiveThrough?:string}={}) {
+  const completed=`c.status IN ('connected','partial') AND c.last_collected_at>=r.collected_at AND c.last_collected_at<=${asOf}
     AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))`;
-  const committedPage=`r.collected_at=?4 AND c.lease_token IS NULL AND ${available(aimlapiWalletDebitSource)}
+  const committedPage=`r.collected_at=${asOf} AND c.lease_token IS NULL AND ${aimlapiSourceAvailable(aimlapiWalletDebitSource)}
     AND (c.last_attempt_at IS NULL OR c.last_attempt_at<=round(unixepoch(r.collected_at,'subsec')*1000))
-    AND r.posting_date=date(?3,'-1 day') AND substr(r.observed_at,1,10)=?3 AND substr(r.debit_observed_at,1,10)=?3
+    AND r.posting_date=date(${end},'-1 day') AND substr(r.observed_at,1,10)=${end} AND substr(r.debit_observed_at,1,10)=${end}
     AND ((${completed}) OR (c.status='pending' AND c.collection_started_at<=r.observed_at
       AND c.collection_cursor GLOB 'aiml:'||r.posting_date||':*:0:s'
       AND c.last_attempt_at<=round(unixepoch(r.collected_at,'subsec')*1000)))`;
-  return `WITH RECURSIVE accounts AS MATERIALIZED (
+  return `accounts AS MATERIALIZED (
       SELECT id,label,generation,status,collection_sources,collection_cursor,collection_started_at,lease_token,last_attempt_at,last_collected_at
-      FROM connections WHERE provider_id='aimlapi' AND status<>'paused' AND ${selected ? 'id=?1' : '?1 IS NULL'} LIMIT 2
+      FROM connections WHERE provider_id='aimlapi' AND status<>'paused' AND ${selected ? `id=${connection}` : `${connection} IS NULL`} LIMIT 2
     ), scope AS (SELECT count(*) AS n FROM accounts), wallet AS MATERIALIZED (
-      SELECT c.id,c.generation,r.billing_account_key AS payer,r.observed_at AS walletObservedAt,r.debit_observed_at AS debitAt
+      SELECT c.id,c.generation,r.billing_account_key AS payer,r.observed_at AS walletObservedAt,r.debit_observed_at AS debitAt,r.collected_at AS collectedAt
       FROM scope CROSS JOIN accounts c CROSS JOIN aimlapi_wallet_forecast_receipts r ON r.connection_id=c.id AND r.generation=c.generation
-      CROSS JOIN metric_current b ON b.connection_id=c.id AND b.metric_id='${aimlapiWalletMetric}' AND b.resource_id='account' AND b.currency='USD'
-        AND b.observed_at=r.observed_at AND b.source='api' AND b.quality='actual' AND b.completeness='complete' AND b.coverage='account'
-        AND b.kind='balance' AND b.unit='money' AND b.reported_date IS NULL AND b.period_start IS NULL AND b.period_end IS NULL
-      WHERE scope.n=1 AND r.observed_at<=r.collected_at AND r.collected_at<=?4
+      CROSS JOIN metric_current b ON ${aimlapiWalletMetricMatch}
+      WHERE scope.n=1 AND r.observed_at<=r.collected_at AND r.collected_at<=${asOf}
         AND r.observed_at=strftime(${isoFormat},r.observed_at,'+0 days') AND r.collected_at=strftime(${isoFormat},r.collected_at,'+0 days')
-        AND ${available(aimlapiWalletBalanceSource)} AND (${capture ? committedPage : completed})
-    ), dates(date) AS (SELECT ?2 WHERE ?2<?3 UNION ALL SELECT date(date,'+1 day') FROM dates WHERE date(date,'+1 day')<?3 LIMIT 31),
+        AND ${aimlapiSourceAvailable(aimlapiWalletBalanceSource)} AND (${capture ? committedPage : completed})
+    ), dates(date) AS (SELECT ${start} WHERE ${start}<${end} UNION ALL SELECT date(date,'+1 day') FROM dates WHERE date(date,'+1 day')<${end} LIMIT 31),
     days AS (SELECT date,date(date,'+1 day')||'T00:00:00.000Z' AS chargeEnd FROM dates),
     evidence AS MATERIALIZED (
       SELECT d.date,p.observed_at AS observedAt,p.amount
@@ -73,7 +77,9 @@ function evidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string) 
         ON p.connection_id=w.id AND p.billing_account_key=w.payer AND p.posting_date=d.date AND p.generation=w.generation
       CROSS JOIN cost_records m ON m.connection_id=w.id AND m.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
         AND m.billing_account_key=w.payer AND m.reported_date=d.date AND m.observed_at=p.observed_at AND m.reported_cost=p.amount
-      WHERE p.observed_at<=?4 AND ${ledger('m')}
+      WHERE (p.amount NOT GLOB '*[^0-9.]*' AND p.amount NOT GLOB '*.*.*' AND p.amount NOT GLOB '*.'
+        AND p.amount NOT GLOB '*.*0' AND (p.amount='0' OR p.amount GLOB '[1-9]*' OR p.amount GLOB '0.*')
+        AND length(p.amount)=length(CAST(p.amount AS BLOB))) AND p.observed_at<=${positiveThrough} AND ${aimlapiChargeLedger('m')}
         AND NOT EXISTS (SELECT 1 FROM aimlapi_model_cost_days q JOIN connections owner ON owner.id=q.connection_id
             AND owner.provider_id='aimlapi' AND owner.generation=q.generation
           WHERE q.billing_account_key=w.payer AND q.posting_date=d.date AND q.observed_at>=p.observed_at AND q.observed_at<=${conflictsThrough}
@@ -82,7 +88,7 @@ function evidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string) 
           LEFT JOIN aimlapi_model_cost_days identity ON identity.connection_id=owner.id AND identity.billing_account_key=w.payer AND identity.posting_date=d.date
           WHERE peer.billing_account_key=w.payer AND peer.reported_date=d.date AND peer.observed_at>=p.observed_at
             AND peer.observed_at<=${conflictsThrough} AND peer.connection_id<>w.id AND peer.reported_cost<>p.amount
-            AND ${ledger('peer')}
+            AND ${aimlapiChargeLedger('peer')}
             AND ((identity.generation=owner.generation AND identity.observed_at<=${conflictsThrough})
               OR (identity.connection_id IS NULL AND EXISTS (SELECT 1 FROM aimlapi_wallet_forecast_receipts ownerWallet
                 WHERE ownerWallet.connection_id=owner.id AND ownerWallet.billing_account_key=w.payer
@@ -103,7 +109,7 @@ async function readEvidence(db:D1Database,id:string|undefined,start:string,end:s
       OR EXISTS (SELECT 1 FROM cost_records own WHERE own.connection_id=c.id AND own.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
         AND own.observed_at<=?4))
     END AS candidateUnverified` : '';
-  const {results}=await db.prepare(`${evidenceCtes(id!==undefined,purpose==='capture','?5')}
+  const {results}=await db.prepare(`WITH RECURSIVE ${aimlapiEvidenceCtes(id!==undefined,purpose==='capture','?5')}
     SELECT scope.n AS accounts,c.id,c.label,c.generation,w.payer,w.walletObservedAt,w.debitAt,d.date,e.amount,e.observedAt${candidateFields}
     FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
       LEFT JOIN days d ON c.id IS NOT NULL LEFT JOIN evidence e ON e.date=d.date
@@ -182,7 +188,7 @@ export async function captureAimlapiForecast(db:D1Database,job:{connectionId:str
   if (override!==null && !canonicalInstant(override)) return;
   // The write reads the training window again. A replacement, tombstone, credential
   // change or day rollover between calculation and insert invalidates the draft.
-  await db.batch([db.prepare(`${evidenceCtes(true,true,writeTime)}
+  await db.batch([db.prepare(`WITH RECURSIVE ${aimlapiEvidenceCtes(true,true,writeTime)}
     INSERT INTO aimlapi_month_end_forecasts(connection_id,generation,billing_account_key,forecast_date,captured_at,observed_days,daily_amount,month_end_amount)
     SELECT w.id,w.generation,w.payer,?3,${writeTime},?10,?11,?12 FROM wallet w
     WHERE w.generation=?7 AND w.payer=?8 AND w.walletObservedAt=?13 AND w.debitAt=?14 AND ${writeTime}>=?5 AND substr(${writeTime},1,10)=?3

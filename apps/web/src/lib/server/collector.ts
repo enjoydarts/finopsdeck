@@ -20,6 +20,7 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
+import { aimlapiCostAnomalyPendingWrites, discardAimlapiCostAnomalyPending,loadAimlapiCostIncidentAssessment } from './aimlapi-cost-anomaly-tracking.ts';
 import { captureAimlapiForecast } from './aimlapi-cost-forecast.ts';
 import { aimlapiModelCostDayWrites } from './aimlapi-model-cost-days.ts';
 import { aimlapiWalletForecastWrites } from './aimlapi-wallet-receipts.ts';
@@ -97,6 +98,7 @@ interface CollectionTarget {
   inventoryAt: string | null;
   retryCount: number;
   cloudflareDailyBilling: number;
+  aimlapiAnomalySelected: number;
   vercelBudgetRevision: string | null;
   vercelBudgetThreshold: string | null;
 }
@@ -248,6 +250,11 @@ export async function runScheduler(env: Env): Promise<void> {
         const report = await loadAssessment(env.DB,pending,scheduledAt);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,githubEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'aimlapi') {
+        const report = await loadAimlapiCostIncidentAssessment(env.DB,pending,new Date());
+        if (report?.account) await applyCostAnomalyAssessment(env.DB,pending,report.account,
+          {assessedAt:new Date().toISOString(),aimlapiEvidence:report});
+        else if (report) await discardAimlapiCostAnomalyPending(env.DB,pending,report.proof);
       } else if (pending.provider === 'vercel') {
         const report = await loadVercelCostIncidentAssessment(env.DB,pending,scheduledAt);
         if (report?.account) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,vercelEvidence:report});
@@ -655,6 +662,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor,
       c.collection_started_at AS scanStartedAt, c.last_error AS lastError, c.collection_sources AS sources,
       c.resource_inventory_at AS inventoryAt, c.retry_count AS retryCount,
+      CASE WHEN c.provider_id='aimlapi' AND c.collection_cursor IS NULL AND ?5 THEN
+        EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1 AND s.aimlapi_connection_id=c.id)
+        ELSE 0 END AS aimlapiAnomalySelected,
       CASE WHEN c.provider_id='cloudflare' AND ?4 IS NOT NULL THEN
         EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1 AND s.cloudflare_connection_id=c.id
           AND s.cloudflare_daily_billing_enabled=1)
@@ -662,7 +672,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
         ELSE 0 END AS cloudflareDailyBilling, vb.revision AS vercelBudgetRevision, vb.threshold AS vercelBudgetThreshold
     FROM connections c JOIN credentials k ON k.connection_id = c.id ${vercelCollectionBudgetJoin}
     WHERE c.id = ?1 AND c.generation = ?2 AND c.lease_token = ?3 AND c.status <> 'paused'
-  `).bind(job.connectionId,job.generation,job.leaseToken,job.historyDate ? null : cloudflareDailyBillingDate(now)).first<CollectionTarget>();
+  `).bind(job.connectionId,job.generation,job.leaseToken,job.historyDate ? null : cloudflareDailyBillingDate(now),
+    Number(job.historyDate===undefined)).first<CollectionTarget>();
   if (!target) return;
   if(target.providerId==='postmark'&&/^inventory:\d+$/.test(target.cursor??'')){
     target.cursor=null;
@@ -866,7 +877,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     costRecordWrites(DB,job,records)),
     ...(target.providerId==='aimlapi' && !target.cursor ? [
       ...await aimlapiWalletForecastWrites(DB,job,page,records),
-      ...await aimlapiModelCostDayWrites(DB,job,page,records)
+      ...await aimlapiModelCostDayWrites(DB,job,page,records),
+      ...(target.aimlapiAnomalySelected ? aimlapiCostAnomalyPendingWrites(DB,job,page,records) : [])
     ] : []),
     ...(openai ? [
       ...openaiCostAbsenceWrites(DB,job,page,records,job.observedAt),

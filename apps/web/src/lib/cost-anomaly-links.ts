@@ -18,6 +18,12 @@ export function vercelAnomalyEvidenceHref(connectionId:string,openedDay:string):
   }) + '#vercel-cost-anomaly-title';
 }
 
+export function aimlapiAnomalyEvidenceHref(connectionId:string,openedDay:string):string {
+  return '/costs?' + new URLSearchParams({
+    aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:openedDay
+  }) + '#aimlapi-cost-anomaly-title';
+}
+
 export function isGitHubProductFocusId(value: string): boolean {
   return value.length <= 2048 && /^product\/(?:[A-Za-z0-9_!~*'().-]|%[A-F0-9]{2})+$/.test(value);
 }

@@ -112,6 +112,19 @@ export async function setVercelCostAnomalyConnection(db:D1Database,id:string|nul
   return saved !== null;
 }
 
+export async function getAimlapiCostAnomalyConnection(db:D1Database):Promise<string|null> {
+  const row = await db.prepare(`SELECT aimlapi_connection_id AS connectionId
+    FROM cost_anomaly_notification_settings WHERE id=1`).first<{connectionId:string|null}>();
+  return row?.connectionId ?? null;
+}
+
+export async function setAimlapiCostAnomalyConnection(db:D1Database,id:string|null):Promise<boolean> {
+  const saved = await db.prepare(`UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id=?1
+    WHERE id=1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections c WHERE c.id=?1 AND c.provider_id='aimlapi'
+      AND c.status<>'paused')) RETURNING id`).bind(id).first<{id:number}>();
+  return saved !== null;
+}
+
 type GitHubAnomalyChoice = Pick<Connection,'id'|'label'|'status'>;
 
 export async function getGitHubCostAnomalySettings(db: D1Database, observedThrough = new Date().toISOString()) {

@@ -558,3 +558,33 @@ test('the first Pacific date shows a verified final-day budget alert with notifi
     [['budget:nov','34.5','/alerts?alert=nov#alert-nov']]);
   assert.deepEqual(await alerts('2026-12-02T08:00:00.000Z'),[]);
 });
+
+test('Overview follows the selected AI/ML wallet and links the existing payer incident', async () => {
+  using f = fixture();
+  const original = '10000000-0000-4000-8000-000000000020';
+  const selected = '10000000-0000-4000-8000-000000000021';
+  const incidentId = '10000000-0000-4000-8000-000000000022';
+  const day = '2026-01-27';
+  const payer = 'd'.repeat(64);
+  f.connect(original,{providerId:'aimlapi',status:'paused'});
+  f.connect(selected,{providerId:'aimlapi',label:'Current wallet'});
+  f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id=? WHERE id=1').run(selected);
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,?,'aimlapi.daily_reported_model_cost','USD',?,?,?,'2',?,?)`)
+    .run(incidentId,original,day,observedAt,JSON.stringify({kind:'spike',observed:'12',expected:'2'}),day,payer);
+  const anomalies = async () => (await f.load()).items.filter(({category})=>category==='anomaly');
+  assert.deepEqual(await anomalies(),[]);
+  f.sqlite.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts
+    (connection_id,generation,billing_account_key,observed_at,collected_at,posting_date) VALUES (?,0,?,?,?,?)`)
+    .run(selected,payer,observedAt,observedAt,day);
+  f.sqlite.prepare('UPDATE connections SET collection_sources=? WHERE id=?')
+    .run(JSON.stringify([{id:'aimlapi-wallet',status:'available'}]),selected);
+  assert.deepEqual((await anomalies()).map(({id,label,href,incidentHref})=>[id,label,href,incidentHref]),[[
+    'anomaly:'+incidentId,'Current wallet',
+    '/costs?aimlapiAnomaly=1&aimlapiAnomalyConnection='+selected+'&aimlapiAnomalyDate='+day+'#aimlapi-cost-anomaly-title',
+    '/costs?incident='+incidentId+'#cost-anomaly-'+incidentId
+  ]]);
+  f.sqlite.prepare('UPDATE connections SET generation=1 WHERE id=?').run(selected);
+  assert.deepEqual(await anomalies(),[]);
+});

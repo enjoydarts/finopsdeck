@@ -2,7 +2,7 @@ import { subtractDecimal, type DailyCostAnomaly } from '../../../../../packages/
 
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { moonshotDailyCharge, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletCharge, moonshotDailyCharge, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import type { OciScheduledDimensions } from './oci-cost-anomalies.ts';
 import { ociDimensionIncidentWrites } from './oci-cost-dimension-incidents.ts';
@@ -24,6 +24,7 @@ import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
 import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIAnomalyProofCtes } from './openai-cost-anomaly-tracking.ts';
+import { aimlapiAnomalyEligible,aimlapiAnomalyProof,aimlapiAnomalyProofCtes } from './aimlapi-cost-anomaly-tracking.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 import { vercelAnomalyEligible, vercelAnomalyProof, vercelAnomalyProofCtes } from './vercel-cost-anomaly-tracking.ts';
@@ -42,7 +43,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github' | 'openai' | 'vercel';
+  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github' | 'openai' | 'vercel' | 'aimlapi';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -252,7 +253,8 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
       OR (p.metric_id='${moonshotDailyCharge}' AND p.pending_day=?5 AND p.pending_at<=?3 AND ${moonshotAnomalyEligible})
       OR (p.metric_id='${githubPersonalMeteredMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${githubPersonalAnomalyEligible})
       OR (p.metric_id='${openAIAnomalyMetric}' AND p.pending_day=?6 AND p.pending_at<=?3 AND ${openAIAnomalyEligible})
-      OR (p.metric_id='${vercelBilledMetric}' AND p.pending_day=?7 AND p.pending_at<=?3 AND ${vercelAnomalyEligible})))
+      OR (p.metric_id='${vercelBilledMetric}' AND p.pending_day=?7 AND p.pending_at<=?3 AND ${vercelAnomalyEligible})
+      OR (p.metric_id='${aimlapiWalletCharge}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${aimlapiAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),checkedAt,Math.floor(now.getTime()/300_000),
@@ -358,6 +360,10 @@ const githubPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_so
 const openAIPendingEvidence = `p.pending_billing_account_key IS NULL AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${openAIAnomalyEligible} AND ${openAIAnomalyProof}`;
 
+const aimlapiPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
+  AND p.pending_reported_cost=?11 AND p.pending_day=date('now','-1 day')
+  AND ${aimlapiAnomalyEligible} AND ${aimlapiAnomalyProof}`;
+
 const vercelPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${vercelAnomalyEligible} AND ${vercelAnomalyProof}`;
 
@@ -407,12 +413,12 @@ type AccountReceiptProof = {proof:string;previousComparableAmount:string|null};
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence,vercelEvidence}: {assessedAt:string;
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence,vercelEvidence,aimlapiEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
     openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;
     githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
-    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof}
+    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof;aimlapiEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
@@ -420,18 +426,19 @@ export async function applyCostAnomalyAssessment(
   const github = pending.provider === 'github';
   const openai = pending.provider === 'openai';
   const vercel = pending.provider === 'vercel';
-  const expectedMetric = vercel ? vercelBilledMetric : openrouter ? openRouterActivityMetric
+  const aimlapi = pending.provider === 'aimlapi';
+  const expectedMetric = aimlapi ? aimlapiWalletCharge : vercel ? vercelBilledMetric : openrouter ? openRouterActivityMetric
     : moonshot ? moonshotDailyCharge : github ? githubPersonalMeteredMetric
       : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
   const eligibleDate = vercel ? vercelCostAnomalyDate(undefined,new Date(assessedEpoch))
     : openai ? openAICostAnomalyDate(undefined,new Date(assessedEpoch))
     : moonshot ? moonshotDailyPeriod(assessedAt).reportedDate
     : previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0));
-  const recheckPrevious = openrouter || moonshot || github || openai || vercel;
-  const accountEvidence = vercel ? vercelEvidence : openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
+  const recheckPrevious = openrouter || moonshot || github || openai || vercel || aimlapi;
+  const accountEvidence = aimlapi ? aimlapiEvidence : vercel ? vercelEvidence : openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
       (recheckPrevious && (!accountEvidence || assessment.observed !== pending.reportedCost)) ||
-      (vercel && assessment.kind === 'unavailable') ||
+      ((vercel || aimlapi) && assessment.kind === 'unavailable') ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
       pending.date !== eligibleDate) {
     return 'stale';
@@ -445,7 +452,8 @@ export async function applyCostAnomalyAssessment(
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
-  const guardedPending = vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
+  const guardedPending = aimlapi ? guardPending(aimlapiPendingEvidence,aimlapiAnomalyProofCtes+', ')
+    : vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
     : github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
     (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
@@ -493,9 +501,11 @@ export async function applyCostAnomalyAssessment(
     writes.push(db.prepare(`
       ${guardedPending}
       INSERT INTO cost_anomaly_incidents (
-        id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day,billing_account_key
+        id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day,billing_account_key,
+        aimlapi_opening_evidence
       )
-      SELECT ?15, connection_id, metric_id, currency, ?4, ?7, ?16, ?17, ?4,pending_billing_account_key FROM pending
+      SELECT ?15, connection_id, metric_id, currency, ?4, ?7, ?16, ?17, ?4,pending_billing_account_key,
+        CASE WHEN metric_id='${aimlapiWalletCharge}' THEN json_extract(?14,'$.semantic') END FROM pending
     `).bind(...binding, crypto.randomUUID(), JSON.stringify(assessment), assessment.expected));
     result = 'opened';
   }
@@ -530,7 +540,7 @@ export async function applyCostAnomalyAssessment(
 
   // An incident can belong to an earlier credential for this payer. If that
   // connection was deleted after the state read, leave the date available to retry.
-  const previousPayerIncident = github || vercel ? state.incidentId : null;
+  const previousPayerIncident = github || vercel || aimlapi ? state.incidentId : null;
   const progress = db.prepare(`
     ${guardedPending}
     UPDATE cost_anomaly_progress SET last_assessed_day = ?4, last_assessed_generation = ?5, pending_day = NULL, pending_generation = NULL,

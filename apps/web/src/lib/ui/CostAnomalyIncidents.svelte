@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
-  import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
+  import { aimlapiAnomalyEvidenceHref, githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
     vercelAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
@@ -33,6 +33,7 @@
   }
 
   function evidenceLink(incident: CostAnomalyIncident) {
+    if (incident.provider === 'aimlapi') return aimlapiAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'moonshot') return moonshotAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay,
@@ -83,10 +84,11 @@
           {@const openrouterGroup = incident.provider === 'openrouter' && incident.scopeKind !== 'account'}
           {@const reportingTimeZone = incident.provider === 'moonshot' ? moonshotReportingTimeZone
             : incident.provider === 'vercel' ? 'America/Los_Angeles'
-            : incident.provider === 'github' || incident.provider === 'openai' || openrouterGroup ? 'UTC' : null}
+            : incident.provider === 'github' || incident.provider === 'openai' || incident.provider === 'aimlapi' || openrouterGroup ? 'UTC' : null}
           <tr id={'cost-anomaly-' + incident.id}>
             <td>
               <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}
+                data-aimlapi-incident-evidence={incident.provider === 'aimlapi' ? '' : undefined}
                 data-sveltekit-preload-data={incident.provider === 'openrouter' || reportingTimeZone ? 'false' : undefined}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
