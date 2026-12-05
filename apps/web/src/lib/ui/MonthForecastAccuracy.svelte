@@ -8,11 +8,12 @@
 
   let { locale, provider, backtests = [] }: {
     locale: Locale;
-    provider: 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
+    provider: 'anthropic' | 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
     backtests?: readonly Backtest[];
   } = $props();
 
   const actualLabels = {
+    anthropic: 'metric.actual',
     cloudflare: 'forecast.utcMonthAccuracyCloudflareActual',
     github: 'forecast.utcMonthAccuracyGithubActual',
     moonshot: 'metric.actual',

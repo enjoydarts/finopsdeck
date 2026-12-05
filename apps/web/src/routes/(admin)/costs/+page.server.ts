@@ -182,6 +182,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
   const { selected: forecastConnection, invalid: invalidForecastConnection } = readForecastScope(url.searchParams, 'forecastConnection');
   const openaiForecastScope = readForecastScope(url.searchParams, 'openaiForecastConnection');
+  const anthropicForecastScope = readForecastScope(url.searchParams, 'anthropicForecastConnection');
   const cloudflareForecastScope = readForecastScope(url.searchParams, 'cloudflareForecastConnection');
   const moonshotForecastScope = readForecastScope(url.searchParams, 'moonshotForecastConnection');
   const githubForecastScope = readForecastScope(url.searchParams, 'githubForecastConnection');
@@ -208,6 +209,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     showCurrent ? loadMonthlyForecastWithContracts(DB, {
       now, ociConnectionId: invalidForecastConnection ? null : forecastConnection,
       openaiConnectionId: openaiForecastScope.invalid ? null : openaiForecastScope.selected,
+      anthropicConnectionId: anthropicForecastScope.invalid ? null : anthropicForecastScope.selected,
       cloudflareConnectionId: cloudflareForecastScope.invalid ? null : cloudflareForecastScope.selected,
       moonshotConnectionId: moonshotForecastScope.invalid ? null : moonshotForecastScope.selected,
       githubConnectionId: githubForecastScope.invalid ? null : githubForecastScope.selected,
@@ -231,6 +233,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openaiState = forecasts?.openaiCoverage.state;
   const showOpenaiChoices = openaiState &&
     (openaiForecastScope.selected || openaiForecastScope.invalid || openaiState === 'ambiguous_scope');
+  const anthropicState = forecasts?.anthropicCoverage.state;
+  const showAnthropicChoices = anthropicState &&
+    (anthropicForecastScope.selected || anthropicForecastScope.invalid || anthropicState === 'ambiguous_scope');
   const cloudflareCoverage = forecasts?.cloudflareCoverage;
   const cloudflareState = cloudflareCoverage?.state;
   const showCloudflareChoices = cloudflareCoverage &&
@@ -247,10 +252,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     (openrouterForecastScope.selected || openrouterForecastScope.invalid || openrouterCoverage?.state === 'ambiguous_scope');
   const showVercelChoices = forecasts && !forecasts.truncated &&
     (vercelForecastScope.selected || vercelForecastScope.invalid || forecasts.vercelCoverage.state === 'ambiguous_scope');
-  const [ociAccounts, openaiAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts, openrouterForecastAccounts,
-    vercelForecastAccounts] = await Promise.all([
+  const [ociAccounts, openaiAccounts, anthropicAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts,
+    openrouterForecastAccounts, vercelForecastAccounts] = await Promise.all([
     showAnomalyChoices || showForecastChoices ? providerConnections(DB,'oci') : [],
     showOpenaiChoices ? providerConnections(DB,'openai') : [],
+    showAnthropicChoices ? providerConnections(DB,'anthropic') : [],
     showCloudflareChoices ? providerConnections(DB,'cloudflare') : [],
     showMoonshotChoices ? DB.prepare(`SELECT id,label FROM connections WHERE provider_id='moonshot'
       ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit).all<{id:string;label:string}>().then(result => result.results) : [],
@@ -262,6 +268,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
     openaiState === 'ambiguous_scope' || openaiState === 'no_connection'
     ? openaiAccounts.map(({id,label}) => ({id,label})) : [];
+  const anthropicForecastChoices = anthropicAccounts.map(({id,label}) => ({id,label}));
   const cloudflareForecastChoices = cloudflareAccounts.length > 1 || cloudflareForecastScope.invalid ||
     cloudflareState === 'no_connection' ? cloudflareAccounts.map(({id,label}) => ({id,label})) : [];
   const moonshotForecastChoices = moonshotAccounts.length > 1 || moonshotForecastScope.invalid ||
@@ -300,6 +307,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const incidents = showCurrent ? incidentList.items : incidentList.items.filter(item => item.id === linkedIncident.data?.toLowerCase());
   return { ...data, rows, filterState, projectCosts, forecasts, forecastConnection, invalidForecastConnection,
     forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices,
+    anthropicForecastScope, anthropicForecastChoices,
     cloudflareForecastScope, cloudflareForecastChoices, cloudflareForecastHistoryHref,
     moonshotForecastScope, moonshotForecastChoices, githubForecastScope, githubForecastChoices,
     openrouterForecastScope, openrouterForecastChoices, openrouterForecastHistoryHref,

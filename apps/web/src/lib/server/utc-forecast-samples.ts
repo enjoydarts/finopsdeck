@@ -5,7 +5,7 @@ import { calculateForecastAmounts, forecastCheckpointDays, scoreForecastDays, sc
   storedAmount, type ForecastDay, type ForecastSample, type MonthEndForecastBacktest } from './forecast-sample-model.ts';
 
 export type UtcForecastSource='cloudflare_metered'|'github_personal_metered'|'github_organization_metered'|
-  'openai_organization_cost'|'oci_cost_analysis';
+  'openai_organization_cost'|'oci_cost_analysis'|'anthropic_organization_analytics';
 
 export interface UtcForecastSample extends ForecastSample<UtcForecastSource> {
   trainingObservedAt?:string|null;
@@ -14,7 +14,7 @@ export interface UtcForecastSample extends ForecastSample<UtcForecastSource> {
 export type UtcForecastSampleInput=Omit<UtcForecastSample,'capturedAt'>;
 export type UtcMonthEndBacktest=MonthEndForecastBacktest<'UTC'>;
 
-type CaptureJob={providerId:'cloudflare'|'github'|'openai'|'oci';connectionId:string;generation:number};
+type CaptureJob={providerId:'cloudflare'|'github'|'openai'|'oci'|'anthropic';connectionId:string;generation:number};
 type CaptureGuard={ctes?:string;current:string;args:readonly (string|number|null)[]};
 const dayMs=86_400_000;
 const dayAfter=(date:string)=>new Date(Date.parse(date)+dayMs).toISOString();
@@ -22,7 +22,7 @@ const dateLabel=(date:string)=>date.slice(0,10);
 const currencyCode=/^[A-Z]{3}$/;
 const payerHash=/^[a-f0-9]{64}$/;
 const maturityBySource:Record<UtcForecastSource,number>={
-  cloudflare_metered:0,github_personal_metered:0,github_organization_metered:0,
+  cloudflare_metered:0,github_personal_metered:0,github_organization_metered:0,anthropic_organization_analytics:0,
   openai_organization_cost:utcDailyReportedCostSources.openai.maturityDays,
   oci_cost_analysis:utcDailyReportedCostSources.oci.maturityDays
 };
@@ -50,7 +50,7 @@ export function utcForecastWrite(db:D1Database,job:CaptureJob,sample:UtcForecast
     SELECT c.id,?4,?5,?6,?7,${writeTime},?8,?9,?10,1,${trainingAt} FROM connections c
     WHERE c.id=?1 AND c.generation=?2 AND c.provider_id=?3 AND c.status<>'paused'
       AND ?4=substr(?11,1,10) AND ${writeTime}>=?11 AND ${writeTime}<?13
-      AND (?6<>'openai_organization_cost' OR
+      AND (?6 NOT IN ('openai_organization_cost','anthropic_organization_analytics') OR
         (${trainingAt} IS NOT NULL AND substr(${trainingAt},1,10)=?4 AND ${trainingAt}<=?11))
       AND (${guard?.current ?? '0'})
     ON CONFLICT(connection_id,forecast_date,currency) DO NOTHING`)
@@ -65,9 +65,10 @@ function canonicalInstant(value:string) {
 }
 
 function validStoredSample(sample:UtcForecastSample) {
+  const requiresTrainingReceipt=sample.source==='openai_organization_cost' || sample.source==='anthropic_organization_analytics';
   return canonicalInstant(sample.capturedAt) && dateLabel(sample.capturedAt)===sample.date &&
     sample.observedDays===Number(sample.date.slice(8))-1-maturityBySource[sample.source] && payerHash.test(sample.billingAccountKey) &&
-    (sample.source!=='openai_organization_cost' || Boolean(sample.trainingObservedAt && canonicalInstant(sample.trainingObservedAt) &&
+    (!requiresTrainingReceipt || Boolean(sample.trainingObservedAt && canonicalInstant(sample.trainingObservedAt) &&
       dateLabel(sample.trainingObservedAt)===sample.date && sample.trainingObservedAt<=sample.capturedAt)) &&
     storedAmount(sample.dailyAmount) && storedAmount(sample.monthEndAmount);
 }

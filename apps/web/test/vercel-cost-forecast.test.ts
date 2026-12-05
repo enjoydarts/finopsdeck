@@ -39,7 +39,7 @@ function fixture() {
       .run(connection,date,periodStart,await accountKey('vercel',payer),capturedAt,observedDays,dailyAmount,monthEndAmount);
   }
   function read(at:string,vercelConnectionId?:string|null) {
-    return loadCurrentForecasts(db,{now:new Date(at),ociConnectionId:null,openaiConnectionId:null,cloudflareConnectionId:null,
+    return loadCurrentForecasts(db,{now:new Date(at),anthropicConnectionId:null,ociConnectionId:null,openaiConnectionId:null,cloudflareConnectionId:null,
       moonshotConnectionId:null,githubConnectionId:null,openrouterConnectionId:null,vercelConnectionId});
   }
   connect('one');

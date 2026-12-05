@@ -86,7 +86,8 @@ test('GitHub uses exactly the closed UTC dates and projects signed, original USD
   assert.equal(early.rows[0]?.forecast,null);
   const before=f.reads;
   const report=await f.read('2024-02-04T00:00:00.000Z');
-  assert.equal(f.reads-before,9);
+  // The Anthropic scope lookup is part of the shared report even when the account is absent.
+  assert.equal(f.reads-before,10);
   assert.deepEqual(report.githubCoverage,{state:'ready',connection:{id:'personal',label:'personal'},
     expectedThrough:'2024-02-04',unavailableCurrencies:[]});
   assert.deepEqual(report.rows,[{providerId:'github',connectionId:'personal',connectionLabel:'personal',currency:'USD',
@@ -111,7 +112,7 @@ test('the selected App projects its own receipts, keeps its contract separate an
     VALUES ('plan','Plan','connection',?,'monthly','2024-04-01','2024-04-01','15','USD','exempt')`).run(app);
   const at='2024-04-04T00:00:00.000Z', now=new Date(at);
   const dashboard=await loadDashboardForecast(f.db,{now});
-  assert.equal(f.reads,12);
+  assert.equal(f.reads,13);
   assert.equal(dashboard.githubCoverage.connection?.id,app);
   assert.deepEqual(dashboard.rows[0]?.forecast,money('60'));
   assert.equal(dashboard.rows[0]?.sourceRef,githubOrganizationSummaryUrl);
@@ -122,7 +123,7 @@ test('the selected App projects its own receipts, keeps its contract separate an
   assert.equal((await f.read(at)).githubCoverage.state,'ambiguous_scope');
   const before=f.reads;
   const full=await loadMonthlyForecastWithContracts(f.db,{now,connectionId:app.toUpperCase(),githubConnectionId:'personal'});
-  assert.equal(f.reads-before,10);
+  assert.equal(f.reads-before,11);
   assert.deepEqual(full.githubCoverage,dashboard.githubCoverage);
   assert.deepEqual(full.rows[0]?.forecast,money('60'));
   assert.equal(full.rows[0]?.fixedCosts,null);

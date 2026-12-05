@@ -44,6 +44,12 @@
     unavailable: 'forecast.openaiUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const anthropicForecastStates = {
+    ambiguous_scope: 'forecast.anthropicAmbiguous',
+    waiting_for_period: 'forecast.anthropicPolicy',
+    unavailable: 'forecast.anthropicUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const cloudflareForecastStates = {
     ambiguous_scope: 'forecast.cloudflareAmbiguous',
     unavailable: 'forecast.cloudflareUnavailable',
@@ -102,7 +108,8 @@
   const formattedDates = (dates: string[]) => currencyList.format(dates.map(date => formatCalendarDate(locale, date)));
   let showUtcForecastPeriod = $derived(forecast && ((forecast.moonshotCoverage.state === 'no_connection' &&
     forecast.vercelCoverage.state === 'no_connection') ||
-    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage, forecast.githubCoverage, forecast.openrouterCoverage]
+    [forecast.ociCoverage, forecast.openaiCoverage, forecast.anthropicCoverage, forecast.cloudflareCoverage,
+      forecast.githubCoverage, forecast.openrouterCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     forecast.rows.some(row => !row.reportingPeriod)));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
@@ -112,6 +119,13 @@
   type ForecastRow = DashboardForecastReport['rows'][number];
   type ReportingPeriod = NonNullable<ForecastRow['reportingPeriod']>;
   type ScenarioRange = NonNullable<ForecastRow['scenarioRange']>;
+
+  function anthropicForecastHref(connectionId?: string) {
+    const query = new URLSearchParams();
+    if (connectionId) query.set('anthropicForecastConnection', connectionId);
+    if (vercelScope.selected) query.set('vercelForecastConnection', vercelScope.selected);
+    return '/costs' + (query.size ? '?' + query : '') + '#anthropic-forecast-scope';
+  }
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
@@ -417,7 +431,8 @@
 
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
-    data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
+    data-openai-forecast-state={forecast?.openaiCoverage.state} data-anthropic-forecast-state={forecast?.anthropicCoverage.state}
+    data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
     data-moonshot-forecast-state={forecast?.moonshotCoverage.state} data-github-forecast-state={forecast?.githubCoverage.state}
     data-openrouter-forecast-state={forecast?.openrouterCoverage.state} data-vercel-forecast-state={forecast?.vercelCoverage.state}>
     <header class="panel-heading">
@@ -435,6 +450,7 @@
     {:else}
       {@const ociCoverage = forecast.ociCoverage}
       {@const openaiCoverage = forecast.openaiCoverage}
+      {@const anthropicCoverage = forecast.anthropicCoverage}
       {@const cloudflareCoverage = forecast.cloudflareCoverage}
       {@const moonshotCoverage = forecast.moonshotCoverage}
       {@const githubCoverage = forecast.githubCoverage}
@@ -492,6 +508,32 @@
           {/if}
         {/if}
         <MonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
+        {#if !forecast.truncated && anthropicCoverage.state !== 'no_connection'}
+          {#if anthropicCoverage.state !== 'ready'}
+            <p class="secondary" role="status">{t(locale, anthropicForecastStates[anthropicCoverage.state])}</p>
+          {/if}
+          {#if anthropicCoverage.unavailableCurrencies.length}
+            <p class="secondary" role="status" data-anthropic-unavailable-currencies={anthropicCoverage.unavailableCurrencies.join(',')}>
+              {t(locale, 'forecast.anthropicUnavailableCurrencies')} · {currencyList.format(anthropicCoverage.unavailableCurrencies)}
+            </p>
+          {/if}
+          {#if anthropicCoverage.expectedThrough}
+            {@const expectedDay = inclusiveEnd(anthropicCoverage.expectedThrough)}
+            <p class="secondary">
+              {t(locale, 'forecast.anthropicExpectedDay')} · <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+            </p>
+          {/if}
+          {#if anthropicCoverage.connection || anthropicCoverage.state === 'ambiguous_scope'}
+            <p class="secondary">
+              <a href={anthropicForecastHref(anthropicCoverage.connection?.id)}>
+                {t(locale, 'forecast.anthropicConnection')}{#if anthropicCoverage.connection} · {anthropicCoverage.connection.label}{/if}
+              </a>
+            </p>
+          {/if}
+        {/if}
+        {#if anthropicCoverage.connection}
+          <MonthForecastAccuracy {locale} provider="anthropic" backtests={anthropicCoverage.lastMonthBacktests} />
+        {/if}
         {#if !forecast.truncated && cloudflareCoverage.state !== 'no_connection'}
           {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
             (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}
@@ -632,6 +674,7 @@
         {:else if !forecast.rows.length}
           {#if (ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection') &&
             (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection') &&
+            (anthropicCoverage.state === 'ready' || anthropicCoverage.state === 'no_connection') &&
             (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection') &&
             (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection') &&
             (githubCoverage.state === 'ready' || githubCoverage.state === 'no_connection') &&

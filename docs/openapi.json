@@ -1108,6 +1108,7 @@
                         "periodStart",
                         "periodEnd",
                         "truncated",
+                        "anthropicCoverage",
                         "ociCoverage",
                         "openaiCoverage",
                         "cloudflareCoverage",
@@ -1144,6 +1145,9 @@
                         },
                         "truncated": {
                           "type": "boolean"
+                        },
+                        "anthropicCoverage": {
+                          "$ref": "#/components/schemas/AnthropicForecastCoverage"
                         },
                         "ociCoverage": {
                           "$ref": "#/components/schemas/OciForecastCoverage"
@@ -5857,7 +5861,7 @@
                 "type": "null"
               }
             ],
-            "description": "Mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope."
+            "description": "Mean absolute error of one-day forecasts. Anthropic, Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope."
           },
           "observedThrough": {
             "type": "string",
@@ -6036,6 +6040,79 @@
           "absoluteError": {
             "$ref": "#/components/schemas/Money",
             "description": "Absolute difference between the saved estimate and verified total."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnthropicForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. The expected range includes every closed UTC date. A recent day can remain missing until a covering Analytics export arrives. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "const": "USD"
+            },
+            "maxItems": 1
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 1,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false

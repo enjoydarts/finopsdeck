@@ -29,6 +29,11 @@
     params.delete('openaiForecastConnection');
     return [...params];
   });
+  let anthropicForecastScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    params.delete('anthropicForecastConnection');
+    return [...params];
+  });
   let cloudflareForecastScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
     params.delete('cloudflareForecastConnection');
@@ -186,6 +191,7 @@
     <CostForecasts locale={data.locale} report={data.forecasts} choices={data.forecastChoices}
       selected={data.forecastConnection} invalidSelection={data.invalidForecastConnection} scopeParams={forecastScopeParams}
       openaiScope={{...data.openaiForecastScope, choices: data.openaiForecastChoices, params: openaiForecastScopeParams}}
+      anthropicScope={{...data.anthropicForecastScope, choices: data.anthropicForecastChoices, params: anthropicForecastScopeParams}}
       cloudflareScope={{...data.cloudflareForecastScope, choices: data.cloudflareForecastChoices,
         params: cloudflareForecastScopeParams, historyHref: data.cloudflareForecastHistoryHref}}
       moonshotScope={{...data.moonshotForecastScope, choices: data.moonshotForecastChoices, params: moonshotForecastScopeParams}}

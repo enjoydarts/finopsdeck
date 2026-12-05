@@ -21,6 +21,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
+import { captureAnthropicForecast } from './anthropic-forecast-samples.ts';
 import { captureOpenAIForecast } from './openai-forecast-samples.ts';
 import { captureOciForecast } from './oci-forecast-samples.ts';
 import { captureMoonshotForecast } from './moonshot-forecast-samples.ts';
@@ -1022,6 +1023,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   const committed = await DB.batch(writes);
   if (committed.at(-1)?.meta.changes) {
     const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
+    if (target.providerId==='anthropic' && !target.cursor && !page.nextCursor && records.length) {
+      await captureAnthropicForecast(DB,job,page,records,captureClock).catch(()=>console.warn('anthropic_forecast_capture_failed'));
+    }
     if (target.providerId==='openai' && page.completedDailyCostWindow) {
       await captureOpenAIForecast(DB,job,page,records,captureClock).catch(()=>console.warn('openai_forecast_capture_failed'));
     }

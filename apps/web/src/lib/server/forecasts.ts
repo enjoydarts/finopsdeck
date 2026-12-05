@@ -9,6 +9,7 @@ import { loadVercelCostForecast, type VercelForecastCoverage } from './vercel-co
 import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecast,
   type UtcForecastSource, type UtcMonthEndBacktest } from './utc-forecast-samples.ts';
 import { openAIForecastScopeKey } from './openai-forecast-samples.ts';
+import { anthropicForecastScopeKey } from './anthropic-forecast-samples.ts';
 
 interface Series {
   connectionId: string;
@@ -122,8 +123,46 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
   return {coverage:{...coverage,unavailableCurrencies},rows};
 }
 
+async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,today:string,connectionId?:string|null) {
+  const coverage:UtcReportedForecastCoverage={state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]};
+  const unavailable=(state:UtcReportedForecastCoverage['state'])=>({coverage:{...coverage,state},backtest:null});
+  if (connectionId===null) return unavailable('no_connection');
+  const read=(start:string,end:string,id?:string)=>loadDailyCostEvidence(db,{
+    provider:'anthropic',start,end,connectionId:id,observedThrough:now.toISOString(),
+    limitReportedAmount:true,includeReportedForecastIdentity:true
+  });
+  const evidence=await read(periodStart,today,connectionId);
+  coverage.connection=evidence.connection;
+  if (evidence.state!=='ready') return unavailable(evidence.state);
+  coverage.expectedThrough=today>periodStart ? today : null;
+  const rows=matureForecastDays(evidence.rows.filter(row=>row.forecastEligible),0);
+  if (evidence.currencies.length && !rows.length) coverage.unavailableCurrencies=evidence.currencies;
+  coverage.state=today===periodStart ? 'waiting_for_period' : rows.length ? 'ready' : 'unavailable';
+  const identity=evidence.reportedForecastIdentity;
+  if (!identity) return {coverage,backtest:null};
+  const saved=await loadUtcForecastSamples(db,evidence.connection.id,now);
+  if (!saved.daily.length && !saved.previous.length) return {coverage,backtest:null};
+  const source='anthropic_organization_analytics';
+  const scope=await anthropicForecastScopeKey(evidence.connection.id,identity.generation);
+  const checkpoint=saved.previous.find(sample=>sample.source===source && sample.currency==='USD' && sample.billingAccountKey===scope);
+  const trainedAt=checkpoint?.trainingObservedAt;
+  if (checkpoint && trainedAt) {
+    const previousStart=checkpoint.date.slice(0,7)+'-01';
+    const prior=await read(previousStart,periodStart,evidence.connection.id).catch(()=>{
+      console.warn('anthropic_forecast_prior_evidence_unavailable');
+      return null;
+    });
+    if (prior?.state==='ready' && prior.reportedForecastIdentity?.generation===identity.generation) {
+      const verified=matureForecastDays(prior.rows.filter(row=>row.forecastEligible && row.observedAt>=trainedAt),0);
+      const score=scoreUtcMonthEndForecast(checkpoint,source,scope,verified);
+      if (score) coverage.lastMonthBacktests=[score];
+    }
+  }
+  return {coverage,backtest:scoreUtcDailyForecasts(saved.daily,source,scope,'USD',rows)};
+}
+
 export interface ForecastOptions {
-  now?: Date; connectionId?: string; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
+  now?: Date; connectionId?: string; anthropicConnectionId?: string|null; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
   moonshotConnectionId?: string|null; githubConnectionId?: string|null; openrouterConnectionId?: string|null; vercelConnectionId?: string|null;
 }
 
@@ -134,7 +173,8 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
   const periodStart = today.slice(0, 7) + '-01';
   const periodEnd = isoDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)));
   const midnight = (date: string) => date + 'T00:00:00.000Z';
-  const connectionFilter = connectionId ? 'AND c.id = ?' : '';
+  const usageConnectionId=connectionId ?? options.anthropicConnectionId;
+  const connectionFilter=usageConnectionId ? 'AND c.id = ?' : usageConnectionId===null ? 'AND 0' : '';
   // Rank the full provider revision stream before checking its provenance.
   // An older complete report cannot fill a day with a newer incompatible report.
   const usage = db.prepare(`
@@ -164,11 +204,12 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
     GROUP BY connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt
     ORDER BY connectionId, metricId, currency, periodStart LIMIT ?`)
     .bind(JSON.stringify(utcDailyVariableCostSources), midnight(periodStart), now.toISOString(),
-      midnight(periodStart), midnight(today), ...(connectionId ? [connectionId] : []), sampleLimit + 1)
+      midnight(periodStart), midnight(today), ...(usageConnectionId ? [usageConnectionId] : []), sampleLimit + 1)
     .all<DailyCost>();
 
-  const [result,oci,openai,cloudflare,moonshot,github,openrouter,vercel] = await Promise.all([
+  const [result,anthropic,oci,openai,cloudflare,moonshot,github,openrouter,vercel] = await Promise.all([
     usage,
+    loadAnthropicAccuracy(db,now,periodStart,today,usageConnectionId),
     loadReportedForecast(db,'oci',now,periodStart,periodEnd,connectionId ?? options.ociConnectionId),
     loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId ?? options.openaiConnectionId),
     loadCloudflareCostForecast(db,now,periodStart,periodEnd,connectionId ?? options.cloudflareConnectionId),
@@ -183,7 +224,7 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
     loadVercelCostForecast(db,now,connectionId ?? options.vercelConnectionId)
   ]);
   const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
-    ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,
+    anthropicCoverage:anthropic.coverage,ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,
     moonshotCoverage:moonshot.coverage,githubCoverage:github.coverage,openrouterCoverage:openrouter.coverage,
     vercelCoverage:vercel.coverage};
   const groups = Map.groupBy(result.results, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
@@ -207,7 +248,8 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
       : calculated;
     report.rows.push({
       connectionId, connectionLabel, providerId, resourceId: 'account', metricId, currency, sourceRef, coverage: 'account',
-      observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection
+      observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection,
+      backtest: providerId==='anthropic' ? (connectionId===anthropic.coverage.connection?.id ? anthropic.backtest : null) : projection.backtest
     });
   }
   report.rows.push(...reportedRows);

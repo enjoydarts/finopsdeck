@@ -84,8 +84,10 @@ function fixture() {
       const statements = reads.slice(before);
       const sampleReads = statements.filter(sql => sql.includes('FROM utc_forecast_samples'));
       assert.equal(sampleReads.length, expectedSampleReads);
-      // Usage, seven provider evidence reads, and two contract lookups.
-      assert.equal(statements.length - sampleReads.length, 10);
+      const anthropicEvidenceReads=statements.filter(sql => sql.includes('INDEXED BY anthropic_forecast_cost_by_day'));
+      assert.equal(anthropicEvidenceReads.length,1);
+      // Usage, seven other provider evidence reads, and two contract lookups.
+      assert.equal(statements.length - sampleReads.length - anthropicEvidenceReads.length,10);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -102,6 +104,7 @@ test('shows original-currency manual renewals even when the month has no eligibl
   assert.deepEqual(await f.load(), {
     periodStart: '2028-02-01', periodEnd: '2028-03-01',
     rows: [], truncated: false, more: false, fixed: { totals: [], truncated: false, more: false },
+    anthropicCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     githubCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
@@ -274,7 +277,7 @@ test('exposes a fixed-cost read limit without withholding the underlying variabl
       (id,contract_id,renewal_on,connection_id,source_record_key,provider_id,charge_key,snapshot,observed_at,linked_at)
     SELECT id,id,'2028-02-02','account',id,'anthropic',id,'{"amount":"10.25","currency":"USD"}','2028-02-02','2028-02-02'
       FROM fixed_contracts;`);
-  const report = await f.load();
+  const report = await f.load(now,1);
   assert.deepEqual(report.rows[0]?.forecast, money('58'));
   assert.deepEqual(report.rows[0]?.fixedCosts, {
     billed: null, scheduled: null, unresolved: null, monthEndTotal: null, scenarioRange: null

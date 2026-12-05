@@ -13,8 +13,8 @@
     params: [string, string][];
   };
 
-  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope, moonshotScope, githubScope,
-    openrouterScope, vercelScope }: {
+  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, anthropicScope, cloudflareScope,
+    moonshotScope, githubScope, openrouterScope, vercelScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -22,6 +22,7 @@
     invalidSelection: boolean;
     scopeParams: [string, string][];
     openaiScope: ScopePicker;
+    anthropicScope: ScopePicker;
     cloudflareScope: ScopePicker & { historyHref: string | null };
     moonshotScope: ScopePicker;
     githubScope: ScopePicker;
@@ -47,6 +48,12 @@
     no_connection: 'forecast.openaiConnectionMissing',
     ambiguous_scope: 'forecast.openaiAmbiguous',
     unavailable: 'forecast.openaiUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
+  const anthropicStates = {
+    no_connection: 'forecast.anthropicConnectionMissing',
+    ambiguous_scope: 'forecast.anthropicAmbiguous',
+    unavailable: 'forecast.anthropicUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
   const cloudflareStates = {
@@ -84,6 +91,7 @@
   const calendarTimeZone = 'UTC';
   let ociCoverage = $derived(report.ociCoverage);
   let openaiCoverage = $derived(report.openaiCoverage);
+  let anthropicCoverage = $derived(report.anthropicCoverage);
   let cloudflareCoverage = $derived(report.cloudflareCoverage);
   let moonshotCoverage = $derived(report.moonshotCoverage);
   let githubCoverage = $derived(report.githubCoverage);
@@ -91,7 +99,7 @@
   let vercelCoverage = $derived(report.vercelCoverage);
   let hasLocalCoverage = $derived(moonshotCoverage.state !== 'no_connection' || vercelCoverage.state !== 'no_connection');
   let showUtcPeriod = $derived(!hasLocalCoverage ||
-    [ociCoverage, openaiCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage]
+    [ociCoverage, openaiCoverage, anthropicCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     report.rows.some(row => !row.reportingPeriod));
   let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
@@ -115,14 +123,15 @@
 
 {#snippet scopePicker(
   parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection' | 'moonshotForecastConnection' |
-    'githubForecastConnection' | 'openrouterForecastConnection' | 'vercelForecastConnection',
+    'githubForecastConnection' | 'openrouterForecastConnection' | 'vercelForecastConnection' | 'anthropicForecastConnection',
   label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection' | 'forecast.moonshotConnection' |
-    'forecast.githubConnection' | 'forecast.openrouterConnection' | 'forecast.vercelConnection',
+    'forecast.githubConnection' | 'forecast.openrouterConnection' | 'forecast.vercelConnection' | 'forecast.anthropicConnection',
   scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     {@const fragment = parameter === 'githubForecastConnection' ? '#github-forecast-scope'
       : parameter === 'openrouterForecastConnection' ? '#openrouter-forecast-scope'
+      : parameter === 'anthropicForecastConnection' ? '#anthropic-forecast-scope'
       : parameter === 'vercelForecastConnection' ? '#vercel-forecast-scope' : '#forecast-title'}
     <form method="GET" action={'/costs' + fragment} class="scope-picker">
       {#each scope.params as field (field)}
@@ -149,14 +158,15 @@
 {/snippet}
 
 <section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
-  data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}
+  data-openai-forecast-state={openaiCoverage.state} data-anthropic-forecast-state={anthropicCoverage.state}
+  data-cloudflare-forecast-state={cloudflareCoverage.state}
   data-moonshot-forecast-state={moonshotCoverage.state} data-github-forecast-state={githubCoverage.state}
   data-openrouter-forecast-state={openrouterCoverage.state} data-vercel-forecast-state={vercelCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
     {#if showUtcPeriod}
       <span><time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
-        {#if hasLocalCoverage || [githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
+        {#if hasLocalCoverage || [anthropicCoverage, githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
           · {calendarTimeZone}
         {/if}
       </span>
@@ -225,6 +235,43 @@
   {/if}
   {#if !openaiScope.invalid}
     <MonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
+  {/if}
+  {#if anthropicCoverage.state !== 'no_connection' || anthropicScope.selected || anthropicScope.invalid}
+    <div id="anthropic-forecast-scope">
+      {@render scopePicker('anthropicForecastConnection', 'forecast.anthropicConnection', anthropicScope)}
+      {#if anthropicScope.invalid}
+        <p class="panel-note" role="status" data-anthropic-forecast-invalid-selection>
+          {t(locale, 'forecast.anthropicInvalidSelection')}
+        </p>
+      {:else if !report.truncated}
+        {#if anthropicCoverage.state !== 'ready' && anthropicCoverage.state !== 'waiting_for_period'}
+          <p class="panel-note" role="status">{t(locale, anthropicStates[anthropicCoverage.state])}</p>
+        {/if}
+        {#if anthropicCoverage.unavailableCurrencies.length}
+          <p class="panel-note" role="status" data-anthropic-unavailable-currencies={anthropicCoverage.unavailableCurrencies.join(',')}>
+            {t(locale, 'forecast.anthropicUnavailableCurrencies')} · {currencyList.format(anthropicCoverage.unavailableCurrencies)}
+          </p>
+        {/if}
+        {#if anthropicCoverage.connection}
+          <p class="panel-note">
+            <a href={'/connections/' + encodeURIComponent(anthropicCoverage.connection.id)}>{anthropicCoverage.connection.label}</a>
+          </p>
+          <p class="panel-note" role={anthropicCoverage.state === 'waiting_for_period' ? 'status' : undefined}>
+            {t(locale, 'forecast.anthropicPolicy')}
+          </p>
+        {/if}
+        {#if anthropicCoverage.expectedThrough}
+          {@const expectedDay = lastIncludedDay(anthropicCoverage.expectedThrough)}
+          <p class="panel-note">{t(locale, 'forecast.anthropicExpectedDay')} ·
+            <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+          </p>
+        {/if}
+      {/if}
+      {#if !anthropicScope.invalid && anthropicCoverage.state !== 'no_connection' && anthropicCoverage.connection &&
+        (!anthropicScope.selected || anthropicScope.selected === anthropicCoverage.connection.id)}
+        <MonthForecastAccuracy {locale} provider="anthropic" backtests={anthropicCoverage.lastMonthBacktests} />
+      {/if}
+    </div>
   {/if}
   {@render scopePicker('cloudflareForecastConnection', 'forecast.cloudflareConnection', cloudflareScope)}
   {#if cloudflareScope.invalid}
@@ -391,6 +438,8 @@
   {:else if !report.rows.length}
     {#if (ociCoverage.state === 'ready' || (ociCoverage.state === 'no_connection' && !selected)) &&
       (openaiCoverage.state === 'ready' || (openaiCoverage.state === 'no_connection' && !openaiScope.selected && !openaiScope.invalid)) &&
+      (anthropicCoverage.state === 'ready' ||
+        (anthropicCoverage.state === 'no_connection' && !anthropicScope.selected && !anthropicScope.invalid)) &&
       (cloudflareCoverage.state === 'ready' ||
         (cloudflareCoverage.state === 'no_connection' && !cloudflareScope.selected && !cloudflareScope.invalid)) &&
       (moonshotCoverage.state === 'ready' ||

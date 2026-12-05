@@ -54,6 +54,7 @@ export interface DashboardForecastReport {
   rows: DashboardForecastRow[];
   truncated: boolean;
   more: boolean;
+  anthropicCoverage: UtcReportedForecastCoverage;
   ociCoverage: UtcReportedForecastCoverage;
   openaiCoverage: UtcReportedForecastCoverage;
   githubCoverage: UtcReportedForecastCoverage;
@@ -180,7 +181,8 @@ export async function loadDashboardForecast(db: D1Database,
     fixedCosts: supportsFixedCosts(row) ? addFixedCosts(row,fixed) : null
   }));
   return {
-    periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
+    periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows,
+    anthropicCoverage:variable.anthropicCoverage,ociCoverage:variable.ociCoverage,
     openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
     moonshotCoverage: variable.moonshotCoverage,githubCoverage: variable.githubCoverage,
     openrouterCoverage: variable.openrouterCoverage,vercelCoverage: variable.vercelCoverage,

@@ -37,6 +37,11 @@ test('the UTC storage migration preserves issued forecasts, cascades and retenti
     (connection_id,forecast_date,currency,source,billing_account_key,captured_at,observed_days,daily_amount,month_end_amount,training_observed_at)
     VALUES ('gh','2028-04-05','USD','openai_organization_cost',?,'2028-04-05T10:00:00.000Z',3,'1','30','2028-04-05T08:00:00.000Z')`).run(payer);
   assert.equal(sql.prepare("SELECT count(*) AS n FROM utc_forecast_samples WHERE connection_id='gh'").get()?.n,1);
+  // The ledger exists in production before 0125 adds a provider-specific date index.
+  sql.exec("CREATE TABLE cost_records(connection_id TEXT,charge_period_start TEXT,source_revision TEXT,observed_at TEXT,metric_id TEXT,scope TEXT,grain TEXT,resource_id TEXT)");
+  const beforeAnthropicMigration=sql.prepare('SELECT * FROM utc_forecast_samples ORDER BY connection_id').all();
+  sql.exec(readFileSync(new URL('0125_anthropic_utc_forecast_samples.sql',directory),'utf8'));
+  assert.deepEqual(sql.prepare('SELECT * FROM utc_forecast_samples ORDER BY connection_id').all(),beforeAnthropicMigration);
   sql.exec("DELETE FROM connections WHERE id='gh'");
   assert.equal(sql.prepare("SELECT count(*) AS n FROM utc_forecast_samples WHERE connection_id='gh'").get()?.n,0);
 });

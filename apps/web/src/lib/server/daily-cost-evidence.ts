@@ -96,9 +96,12 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
   const revisionOrder = provider === 'anthropic'
     ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
   const boundedOci = oci && boundedForecast;
-  const index = openai ? 'cost_records_openai_charge_days' : boundedOci ? 'oci_cost_anomaly_scope_by_day' : 'cost_records_scope';
+  const boundedAnthropic = provider==='anthropic' && boundedForecast;
+  const bounded = openai || boundedOci || boundedAnthropic;
+  const index = openai ? 'cost_records_openai_charge_days' : boundedOci ? 'oci_cost_anomaly_scope_by_day' :
+    boundedAnthropic ? 'anthropic_forecast_cost_by_day' : 'cost_records_scope';
 
-  return `inputs AS ${openai || boundedOci ? 'MATERIALIZED' : ''} (
+  return `inputs AS ${bounded ? 'MATERIALIZED' : ''} (
       SELECT m.rowid AS receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.metric_id,
         m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
       FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
@@ -106,6 +109,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
         AND m.metric_id = ${metric} AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
         ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
         ${boundedOci ? "AND m.metric_id = 'oci.daily_cost'" : ''}
+        ${boundedAnthropic ? "AND m.metric_id = 'anthropic.daily_cost'" : ''}
         AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
         AND m.observed_at BETWEEN ${start} AND ${through}
         ${canonicalTime('m')}
@@ -114,7 +118,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
         AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
         AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
         AND m.charge_period_end <= m.observed_at
-      ${openai || boundedOci ? `LIMIT ${dailyCostReportLimit + 1}` : ''}
+      ${bounded ? `LIMIT ${dailyCostReportLimit + 1}` : ''}
     ), ranked AS (
       SELECT m.receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
         m.source_revision,
@@ -159,7 +163,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       canonicalObservedAt:options.canonicalObservedAt,boundedForecast:includeReportedForecastIdentity,
       exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
-      ${openai || oci && includeReportedForecastIdentity ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
+      ${openai || includeReportedForecastIdentity && (oci || provider==='anthropic') ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
       r.source_record_key AS sourceRecordKey,r.source_revision AS sourceRevision,
       ${includeReportedForecastIdentity ? 'a.generation' : 'NULL'} AS forecastGeneration,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,${amount} AS amount,r.observed_at AS observedAt,
@@ -181,15 +185,18 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const connection = {id:account.connectionId!,label:account.connectionLabel!};
   if (account.inputOverflow || results.length > dailyCostReportLimit) return empty('too_many',connection);
 
+  function canonicalInstant(value:string|null) {
+    return value?.length===24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
+  }
   const byDay = Map.groupBy(results,row => JSON.stringify([row.date,row.currency]));
   const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ||
     openrouter && !isOpenRouterLedgerAmount(row.amount,row.observedAt) ? [] : [{
     date:row.date!,currency:row.currency!,amount:row.amount,projects:JSON.parse(row.rules),sourceRecordKey:row.sourceRecordKey!,
     chargeStart:row.chargeStart!,chargeEnd:row.chargeEnd!,observedAt:row.observedAt!,
-    ...(includeReportedForecastIdentity && row.sourceRevision===null && row.chargeStart===midnight(row.date!) &&
-      Number.isFinite(Date.parse(row.observedAt!)) && new Date(row.observedAt!).toISOString()===row.observedAt &&
+    ...(includeReportedForecastIdentity && row.chargeStart===midnight(row.date!) && canonicalInstant(row.observedAt) &&
       row.sourceRecordKey===JSON.stringify([provider+'.daily_cost','account',row.currency,row.chargeStart,row.chargeEnd]) &&
-      (oci ? /^[a-f0-9]{64}$/.test(row.billingAccountKey ?? '') : openai && row.billingAccountKey===null) &&
+      (provider==='anthropic' ? canonicalInstant(row.sourceRevision) && row.billingAccountKey===null :
+        row.sourceRevision===null && (oci ? /^[a-f0-9]{64}$/.test(row.billingAccountKey ?? '') : openai && row.billingAccountKey===null)) &&
       {forecastEligible:true as const})
   }]);
   if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
