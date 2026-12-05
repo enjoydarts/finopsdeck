@@ -170,14 +170,15 @@ const forecastRowFields = {
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
     description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions.' },
-  reason: choices(...forecast.properties.reason.enum, 'stale_history'),
+  reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
+    description: 'OpenRouter returns adjustments_present with a null forecast when an eligible UTC day has a negative amount.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
   method: choices('utc_daily_usage_run_rate', 'utc_daily_reported_cost_run_rate', 'utc_daily_metered_cost_run_rate', 'shanghai_daily_reported_cost_run_rate'),
   fixedCosts: { ...nullable(object({
     billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
     monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
-  })), description: 'Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub and Moonshot reported cost forecasts keep contract totals separate.' }
+  })), description: 'Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub, Moonshot and OpenRouter reported cost forecasts keep contract totals separate.' }
 };
 const forecastRow = object({...forecastRowFields,reportingPeriod:{...ref('MoonshotForecastPeriod'),
   description:'Present on Moonshot rows. Otherwise the UTC periods in the response metadata apply.'}},Object.keys(forecastRowFields));
@@ -189,6 +190,14 @@ const cloudflareForecastCoverage = object({
   ...reportedForecastCoverage('The previous UTC day becomes expected at 06:00 UTC or earlier when a dated daily receipt is already saved.').properties,
   unavailableCurrencies: { ...array(currency), description: 'Recorded currencies with no eligible daily amount in the mature range.' },
   misalignedCurrencies: { ...array(currency), description: 'Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code.' }
+});
+const openrouterForecastCoverage = object({
+  ...reportedForecastCoverage('The expected range includes every completed UTC date from the first of the month through yesterday.').properties,
+  unavailableCurrencies: { ...array(literal('USD')), maxItems: 1 },
+  missingDates: { ...array(date), maxItems: 30,
+    description: 'Expected UTC dates without a verified matching Activity amount, in ascending order.' },
+  adjustmentDates: { ...array(date), maxItems: 30,
+    description: 'Expected UTC dates with a verified negative Activity amount, in ascending order. Any such date withholds the forecast.' }
 });
 const moonshotForecastPeriod = object({
   timeZone: literal('Asia/Shanghai'),
@@ -601,6 +610,7 @@ const schema = {
   MoonshotForecastCoverage: moonshotForecastCoverage,
   OciForecastCoverage: reportedForecastCoverage('A day matures 48 hours after it ends.'),
   OpenAIForecastCoverage: reportedForecastCoverage('A day matures 24 hours after it ends.'),
+  OpenRouterForecastCoverage: openrouterForecastCoverage,
   CloudflareForecastCoverage: cloudflareForecastCoverage,
   GitHubForecastCoverage:refine(reportedForecastCoverage('The expected range includes every completed UTC date, through yesterday.'), {
     unavailableCurrencies:{...array(literal('USD')),maxItems:1}
@@ -693,12 +703,13 @@ const document = {
       jsonResponse('Manual count and reported per-unit costs.',object({data:ref('BusinessUnitCostReport'),meta:object({asOf:utc})})),[400,404]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current reporting month',
-      'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare and GitHub each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
+      'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
       [...listParams, parameter('SpendForecastConnectionId')],
       jsonResponse('Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month used by other forecasts.', paged(ref('ForecastRow'), {
         ...metadata, periodStart: date, periodEnd: date, truncated: binary, ociCoverage: ref('OciForecastCoverage'),
         openaiCoverage: ref('OpenAIForecastCoverage'), cloudflareCoverage: ref('CloudflareForecastCoverage'),
-        moonshotCoverage: ref('MoonshotForecastCoverage'), githubCoverage:ref('GitHubForecastCoverage')
+        moonshotCoverage: ref('MoonshotForecastCoverage'), githubCoverage:ref('GitHubForecastCoverage'),
+        openrouterCoverage: ref('OpenRouterForecastCoverage')
       })), [400]),
     '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
@@ -745,7 +756,7 @@ const document = {
       ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
       SpendForecastConnectionId: {
         name: 'connectionId', in: 'query', schema: {...text,format:'uuid'},
-        description: 'Filter by connection UUID. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope.'
+        description: 'Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope.'
       },
       ForecastConnectionId: { name: 'connectionId', in: 'query', schema: {...text,format:'uuid'}, description: 'Filter by connection UUID.' },
       From: {

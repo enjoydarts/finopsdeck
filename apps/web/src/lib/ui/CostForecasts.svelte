@@ -11,7 +11,8 @@
     params: [string, string][];
   };
 
-  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope, moonshotScope, githubScope }: {
+  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope, moonshotScope, githubScope,
+    openrouterScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -22,13 +23,15 @@
     cloudflareScope: ScopePicker & { historyHref: string | null };
     moonshotScope: ScopePicker;
     githubScope: ScopePicker;
+    openrouterScope: ScopePicker & { historyHref: string | null };
   } = $props();
 
   const reasonKeys = {
     insufficient_days: 'forecast.insufficient',
     incomplete_history: 'forecast.incomplete',
     mixed_currencies: 'metric.unavailable',
-    stale_history: 'forecast.stale'
+    stale_history: 'forecast.stale',
+    adjustments_present: 'forecast.openrouterAdjustments'
   } as const;
   const ociStates = {
     no_connection: 'forecast.ociConnectionMissing',
@@ -61,6 +64,13 @@
     unavailable: 'forecast.githubUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const openrouterStates = {
+    no_connection: 'forecast.openrouterConnectionMissing',
+    ambiguous_scope: 'forecast.openrouterAmbiguous',
+    waiting_for_period: 'forecast.openrouterWaiting',
+    unavailable: 'forecast.openrouterUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const methodKeys = {
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
@@ -73,14 +83,17 @@
   let cloudflareCoverage = $derived(report.cloudflareCoverage);
   let moonshotCoverage = $derived(report.moonshotCoverage);
   let githubCoverage = $derived(report.githubCoverage);
+  let openrouterCoverage = $derived(report.openrouterCoverage);
   let showUtcPeriod = $derived(moonshotCoverage.state === 'no_connection' ||
-    [ociCoverage, openaiCoverage, cloudflareCoverage, githubCoverage].some(coverage => coverage.state !== 'no_connection') ||
+    [ociCoverage, openaiCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage]
+      .some(coverage => coverage.state !== 'no_connection') ||
     report.rows.some(row => !row.reportingPeriod));
   let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
     !cloudflareCoverage.misalignedCurrencies.includes(currency)));
   let showExpectedDay = $derived(ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length > 0 ||
     report.rows.some(row => row.providerId === 'oci' && row.forecast === null));
   let currencyList = $derived(new Intl.ListFormat(locale));
+  const formattedDates = (dates: string[]) => currencyList.format(dates.map(date => formatCalendarDate(locale, date)));
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: calendarTimeZone }));
   let hasFixedCosts = $derived(report.rows.some(row => row.fixedCosts !== null));
   let hasLocalPeriod = $derived(report.rows.some(row => row.reportingPeriod));
@@ -96,13 +109,14 @@
 
 {#snippet scopePicker(
   parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection' | 'moonshotForecastConnection' |
-    'githubForecastConnection',
+    'githubForecastConnection' | 'openrouterForecastConnection',
   label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection' | 'forecast.moonshotConnection' |
-    'forecast.githubConnection',
+    'forecast.githubConnection' | 'forecast.openrouterConnection',
   scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
-    {@const fragment = parameter === 'githubForecastConnection' ? '#github-forecast-scope' : '#forecast-title'}
+    {@const fragment = parameter === 'githubForecastConnection' ? '#github-forecast-scope'
+      : parameter === 'openrouterForecastConnection' ? '#openrouter-forecast-scope' : '#forecast-title'}
     <form method="GET" action={'/costs' + fragment} class="scope-picker">
       {#each scope.params as field (field)}
         <input type="hidden" name={field[0]} value={field[1]} />
@@ -129,12 +143,15 @@
 
 <section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
   data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}
-  data-moonshot-forecast-state={moonshotCoverage.state} data-github-forecast-state={githubCoverage.state}>
+  data-moonshot-forecast-state={moonshotCoverage.state} data-github-forecast-state={githubCoverage.state}
+  data-openrouter-forecast-state={openrouterCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
     {#if showUtcPeriod}
       <span><time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
-        {#if moonshotCoverage.state !== 'no_connection' || githubCoverage.state !== 'no_connection'} · {calendarTimeZone}{/if}
+        {#if [moonshotCoverage, githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
+          · {calendarTimeZone}
+        {/if}
       </span>
     {/if}
   </header>
@@ -297,6 +314,44 @@
       {/if}
     </div>
   {/if}
+  {#if openrouterCoverage.state !== 'no_connection' || openrouterScope.selected || openrouterScope.invalid}
+    <div id="openrouter-forecast-scope">
+      {@render scopePicker('openrouterForecastConnection', 'forecast.openrouterConnection', openrouterScope)}
+      {#if openrouterScope.invalid}
+        <p class="panel-note" role="status" data-openrouter-forecast-invalid-selection>
+          {t(locale, 'forecast.openrouterInvalidSelection')}
+        </p>
+      {:else if !report.truncated && openrouterCoverage.state !== 'ready' &&
+        (openrouterCoverage.state !== 'unavailable' ||
+          (!openrouterCoverage.missingDates.length && !openrouterCoverage.adjustmentDates.length))}
+        <p class="panel-note" role="status">{t(locale, openrouterStates[openrouterCoverage.state])}</p>
+      {/if}
+      {#if !report.truncated && openrouterCoverage.connection}
+        <p class="panel-note">{t(locale, 'forecast.openrouterPolicy')}</p>
+        {#if openrouterCoverage.expectedThrough}
+          {@const expectedDay = lastIncludedDay(openrouterCoverage.expectedThrough)}
+          <p class="panel-note">{t(locale, 'forecast.openrouterExpectedDay')} ·
+            <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+          </p>
+        {/if}
+        {#if openrouterCoverage.missingDates.length}
+          <p class="panel-note" role="status" data-openrouter-forecast-missing-dates={openrouterCoverage.missingDates.join(',')}>
+            {t(locale, 'forecast.openrouterMissingDays')} · {formattedDates(openrouterCoverage.missingDates)}
+          </p>
+        {/if}
+        {#if openrouterCoverage.adjustmentDates.length}
+          <p class="panel-note" role="status" data-openrouter-forecast-adjustment-dates={openrouterCoverage.adjustmentDates.join(',')}>
+            {t(locale, 'forecast.openrouterAdjustmentDays')} · {formattedDates(openrouterCoverage.adjustmentDates)}
+          </p>
+        {/if}
+        {#if openrouterScope.historyHref}
+          <p class="panel-note">
+            <a href={openrouterScope.historyHref}>{t(locale, 'history.title')} · {openrouterCoverage.connection.label}</a>
+          </p>
+        {/if}
+      {/if}
+    </div>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
@@ -307,7 +362,9 @@
       (moonshotCoverage.state === 'ready' ||
         (moonshotCoverage.state === 'no_connection' && !moonshotScope.selected && !moonshotScope.invalid)) &&
       (githubCoverage.state === 'ready' ||
-        (githubCoverage.state === 'no_connection' && !githubScope.selected && !githubScope.invalid))}
+        (githubCoverage.state === 'no_connection' && !githubScope.selected && !githubScope.invalid)) &&
+      (openrouterCoverage.state === 'ready' ||
+        (openrouterCoverage.state === 'no_connection' && !openrouterScope.selected && !openrouterScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
     {/if}
   {:else}
@@ -332,13 +389,15 @@
             {@const lastDay = lastIncludedDay(row.observedThrough)}
             <tr data-forecast-provider={row.providerId} data-forecast-connection={row.connectionId}
               data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}
+              data-forecast-reason={row.reason}
               data-forecast-period-start={row.reportingPeriod?.periodStart} data-forecast-period-end={row.reportingPeriod?.periodEnd}
               data-forecast-period-time-zone={row.reportingPeriod?.timeZone}>
               <td><a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a></td>
               <td>
                 {providerText(locale, row.providerId, row.metricId)}
                 <span class="table-secondary">{row.currency} ·
-                  {t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate' : methodKeys[row.method])}
+                  {t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate'
+                    : row.providerId === 'openrouter' ? 'forecast.openrouterCreditUsageEstimate' : methodKeys[row.method])}
                 </span>
                 <span class="table-secondary">
                   <a href={row.sourceRef} aria-label={t(locale, 'common.docs') + ' · ' + providerText(locale, row.providerId, 'name')}>
@@ -390,7 +449,7 @@
 </section>
 
 <style>
-  #github-forecast-scope { scroll-margin-block-start: 72px; }
+  #github-forecast-scope, #openrouter-forecast-scope { scroll-margin-block-start: 72px; }
   .scope-picker { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; padding: .8rem 1rem; }
   .scope-picker label { max-inline-size: 100%; }
 </style>

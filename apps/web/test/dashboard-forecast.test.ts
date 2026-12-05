@@ -81,8 +81,8 @@ function fixture() {
     async load(at = now) {
       const before = reads;
       const report = await forecasts.loadDashboardForecast(db, { now:at });
-      // Usage, five provider evidence reads, and two contract lookups.
-      assert.equal(reads - before, 8);
+      // Usage, six provider evidence reads, and two contract lookups.
+      assert.equal(reads - before, 9);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -102,6 +102,8 @@ test('shows original-currency manual renewals even when the month has no eligibl
     ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     githubCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
+    openrouterCoverage: {state:'no_connection',connection:null,expectedThrough:null,
+      unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},
     cloudflareCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],misalignedCurrencies:[]},
     moonshotCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],
       reportingPeriod:{timeZone:'Asia/Shanghai',periodStart:'2028-02-01',periodEnd:'2028-03-01'}}

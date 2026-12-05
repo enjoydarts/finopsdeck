@@ -199,6 +199,18 @@ test('projects eligible usage only and replaces each revised day without assumin
   assert.deepEqual((await load(db, undefined, 'b')).rows.map(r => r.connectionId), ['b']);
 });
 
+test('an OpenRouter evidence read failure leaves the other month-end forecasts usable', async context => {
+  using db = database();
+  context.mock.method(console,'warn',()=>{});
+  for (const day of [1,2,3]) snapshot(db,'a','anthropic.daily_cost',day,'2');
+  db.exec('DROP TABLE openrouter_activity_receipts');
+  const report = await load(db);
+  assert.deepEqual(report.rows.map(({providerId,forecast})=>[providerId,forecast]),
+    [['anthropic',{amount:'58',currency:'USD'}]]);
+  assert.deepEqual(report.openrouterCoverage,{state:'unavailable',connection:null,expectedThrough:null,
+    unavailableCurrencies:[],missingDates:[],adjustmentDates:[]});
+});
+
 test('withholds a forecast if its most recent revision is partial or its daily data is stale', async () => {
   using db = database();
   for (const day of [1, 2, 3]) snapshot(db, 'a', 'anthropic.daily_cost', day, '1');

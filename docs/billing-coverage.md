@@ -134,6 +134,8 @@ Moonshot estimates usage charges for the current Asia/Shanghai month from one sa
 
 GitHub estimates net metered USD for the current UTC month from one verified personal or App organization connection. At least three days and one eligible signed amount for every completed UTC day are required. A recorded zero is eligible and a withdrawn day leaves a gap. The projection uses the selected scope's usage summary receipts. The estimate and its observed-rate scenarios cover metered usage, with invoices and contracts shown separately. [GitHub forecast evidence](audits/github.md#month-end-net-metered-forecast)
 
+OpenRouter estimates current-month USD credit consumption for one saved connection. Every completed UTC day needs a matching Activity receipt and eligible ledger amount. The estimate requires at least three days and stays unavailable for a missing receipt or negative adjustment. Credit purchases and external BYOK spend retain their own accounting scope. [OpenRouter audit](audits/openrouter.md#month-end-credit-consumption)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |

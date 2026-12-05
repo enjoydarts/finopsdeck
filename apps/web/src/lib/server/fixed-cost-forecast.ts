@@ -59,6 +59,7 @@ export interface DashboardForecastReport {
   githubCoverage: ReportedForecastCoverage;
   cloudflareCoverage: CloudflareForecastCoverage;
   moonshotCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['moonshotCoverage'];
+  openrouterCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['openrouterCoverage'];
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -180,6 +181,7 @@ export async function loadDashboardForecast(db: D1Database, { now }: { now: Date
     periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
     openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
     moonshotCoverage: variable.moonshotCoverage,githubCoverage: variable.githubCoverage,
+    openrouterCoverage: variable.openrouterCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

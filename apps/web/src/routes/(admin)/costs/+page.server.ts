@@ -62,7 +62,8 @@ async function loadCloudflarePanel(db: D1Database, params: URLSearchParams, now:
   return {report,date,latestDate,invalid,choices,selected,historyHref};
 }
 
-async function loadOpenRouterPanel(db: D1Database, params: URLSearchParams, now: Date) {
+async function loadOpenRouterPanel(db: D1Database, params: URLSearchParams, now: Date,
+  connections: () => ReturnType<typeof providerConnections>) {
   const intent = params.getAll('openrouterAnomaly');
   if (!intent.includes('1')) return null;
 
@@ -72,7 +73,7 @@ async function loadOpenRouterPanel(db: D1Database, params: URLSearchParams, now:
   const latestDate = openRouterCostAnomalyDate(undefined,now)!;
   const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
   const [accounts,report] = await Promise.all([
-    providerConnections(db,'openrouter'),
+    connections(),
     !invalid && date !== null ? loadOpenRouterCostAnomalies(db,now,{connectionId:selected,date}) : null
   ]);
   const choices = accounts.map(({id,label}) => ({id,label}));
@@ -154,6 +155,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const cloudflareForecastScope = readForecastScope(url.searchParams, 'cloudflareForecastConnection');
   const moonshotForecastScope = readForecastScope(url.searchParams, 'moonshotForecastConnection');
   const githubForecastScope = readForecastScope(url.searchParams, 'githubForecastConnection');
+  const openrouterForecastScope = readForecastScope(url.searchParams, 'openrouterForecastConnection');
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
   const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
@@ -163,6 +165,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const now = new Date();
   let githubAccounts: ReturnType<typeof githubCostComparisonConnections> | undefined;
   const githubComparisonConnections = () => githubAccounts ??= githubCostComparisonConnections(DB,now.toISOString());
+  let openrouterAccounts: ReturnType<typeof providerConnections> | undefined;
+  const openrouterConnections = () => openrouterAccounts ??= providerConnections(DB,'openrouter');
   const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts,
     cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
@@ -173,7 +177,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       openaiConnectionId: openaiForecastScope.invalid ? null : openaiForecastScope.selected,
       cloudflareConnectionId: cloudflareForecastScope.invalid ? null : cloudflareForecastScope.selected,
       moonshotConnectionId: moonshotForecastScope.invalid ? null : moonshotForecastScope.selected,
-      githubConnectionId: githubForecastScope.invalid ? null : githubForecastScope.selected
+      githubConnectionId: githubForecastScope.invalid ? null : githubForecastScope.selected,
+      openrouterConnectionId: openrouterForecastScope.invalid ? null : openrouterForecastScope.selected
     }) : null,
     showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
     showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
@@ -182,7 +187,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       : {items:[],previousKey:null,nextKey:null},
     showCurrent ? loadBalanceForecasts(DB) : null,
     loadCloudflarePanel(DB,url.searchParams,now),
-    loadOpenRouterPanel(DB,url.searchParams,now),
+    loadOpenRouterPanel(DB,url.searchParams,now,openrouterConnections),
     loadMoonshotPanel(DB,url.searchParams,now),
     loadGitHubPanel(DB,url.searchParams,now,githubComparisonConnections)
   ]);
@@ -202,13 +207,17 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const githubState = forecasts?.githubCoverage.state;
   const showGitHubChoices = forecasts && !forecasts.truncated &&
     (githubForecastScope.selected || githubForecastScope.invalid || githubState === 'ambiguous_scope');
-  const [ociAccounts, openaiAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts] = await Promise.all([
+  const openrouterCoverage = forecasts?.openrouterCoverage;
+  const showOpenRouterChoices = forecasts && !forecasts.truncated &&
+    (openrouterForecastScope.selected || openrouterForecastScope.invalid || openrouterCoverage?.state === 'ambiguous_scope');
+  const [ociAccounts, openaiAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts, openrouterForecastAccounts] = await Promise.all([
     showAnomalyChoices || showForecastChoices ? providerConnections(DB,'oci') : [],
     showOpenaiChoices ? providerConnections(DB,'openai') : [],
     showCloudflareChoices ? providerConnections(DB,'cloudflare') : [],
     showMoonshotChoices ? DB.prepare(`SELECT id,label FROM connections WHERE provider_id='moonshot'
       ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit).all<{id:string;label:string}>().then(result => result.results) : [],
-    showGitHubChoices ? githubComparisonConnections().then(({accounts}) => accounts) : []
+    showGitHubChoices ? githubComparisonConnections().then(({accounts}) => accounts) : [],
+    showOpenRouterChoices ? openrouterConnections() : []
   ]);
   const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
@@ -222,6 +231,16 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const githubForecastChoices = eligibleGitHubAccounts.length > 1 || githubForecastScope.invalid ||
     githubState === 'ambiguous_scope' || githubState === 'no_connection'
     ? eligibleGitHubAccounts.map(({id,label}) => ({id,label})) : [];
+  const openrouterForecastChoices = openrouterForecastAccounts.map(({id,label}) => ({id,label}));
+  let openrouterForecastHistoryHref: string | null = null;
+  if (forecasts && !forecasts.truncated && openrouterCoverage?.connection &&
+    openrouterCoverage.missingDates.some(date => historyRange(date,date,'openrouter',now.getTime()))) {
+    const { id } = openrouterCoverage.connection;
+    const account = openrouterForecastAccounts.find(account => account.id === id) ?? await connection(DB,id);
+    if (account && account.status !== 'paused' && (await loadConnectionCapabilities(DB,id))?.historicalUsage !== 'plan_required') {
+      openrouterForecastHistoryHref = '/connections/' + encodeURIComponent(id) + '#history-import-title';
+    }
+  }
   let cloudflareForecastHistoryHref: string | null = null;
   if (forecasts && !forecasts.truncated && cloudflareCoverage?.connection && cloudflareCoverage.expectedThrough &&
     ((cloudflareState === 'unavailable' && !cloudflareCoverage.misalignedCurrencies.length) ||
@@ -242,7 +261,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   return { ...data, rows, filterState, projectCosts, forecasts, forecastConnection, invalidForecastConnection,
     forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices,
     cloudflareForecastScope, cloudflareForecastChoices, cloudflareForecastHistoryHref,
-    moonshotForecastScope, moonshotForecastChoices, githubForecastScope, githubForecastChoices, anomalies, ociAnomalies,
+    moonshotForecastScope, moonshotForecastChoices, githubForecastScope, githubForecastChoices,
+    openrouterForecastScope, openrouterForecastChoices, openrouterForecastHistoryHref, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel };

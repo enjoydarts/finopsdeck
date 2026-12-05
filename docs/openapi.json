@@ -1070,7 +1070,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current reporting month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare and GitHub each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1112,7 +1112,8 @@
                         "openaiCoverage",
                         "cloudflareCoverage",
                         "moonshotCoverage",
-                        "githubCoverage"
+                        "githubCoverage",
+                        "openrouterCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -1157,6 +1158,9 @@
                         },
                         "githubCoverage": {
                           "$ref": "#/components/schemas/GitHubForecastCoverage"
+                        },
+                        "openrouterCoverage": {
+                          "$ref": "#/components/schemas/OpenRouterForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1607,7 +1611,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope."
+        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -5626,8 +5630,10 @@
               "insufficient_days",
               "incomplete_history",
               "mixed_currencies",
-              "stale_history"
-            ]
+              "stale_history",
+              "adjustments_present"
+            ],
+            "description": "OpenRouter returns adjustments_present with a null forecast when an eligible UTC day has a negative amount."
           },
           "observedDays": {
             "type": "integer",
@@ -5787,7 +5793,7 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub and Moonshot reported cost forecasts keep contract totals separate."
+            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub, Moonshot and OpenRouter reported cost forecasts keep contract totals separate."
           },
           "reportingPeriod": {
             "$ref": "#/components/schemas/MoonshotForecastPeriod",
@@ -6023,6 +6029,91 @@
             },
             "maxItems": 512,
             "description": "Recorded currencies with no eligible daily amount in the mature range."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenRouterForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies",
+          "missingDates",
+          "adjustmentDates"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. The expected range includes every completed UTC date from the first of the month through yesterday. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "const": "USD"
+            },
+            "maxItems": 1
+          },
+          "missingDates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "maxItems": 30,
+            "description": "Expected UTC dates without a verified matching Activity amount, in ascending order."
+          },
+          "adjustmentDates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "maxItems": 30,
+            "description": "Expected UTC dates with a verified negative Activity amount, in ascending order. Any such date withholds the forecast."
           }
         },
         "additionalProperties": false

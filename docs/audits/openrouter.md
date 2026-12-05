@@ -13,6 +13,7 @@ Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account
 | Credit spend anomaly incidents | Experimental | Opt-in account monitoring of the previous completed UTC day on one selected connection, with acknowledgment, recovery and optional notification delivery. |
 | Inference-provider and model-version incidents | Experimental | Optional group monitoring reuses the selected connection's matching daily Activity breakdown and shared USD thresholds. Synthetic reports cover the transition and delivery paths. |
 | Monthly budget progress and alerts | Experimental | Saved account Activity credit spend in USD, using the same daily ledger evidence as cost comparison. |
+| Month-end credit consumption forecast | Experimental | One saved connection and USD credit consumption across complete UTC dates. Exact matched Activity receipts support the estimate, scenario range and eligible retrospective error. |
 | History | Experimental | Activity import for a selected date in the latest 30 completed UTC days. |
 | Public catalog price changes | Experimental | On-demand public USD rates for input and output tokens, with the previous observed rates for the same model version where available. |
 | Invoice reconciliation, allowances and native FOCUS | Planned | The collected reports supply neither payable invoice lines nor configured allowance quantities. |
@@ -65,6 +66,12 @@ Each compared day needs the same active receipt, amount and observation time as 
 After the first complete assessment for the current connection credentials, Overview uses one eligible USD credit spend amount per UTC day for the saved connection, from the start of the month through the latest eligible snapshot's Activity date. A corrected historical reading updates the budget amount and difference on the next page load. An empty receipt withholds both values and keeps the rule's limit visible. A later report of zero restores coverage. The cost metric represents Activity `usage`, which measures OpenRouter credits spent.
 
 Normal collection rechecks each day's eligible USD amount in the D1 transaction before saving the assessment and any new threshold alert. The local Worker exercises exact corrections, withholding, explicit-zero restoration and the next normal collection through the history and manual collection routes with synthetic Credits and Activity responses. [Monthly budget Worker integration](../../apps/web/integration/monthly-budget-ledger.test.mjs)
+
+### Month-end credit consumption
+
+In **Costs**, choose an OpenRouter connection when several are saved. The forecast estimates USD credits consumed in the current UTC calendar month through **Overview**, **Costs**, REST and MCP. A complete series needs at least three completed UTC days and one matching Activity receipt and ledger amount per date from the first of the month through yesterday. Amounts, dates and observation times must agree for the selected connection. A later confirmed absence withholds that date. A reported zero supplies a valid day. Missing dates and negative adjustment dates appear separately. Either leaves the projection unavailable.
+
+The estimate applies the observed daily average to the month. The scenario range applies the observed minimum and maximum to the remaining dates. The retrospective one-day error requires the retained evidence for the training dates to have been available before the scored day closed. Activity `usage` measures OpenRouter credits consumed. Credit purchases, external BYOK spend and invoice amounts have their own sources and scope. The forecast reads the corresponding keys for up to 30 completed UTC days from the existing receipt and ledger tables. Provider API calls follow the existing collection schedule. The forecast is Experimental pending comparison with an authorized organization's records. [Official Activity schema](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint) · [Forecast API](../api.md#rest)
 
 ## Credit spend anomaly review
 

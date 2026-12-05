@@ -26,7 +26,8 @@
     insufficient_days: 'forecast.insufficient',
     incomplete_history: 'forecast.incomplete',
     mixed_currencies: 'common.unavailable',
-    stale_history: 'forecast.stale'
+    stale_history: 'forecast.stale',
+    adjustments_present: 'forecast.openrouterAdjustments'
   } as const;
   const ociForecastStates = {
     ambiguous_scope: 'forecast.ociAmbiguous',
@@ -57,6 +58,12 @@
     unavailable: 'forecast.githubUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const openrouterForecastStates = {
+    ambiguous_scope: 'forecast.openrouterAmbiguous',
+    waiting_for_period: 'forecast.openrouterWaiting',
+    unavailable: 'forecast.openrouterUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const forecastMethodKeys = {
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
@@ -84,8 +91,9 @@
   });
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
   let currencyList = $derived(new Intl.ListFormat(locale));
+  const formattedDates = (dates: string[]) => currencyList.format(dates.map(date => formatCalendarDate(locale, date)));
   let showUtcForecastPeriod = $derived(forecast && (forecast.moonshotCoverage.state === 'no_connection' ||
-    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage, forecast.githubCoverage]
+    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage, forecast.githubCoverage, forecast.openrouterCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     forecast.rows.some(row => !row.reportingPeriod)));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
@@ -397,7 +405,8 @@
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
     data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
-    data-moonshot-forecast-state={forecast?.moonshotCoverage.state} data-github-forecast-state={forecast?.githubCoverage.state}>
+    data-moonshot-forecast-state={forecast?.moonshotCoverage.state} data-github-forecast-state={forecast?.githubCoverage.state}
+    data-openrouter-forecast-state={forecast?.openrouterCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -416,6 +425,7 @@
       {@const cloudflareCoverage = forecast.cloudflareCoverage}
       {@const moonshotCoverage = forecast.moonshotCoverage}
       {@const githubCoverage = forecast.githubCoverage}
+      {@const openrouterCoverage = forecast.openrouterCoverage}
       {@const cloudflareUnavailable = cloudflareCoverage.unavailableCurrencies.filter(currency =>
         !cloudflareCoverage.misalignedCurrencies.includes(currency))}
       <div class="month-group">
@@ -554,6 +564,41 @@
             {/if}
           {/if}
         {/if}
+        {#if !forecast.truncated && openrouterCoverage.state !== 'no_connection'}
+          {#if openrouterCoverage.state !== 'ready' &&
+            (openrouterCoverage.state !== 'unavailable' ||
+              (!openrouterCoverage.missingDates.length && !openrouterCoverage.adjustmentDates.length))}
+            <p class="secondary" role="status">{t(locale, openrouterForecastStates[openrouterCoverage.state])}</p>
+          {/if}
+          {#if openrouterCoverage.state === 'ambiguous_scope'}
+            <p class="secondary"><a href="/costs#openrouter-forecast-scope">{t(locale, 'forecast.openrouterConnection')}</a></p>
+          {:else if openrouterCoverage.connection}
+            <p class="secondary">{t(locale, 'forecast.openrouterPolicy')}</p>
+            {#if openrouterCoverage.expectedThrough}
+              {@const expectedDay = inclusiveEnd(openrouterCoverage.expectedThrough)}
+              <p class="secondary">{t(locale, 'forecast.openrouterExpectedDay')} ·
+                <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+              </p>
+            {/if}
+            {#if openrouterCoverage.missingDates.length}
+              <p class="secondary" role="status" data-openrouter-forecast-missing-dates={openrouterCoverage.missingDates.join(',')}>
+                {t(locale, 'forecast.openrouterMissingDays')} · {formattedDates(openrouterCoverage.missingDates)}
+              </p>
+            {/if}
+            {#if openrouterCoverage.adjustmentDates.length}
+              <p class="secondary" role="status" data-openrouter-forecast-adjustment-dates={openrouterCoverage.adjustmentDates.join(',')}>
+                {t(locale, 'forecast.openrouterAdjustmentDays')} · {formattedDates(openrouterCoverage.adjustmentDates)}
+              </p>
+            {/if}
+            {#if openrouterCoverage.state !== 'ready'}
+              <p class="secondary">
+                <a href={'/costs?openrouterForecastConnection=' + encodeURIComponent(openrouterCoverage.connection.id) + '#openrouter-forecast-scope'}>
+                  {t(locale, 'forecast.details')} · {openrouterCoverage.connection.label}
+                </a>
+              </p>
+            {/if}
+          {/if}
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
@@ -561,7 +606,8 @@
             (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection') &&
             (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection') &&
             (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection') &&
-            (githubCoverage.state === 'ready' || githubCoverage.state === 'no_connection')}
+            (githubCoverage.state === 'ready' || githubCoverage.state === 'no_connection') &&
+            (openrouterCoverage.state === 'ready' || openrouterCoverage.state === 'no_connection')}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}
@@ -574,6 +620,7 @@
               {@const combined = row.fixedCosts?.monthEndTotal}
               <li class="month-item" data-forecast-provider={row.providerId} data-forecast-connection={row.connectionId}
                 data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}
+                data-forecast-reason={row.reason}
                 data-forecast-period-start={row.reportingPeriod?.periodStart} data-forecast-period-end={row.reportingPeriod?.periodEnd}
                 data-forecast-period-time-zone={row.reportingPeriod?.timeZone}>
                 <div class="group-heading">
@@ -585,7 +632,8 @@
                 </div>
                 <dl class="fact-grid figures">
                   <div>
-                    <dt>{t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate' : forecastMethodKeys[row.method])}</dt>
+                    <dt>{t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate'
+                      : row.providerId === 'openrouter' ? 'forecast.openrouterCreditUsageEstimate' : forecastMethodKeys[row.method])}</dt>
                     <dd>
                       {row.forecast ? amount(row.forecast.amount, row.forecast.currency) : t(locale, forecastReasons[row.reason])}
                       {#if row.scenarioRange}{@render range(row.scenarioRange)}{/if}
