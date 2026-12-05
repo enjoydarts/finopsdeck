@@ -30,7 +30,8 @@ function database() {
   for (const migration of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0016_quota_windows',
     '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0070_cloudflare_daily_billing_receipts',
     '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts', '0081_cloudflare_billing_receipt_peers',
-    '0083_openrouter_activity_receipts', '0112_cloudflare_workers_allowance_forecasts', '0126_cloudflare_d1_kv_allowance_forecasts']) {
+    '0083_openrouter_activity_receipts', '0112_cloudflare_workers_allowance_forecasts', '0126_cloudflare_d1_kv_allowance_forecasts',
+    '0127_aimlapi_wallet_forecast_receipts']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`, import.meta.url), 'utf8'));
   }
   const queries: { sql: string; count: number }[] = [];

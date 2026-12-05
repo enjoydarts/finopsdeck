@@ -72,6 +72,7 @@ test('AI/ML API binds opaque same-day ledger pages and withholds charges on bad 
  const next='opaque+/=:%',valid=mock({movements:page([entry(),{...entry(null,.2,null),created_at:start}]),charges:(q:URLSearchParams)=>q.get('cursor')===next?page([{...entry(null,.2,null),created_at:start}]):page([entry()],next)})
  const p=await collectAimlapiPage(manifest,creds,now,valid.fetcher,day)
  assert.deepEqual(valid.cursors,[null,next]);assert.equal(value(p,'daily_reported_model_cost')?.value,'0.325')
+ assert.equal(p.aimlapiWalletEvidence,undefined)
  assert.ok(!valid.calls.includes('/v1/billing/balance'))
  for(const bad of [page([{...entry(),direction:'TOPUP'}]),page([{...entry(),type:'REFUND'}]),page([{...entry(),created_at:end}]),
   page([entry(),entry()]),{data:[],pagination:{has_more:false,next_cursor:'extra'}},page([],next),
@@ -115,6 +116,7 @@ test('AI/ML API binds optional management reads to the primary roster, hashes pr
  assert.doesNotMatch(JSON.stringify(first),/CHILD00|TEST1234|discard-key-label/);assert.ok(first.nextCursor)
  const firstCount=f.calls.length,second=await collectAimlapiPage(manifest,all,now,f.fetcher,undefined,undefined,first.nextCursor)
  assert.equal(f.calls.length-firstCount,7);assert.equal(value(second,'daily_key_spend',childScope)?.value,'0.125000001')
+ assert.equal(second.aimlapiWalletEvidence,undefined)
  assert.ok(second.nextCursor);const third=await collectAimlapiPage(manifest,all,now,f.fetcher,undefined,undefined,second.nextCursor)
  assert.equal(third.nextCursor,undefined);assert.equal(new Set(f.prefixes).size,7);assert.equal(f.calls.filter(x=>x==='/v2/billing/detail').length,1)
  await assert.rejects(collectAimlapiPage(manifest,all,now,mock({},names.slice(0,-1)).fetcher,undefined,undefined,first.nextCursor),{code:'unsupported_cursor'})
@@ -141,10 +143,51 @@ test('AI/ML API withholds financially contradictory complete ledgers, and preser
  for(const movements of [page([]),page([entry(null,.05)]),page([{...entry(),amount:{usd:.125,credits:300}}]),page([entry('1',.0625),entry('2',.0625)])]){
   const p=await collectAimlapiPage(manifest,creds,now,mock({movements}).fetcher)
   assert.equal(p.error,'invalid_response');assert.equal(value(p,'daily_reported_model_cost'),undefined)
+  assert.deepEqual(p.aimlapiWalletEvidence,{billingAccountId:'475',observedAt:now,postingDate:day,autoTopUpEnabled:false})
   assert.ok(!p.refreshMetricIds?.includes('aimlapi.daily_reported_model_cost'));assert.ok(value(p,'wallet_balance'))
  }
  const stale=await collectAimlapiPage(manifest,creds,now,mock({charges:page([])}).fetcher,day)
  assert.equal(value(stale,'daily_reported_model_cost'),undefined)
  const independent=await collectAimlapiPage(manifest,creds,now,mock({movements:new Response(null,{status:403})}).fetcher,day)
  assert.equal(value(independent,'daily_reported_model_cost')?.value,'0.125')
+})
+
+test('AI/ML API wallet evidence uses the detailed balance and final charge receipts across UTC midnight',async()=>{
+ const before='2026-12-01T23:59:59.997Z',after='2026-12-02T00:00:00.004Z'
+ const f=mock({detail:{...detail,autotopup_settings:{is_enabled:true}},charges:page([]),movements:page([])})
+ let received=before
+ const fetcher:typeof fetch=async(input,init)=>{
+  if(new URL(String(input)).searchParams.has('direction')){
+   await new Promise<void>(resolve=>setImmediate(resolve))
+   received=after
+  }
+  return f.fetcher(input,init)
+ }
+ const p=await collectAimlapiPage(manifest,creds,now,fetcher,undefined,()=>received)
+ assert.equal(f.calls.length,5)
+ assert.deepEqual(p.aimlapiWalletEvidence,{billingAccountId:'475',observedAt:before,postingDate:day,debitObservedAt:after,autoTopUpEnabled:true})
+ const balance=value(p,'wallet_balance')!,debit=value(p,'daily_reported_model_cost')!
+ assert.equal(balance.observedAt,p.aimlapiWalletEvidence.observedAt)
+ assert.equal(debit.observedAt,p.aimlapiWalletEvidence.debitObservedAt)
+ assert.equal(debit.costEvidence?.billingAccountId,p.aimlapiWalletEvidence.billingAccountId)
+ assert.equal(debit.value,'0')
+})
+
+test('AI/ML API wallet evidence requires numeric detail identity and uses only validated auto top-up settings',async()=>{
+ for(const bad of [new Response(null,{status:403}),{...detail,user_id:'475'},{...detail,user_id:0}]){
+  const f=mock({detail:bad}),p=await collectAimlapiPage(manifest,creds,now,f.fetcher)
+  assert.equal(value(p,'wallet_balance')?.value,'15')
+  assert.equal(p.aimlapiWalletEvidence,undefined)
+ }
+ for(const bad of [undefined,{is_enabled:'false'},{is_enabled:true,amount:5,currency:'EUR'}]){
+  const f=mock({detail:{...detail,current_balance:-1,autotopup_settings:bad}}),p=await collectAimlapiPage(manifest,creds,now,f.fetcher)
+  assert.equal(value(p,'wallet_balance')?.value,'-1')
+  assert.equal(value(p,'auto_topup_enabled'),undefined)
+  assert.deepEqual(p.aimlapiWalletEvidence,{billingAccountId:'475',observedAt:now,postingDate:day,debitObservedAt:now})
+ }
+ const f=mock({charges:new Response(null,{status:403})}),p=await collectAimlapiPage(manifest,creds,now,f.fetcher)
+ assert.deepEqual(p.aimlapiWalletEvidence,{billingAccountId:'475',observedAt:now,postingDate:day,autoTopUpEnabled:false})
+ const early=day+'T23:59:59.999Z',premature=await collectAimlapiPage(manifest,creds,now,mock().fetcher,undefined,()=>early)
+ assert.deepEqual(await mapCostRecords('aimlapi','fixture',premature.observations),[])
+ assert.deepEqual(premature.aimlapiWalletEvidence,{billingAccountId:'475',observedAt:early,postingDate:day,autoTopUpEnabled:false})
 })

@@ -14,6 +14,19 @@ function failure(cause:unknown){return cause instanceof ProviderError?cause:new 
 const managedBatch=6
 type Options=Pick<Endpoint,'aimlapiScope'|'aimlapiDate'|'aimlapiKeyPrefix'|'aimlapiLedger'>
 
+function walletEvidence(billingAccountId:string|undefined,postingDate:string,points:CollectionPage['observations']):CollectionPage['aimlapiWalletEvidence']{
+ if(!billingAccountId)return
+ const accountPoint=(metric:string)=>points.find(p=>p.metricId==='aimlapi.'+metric&&p.resourceId==='account'&&
+  p.coverage==='account'&&p.source==='api'&&p.quality==='actual'&&p.completeness==='complete')
+ const balance=accountPoint('wallet_balance')
+ if(balance?.currency!=='USD')return
+ const debit=accountPoint('daily_reported_model_cost'),setting=accountPoint('auto_topup_enabled')
+ return {billingAccountId,observedAt:balance.observedAt,postingDate,
+  ...(debit?.costEvidence?.billingAccountId===billingAccountId&&debit.currency==='USD'&&debit.reportedDate===postingDate&&
+   debit.periodEnd&&debit.periodEnd<=debit.observedAt?{debitObservedAt:debit.observedAt}:{}),
+  ...(setting?{autoTopUpEnabled:setting.value==='1'}:{})}
+}
+
 export async function collectAimlapiPage(manifest:Manifest,credentials:Record<string,string>,asOf:string,fetcher:typeof fetch=fetch,
  date?:string,receivedAt?:()=>string,cursor?:string):Promise<CollectionPage>{
  validateCredentials(manifest,credentials)
@@ -25,7 +38,7 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
  const http=(path:string,options:Options={})=>createProviderHttp(manifest,{path,auth:'aimlapi-report-read',...options},credentials,fetcher,undefined,now)
  const clock=()=>receivedAt?instant(receivedAt(),true):now
  const tasks:Promise<Read>[]=[],resources:NonNullable<CollectionPage['resources']>[number][]=[]
- let nextCursor:string|undefined,completedInventory=false
+ let nextCursor:string|undefined,completedInventory=false,walletAccountId:string|undefined
  const add=(source:string,task:()=>Promise<RawMetric[]>,keys?:readonly string[],refresh?:ResourceMetricRefresh[])=>{
   tasks.push((async():Promise<Read>=>{
    try{return {source,points:await task(),at:clock(),keys,refresh}}
@@ -44,7 +57,11 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
   const info=http('/v2/billing/detail').get().then(detail)
   if(!history){
    add(sources.wallet,async()=>{
-    try{return (await info).balance}
+    try{
+     const detailed=await info
+     walletAccountId=detailed.id
+     return detailed.balance
+    }
     catch{return wallet(await http('/v2/billing').get())}
    },['wallet_balance'])
    add(sources.settings,async()=>settings((await info).settings),settingsKeys)
@@ -104,7 +121,9 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
  const reported=[...statuses.values()]
  if(error&&results.every(r=>r.error))throw new ProviderError(error.code,retryAt,error.httpStatus,reported)
  const ok=results.filter(r=>!r.error)
- return {sources:reported,observations:ok.flatMap(r=>r.points.length?observations({manifest,resourceId:'account',asOf:r.at},r.points):[]),
+ const points=ok.flatMap(r=>r.points.length?observations({manifest,resourceId:'account',asOf:r.at},r.points):[])
+ const evidence=walletEvidence(walletAccountId,day,points)
+ return {sources:reported,observations:points,...(evidence?{aimlapiWalletEvidence:evidence}:{}),
   ...(!history?{refreshMetricIds:ok.flatMap(r=>full(r.keys??[])),refreshResourceMetrics:ok.flatMap(r=>r.refresh??[])}:{}),
   ...(resources.length?{resources}:{}),...(completedInventory?{completedResourcePrefixes:['key/']}:{}),
   ...(error?{error:error.code}:{}),...(retryAt?{retryAt}:{}),...(nextCursor?{nextCursor}:{})}

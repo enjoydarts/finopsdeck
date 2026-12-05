@@ -14,6 +14,7 @@
   let allowances = $derived(resourceOutlook.allowances);
   let freeQuotas = $derived(resourceOutlook.freeQuotas);
   const balanceDescriptions = [
+    ['aimlapi', 'forecast.aimlapiBalanceDescription'],
     ['matmul_cloud', 'forecast.balanceDescription'],
     ['moonshot', 'forecast.moonshotBalanceDescription'],
     ['openrouter', 'forecast.openrouterBalanceDescription']
@@ -129,6 +130,11 @@
                   </dd>
                 </div>
               </dl>
+              {#if typeof row.autoTopUpEnabled === 'boolean'}
+                <p class="table-secondary">
+                  {t(locale, row.autoTopUpEnabled ? 'forecast.aimlapiAutoTopUpEnabled' : 'forecast.aimlapiAutoTopUpDisabled')}
+                </p>
+              {/if}
               {#if row.observedAt}
                 <p class="table-secondary">{t(locale, 'metric.observed')} · {@render instant(row.observedAt)}</p>
               {/if}

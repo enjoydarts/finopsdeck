@@ -327,21 +327,29 @@ const allowanceForecastRow = object({
   ...allowanceForecastFields,
   usageThrough:{...utc,description:'Exclusive end of covered Cloudflare usage when known.'}
 }, Object.keys(allowanceForecastFields));
+const balanceForecastFields = {
+  ...resourceForecastRow,
+  providerId:choices('matmul_cloud','moonshot','openrouter','aimlapi'), resourceId:literal('account'),
+  metricId:choices('matmul_cloud.credit_balance','moonshot.admin_available_balance','openrouter.remaining_credits','aimlapi.wallet_balance'),
+  currency:choices('USD','CNY'),
+  method:choices('posted_usage_no_funding','daily_bill_usage_no_funding','daily_credit_usage_no_funding'),
+  reason:choices(...balanceForecastReasons), balance:nullable(ref('Money')), observedAt:nullable(utc),
+  sampleTimeZone:{...choices('UTC','Asia/Shanghai'),description:'Provider time zone for the sample and backtest dates.'},
+  sampleStart:{...nullable(date),description:'Inclusive sample date in sampleTimeZone.'},
+  sampleEnd:{...nullable(date),description:'Exclusive sample date in sampleTimeZone.'},
+  averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
+  backtest:nullable(object({date,absoluteError:ref('Money')}))
+};
 const balanceForecastRow = {
   ...object({
-    ...resourceForecastRow,
-    providerId:choices('matmul_cloud','moonshot','openrouter'), resourceId:literal('account'),
-    metricId:choices('matmul_cloud.credit_balance','moonshot.admin_available_balance','openrouter.remaining_credits'),
-    currency:choices('USD','CNY'),
-    method:choices('posted_usage_no_funding','daily_bill_usage_no_funding','daily_credit_usage_no_funding'),
-    reason:choices(...balanceForecastReasons), balance:nullable(ref('Money')), observedAt:nullable(utc),
-    sampleTimeZone:{...choices('UTC','Asia/Shanghai'),description:'Provider time zone for the sample and backtest dates.'},
-    sampleStart:{...nullable(date),description:'Inclusive sample date in sampleTimeZone.'},
-    sampleEnd:{...nullable(date),description:'Exclusive sample date in sampleTimeZone.'},
-    averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
-    backtest:nullable(object({date,absoluteError:ref('Money')}))
-  }),
+    ...balanceForecastFields,
+    autoTopUpEnabled:{...binary,description:'AI/ML API automatic top-up setting from the same detailed wallet snapshot when reported.'}
+  },Object.keys(balanceForecastFields)),
   oneOf:[
+    { properties:{
+      providerId:literal('aimlapi'),metricId:literal('aimlapi.wallet_balance'),currency:literal('USD'),
+      method:literal('posted_usage_no_funding'),sampleTimeZone:literal('UTC')
+    } },
     { properties:{
       providerId:literal('matmul_cloud'), metricId:literal('matmul_cloud.credit_balance'), currency:literal('USD'),
       method:literal('posted_usage_no_funding'), sampleTimeZone:literal('UTC')
@@ -818,7 +826,7 @@ const document = {
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
       'Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Workers Standard requests and CPU milliseconds, D1 rows, and KV operations in a verified Cloudflare Workers Paid cycle. Closed usage coverage and separate published-rate USD overage estimates are returned when supported.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
-      'Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.', 'BalanceForecastRow'),
+      'Forecasts depletion from saved balances and seven consecutive usage debit days. AI/ML API uses the detailed account USD wallet with verified closed UTC model charges and reports automatic top-up when known. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',
       'Open events precede resolved events. Threshold alerts carry measurement details and a reporting or reset window.', ref('Alert')),
     '/api/v1/health': operation('getHealth', 'Get collection diagnostics',

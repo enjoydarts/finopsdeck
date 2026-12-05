@@ -140,6 +140,14 @@ export interface CloudflareWorkersAllowanceForecastEvidence {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Account and receipts from an initial AI/ML API detailed-wallet snapshot and its requested closed UTC posting day. */
+  readonly aimlapiWalletEvidence?: {
+    readonly billingAccountId: string
+    readonly observedAt: string
+    readonly postingDate: string
+    readonly debitObservedAt?: string
+    readonly autoTopUpEnabled?: boolean
+  }
   /** Verified Workers Paid consumption series accompanying current-period quota observations in this snapshot. */
   readonly cloudflareWorkersAllowanceForecast?: readonly CloudflareWorkersAllowanceForecastEvidence[]
   /** Receipt of the subscription confirmation or ineligibility used to refresh Workers Paid allowance metrics. */

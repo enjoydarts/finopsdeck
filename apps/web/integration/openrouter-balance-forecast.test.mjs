@@ -234,7 +234,7 @@ test('OpenRouter collection powers the conditional wallet projection in Costs, O
       ...authorizedReads(['2026-03-01', '2026-03-01']), '/api/v1/credits'
     ]);
     const { tools } = await mcp('tools/list', {});
-    assert.match(tools.find(tool => tool.name === 'get_balance_forecasts')?.description ?? '', /MatMul Cloud, Moonshot and OpenRouter/);
+    assert.match(tools.find(tool => tool.name === 'get_balance_forecasts')?.description ?? '', /MatMul Cloud, Moonshot, OpenRouter and AI\/ML API/);
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

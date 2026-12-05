@@ -19,9 +19,10 @@ const metric = 'matmul_cloud.daily_posted_usage_cost';
 function database() {
   const db = new DatabaseSync(':memory:');
   for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates',
-    '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts']) {
+    '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts', '0127_aimlapi_wallet_forecast_receipts']) {
     db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
+  db.limits.exprDepth = 100;
   return db;
 }
 
@@ -62,6 +63,135 @@ async function load(db: DatabaseSync, now = observedAt, connectionId?: string) {
   try { return await loadBalanceForecasts(adapter(db), { now: new Date(now), connectionId }); }
   finally { db.exec('PRAGMA query_only=OFF'); }
 }
+
+const aimlapiDebitAt = '2026-12-02T12:00:04.000Z';
+const aimlapiCollectedAt = '2026-12-02T12:01:00.000Z';
+const aimlapiFinishedAt = '2026-12-02T12:02:00.000Z';
+const aimlapiRef = 'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions';
+
+async function aimlapiWallet(db: DatabaseSync, id = 'ai', payer = '42', receivedAt = observedAt) {
+  const sources = ['aimlapi-wallet','aimlapi-model-charges'].map(id => ({ id, status: 'available' }));
+  db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token,last_collected_at,collection_sources)
+    VALUES (?,'aimlapi',?,'connected','2026-01-01',0,'test',?,?)`).run(id, id, aimlapiFinishedAt, JSON.stringify(sources));
+  db.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at) VALUES (?,'account','aimlapi.wallet_balance','balance',
+    '7.00000000000000000007','money','USD','api','actual','account','complete',?)`).run(id,receivedAt);
+  db.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,
+    collected_at,posting_date,debit_observed_at,auto_top_up_enabled) VALUES (?,0,?,?,?,?,?,1)`)
+    .run(id,await accountKey('aimlapi',payer),receivedAt,aimlapiCollectedAt,date(-1),aimlapiDebitAt);
+}
+
+async function aimlapiDay(db: DatabaseSync, offset: number, id = 'ai', payer = '42', value = '1.00000000000000000001',
+  receivedAt = offset === -1 ? aimlapiDebitAt : date(offset + 1) + 'T00:00:00.000Z') {
+  const records = await mapCostRecords('aimlapi',id,[{resourceId:'account',metricId:'aimlapi.daily_reported_model_cost',
+    kind:'cost',unit:'money',currency:'USD',source:'api',quality:'actual',coverage:'account',completeness:'complete',
+    value,observedAt:receivedAt,reportedDate:date(offset),periodStart:date(offset)+'T00:00:00.000Z',
+    periodEnd:date(offset+1)+'T00:00:00.000Z',costEvidence:{billingAccountId:payer}}]);
+  assert.equal(records.length,1);
+  for (const statement of costRecordWrites(adapter(db),{ connectionId:id,leaseToken:'test',generation:0 },records)) await statement.run();
+}
+
+test('AI/ML API uses exact closed-day USD charges and timestamps independent of management key completion', async () => {
+  using db = database();
+  await aimlapiWallet(db);
+  for (let offset=-9; offset<0; offset++) await aimlapiDay(db,offset);
+  const [row] = (await load(db,aimlapiFinishedAt)).rows;
+  assert.deepEqual(row,{
+    connectionId:'ai', connectionLabel:'ai', providerId:'aimlapi', resourceId:'account', metricId:'aimlapi.wallet_balance',
+    currency:'USD',sourceRef:aimlapiRef,method:'posted_usage_no_funding',autoTopUpEnabled:true,
+    balance:money('7.00000000000000000007'),observedAt,sampleStart:'2026-11-25',sampleEnd:'2026-12-02',sampleTimeZone:'UTC',
+    observedDays:7,reason:'projected',averageDailyDebit:money('1.00000000000000000001'),exhaustionAt:'2026-12-09T12:00:00.000Z',
+    scenarioRange:{earliestAt:'2026-12-09T12:00:00.000Z',latestAt:'2026-12-09T12:00:00.000Z'},
+    backtest:{date:'2026-12-01',absoluteError:money('0')}
+  });
+  db.prepare('UPDATE aimlapi_wallet_forecast_receipts SET auto_top_up_enabled=0').run();
+  assert.equal((await load(db,aimlapiFinishedAt)).rows[0]?.autoTopUpEnabled,false);
+  db.prepare('UPDATE aimlapi_wallet_forecast_receipts SET auto_top_up_enabled=NULL').run();
+  assert.equal('autoTopUpEnabled' in (await load(db,aimlapiFinishedAt)).rows[0]!,false);
+  // The last attempt can start after the detail read when it finishes a management-key continuation.
+  db.prepare("UPDATE connections SET status='partial',last_attempt_at=?").run(Date.parse(aimlapiCollectedAt)+1);
+  db.prepare("UPDATE cost_records SET observed_at='2026-12-02T12:00:03.000Z' WHERE reported_date=?").run(date(-3));
+  assert.equal((await load(db,aimlapiFinishedAt)).rows[0]?.reason,'projected');
+});
+
+test('AI/ML API withholds incomplete, mixed, superseded or stale wallet evidence', async () => {
+  using db = database();
+  await aimlapiWallet(db);
+  for (let offset=-7; offset<0; offset++) await aimlapiDay(db,offset);
+  for (const [sql,reason] of [
+    ["UPDATE cost_records SET reported_cost='0'",'no_drain'],
+    ["UPDATE metric_current SET value='-0.00000001'",'nonpositive_balance'],
+    ["UPDATE metric_current SET observed_at='2026-12-02T12:00:01.000Z'",'missing_balance'],
+    ["UPDATE metric_current SET value=CAST('1' AS BLOB)",'missing_balance'],
+    ["UPDATE metric_current SET currency='EUR'",'missing_balance'],
+    ["UPDATE connections SET status='partial',last_attempt_at=1796212920001",'connection_unavailable'],
+    ["UPDATE connections SET collection_sources=json_set(collection_sources,'$[0].status','unavailable')",'connection_unavailable'],
+    ["UPDATE connections SET collection_sources=json_set(collection_sources,'$[0].error','permission_required')",'connection_unavailable'],
+    ["UPDATE connections SET collection_sources=json_set(collection_sources,'$[1].status','unavailable')",'incomplete_history'],
+    ["UPDATE connections SET last_collected_at='2026-12-02T12:00:01.000Z'",'stale_balance'],
+    ["UPDATE aimlapi_wallet_forecast_receipts SET posting_date='2026-11-30'",'incomplete_history'],
+    ["UPDATE aimlapi_wallet_forecast_receipts SET debit_observed_at=NULL",'incomplete_history'],
+    ["UPDATE cost_records SET observed_at='2026-12-02T12:00:05.000Z' WHERE reported_date='2026-12-01'",'incomplete_history'],
+    ["UPDATE cost_records SET observed_at='2026-12-02T12:00:05.000Z' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET reported_cost=CAST('1' AS BLOB) WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET billing_currency='EUR' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET billing_account_key='other' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET mapping_version='aimlapi/1' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET resource_id='key/123' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET source_ref='other' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET billed_cost='2' WHERE reported_date='2026-11-28'",'incomplete_history'],
+    ["UPDATE cost_records SET charge_period_end='2026-11-29T01:00:00.000Z' WHERE reported_date='2026-11-28'",'incomplete_history']
+  ] as const) {
+    db.exec('SAVEPOINT changed');
+    db.exec(sql);
+    const [row] = (await load(db,aimlapiFinishedAt)).rows;
+    assert.equal(row?.reason,reason,sql);
+    assert.equal(row.exhaustionAt,null,sql);
+    db.exec('ROLLBACK TO changed; RELEASE changed');
+  }
+  assert.equal((await load(db,'2026-12-02T13:59:59.999Z')).rows[0]?.reason,'projected');
+  assert.equal((await load(db,'2026-12-02T14:00:00.000Z')).rows[0]?.reason,'stale_balance');
+  db.exec("UPDATE metric_current SET observed_at='2026-12-02T23:59:30.000Z'; UPDATE aimlapi_wallet_forecast_receipts SET observed_at='2026-12-02T23:59:30.000Z',collected_at='2026-12-02T23:59:40.000Z'; UPDATE connections SET last_collected_at='2026-12-02T23:59:40.000Z'");
+  assert.equal((await load(db,'2026-12-03T00:00:00.000Z')).rows[0]?.reason,'stale_balance');
+  db.exec("UPDATE connections SET generation=1");
+  assert.deepEqual((await load(db,aimlapiFinishedAt)).rows,[]);
+});
+
+test('AI/ML API ranks wallets within the selection and never borrows a missing or contradicted day', async () => {
+  using db = database();
+  await aimlapiWallet(db,'a');
+  await aimlapiWallet(db,'b','42','2026-12-02T12:00:01.000Z');
+  await aimlapiWallet(db,'c','87');
+  for (let offset=-7; offset<0; offset++) await aimlapiDay(db,offset,'a');
+  const all = await load(db,aimlapiFinishedAt);
+  assert.deepEqual(all.rows.map(row=>[row.connectionId,row.observedDays]),[['b',0],['c',0]]);
+  const selected = () => load(db,aimlapiFinishedAt,'a');
+  assert.equal((await selected()).rows[0]?.reason,'projected');
+  const preview = await loadBalanceForecasts(adapter(db),{now:new Date(aimlapiFinishedAt),preview:{connectionIds:['a'],limit:1}});
+  assert.deepEqual(preview.rows.map(row=>row.connectionId),['a']);
+  await aimlapiDay(db,-4,'b','42','2','2026-12-02T12:01:01.000Z');
+  assert.equal((await selected()).rows[0]?.observedDays,6);
+  await aimlapiDay(db,-4,'b','42','1.00000000000000000001','2026-12-02T12:01:02.000Z');
+  assert.equal((await selected()).rows[0]?.reason,'projected');
+  db.exec("UPDATE aimlapi_wallet_forecast_receipts SET observed_at='2026-12-02T12:00:00.000Z' WHERE connection_id='b'");
+  assert.deepEqual((await load(db,aimlapiFinishedAt)).rows.map(row=>row.connectionId),['a','c']);
+});
+
+test('AI/ML API chooses a published, available wallet even when a duplicate has a later receipt', async () => {
+  using db = database();
+  await aimlapiWallet(db,'active');
+  await aimlapiWallet(db,'later','42','2026-12-02T12:00:01.000Z');
+  const ids = async () => (await load(db,aimlapiFinishedAt)).rows.map(row=>row.connectionId);
+  assert.deepEqual(await ids(),['later']);
+  db.exec(`UPDATE aimlapi_wallet_forecast_receipts SET collected_at='2026-12-02T12:02:01.000Z' WHERE connection_id='later'`);
+  assert.deepEqual(await ids(),['active']);
+  assert.deepEqual((await load(db,aimlapiFinishedAt,'later')).rows,[]);
+  db.exec(`UPDATE aimlapi_wallet_forecast_receipts SET collected_at='2026-12-02T12:01:00.000Z' WHERE connection_id='later';
+    UPDATE connections SET status='partial',collection_sources=json_set(collection_sources,'$[0].status','unavailable')
+    WHERE id='later'`);
+  assert.deepEqual(await ids(),['active']);
+  assert.equal((await load(db,aimlapiFinishedAt,'later')).rows[0]?.reason,'connection_unavailable');
+});
 
 function openRouterWallet(db: DatabaseSync, id = 'router', amounts = ['7.00000000000000000007', '17.00000000000000000007', '10']) {
   const diagnostics = JSON.stringify(['credits', 'activity'].map(id => ({ id, status: 'available' })));

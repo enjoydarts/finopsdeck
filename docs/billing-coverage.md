@@ -166,6 +166,8 @@ Costs displays one-day error for predictions captured during regular collection.
 
 For Cloudflare Workers Paid, Usage and Overview show operation allowance estimates for D1 rows and KV key reads, writes, deletes and list requests. The subscription renewal date limits the estimate. Verified USD metering supports separate published-rate overage estimates per meter, including fractional cents. [D1 and KV billing and forecasts](audits/cloudflare.md#d1-and-kv-billing-meters-and-operation-allowances)
 
+AI/ML API uses a verified detailed USD wallet and seven closed UTC days of posted model charges for its conditional depletion estimate. Costs and Overview show the setting for automatic top-up when the wallet reports it. Funding and other balance movements have their own evidence, and the projection assumes they do not recur. [AI/ML API forecast evidence](audits/aimlapi.md#wallet-depletion-forecast)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |

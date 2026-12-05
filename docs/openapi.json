@@ -1310,7 +1310,7 @@
       "get": {
         "operationId": "getBalanceForecasts",
         "summary": "Get wallet depletion forecasts",
-        "description": "Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.",
+        "description": "Forecasts depletion from saved balances and seven consecutive usage debit days. AI/ML API uses the detailed account USD wallet with verified closed UTC model charges and reports automatic top-up when known. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ForecastConnectionId"
@@ -7296,7 +7296,8 @@
             "enum": [
               "matmul_cloud.credit_balance",
               "moonshot.admin_available_balance",
-              "openrouter.remaining_credits"
+              "openrouter.remaining_credits",
+              "aimlapi.wallet_balance"
             ]
           },
           "sourceRef": {
@@ -7352,7 +7353,8 @@
             "enum": [
               "matmul_cloud",
               "moonshot",
-              "openrouter"
+              "openrouter",
+              "aimlapi"
             ]
           },
           "resourceId": {
@@ -7486,10 +7488,33 @@
                 "type": "null"
               }
             ]
+          },
+          "autoTopUpEnabled": {
+            "type": "boolean",
+            "description": "AI/ML API automatic top-up setting from the same detailed wallet snapshot when reported."
           }
         },
         "additionalProperties": false,
         "oneOf": [
+          {
+            "properties": {
+              "providerId": {
+                "const": "aimlapi"
+              },
+              "metricId": {
+                "const": "aimlapi.wallet_balance"
+              },
+              "currency": {
+                "const": "USD"
+              },
+              "method": {
+                "const": "posted_usage_no_funding"
+              },
+              "sampleTimeZone": {
+                "const": "UTC"
+              }
+            }
+          },
           {
             "properties": {
               "providerId": {

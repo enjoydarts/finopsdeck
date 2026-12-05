@@ -20,6 +20,7 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
+import { aimlapiWalletForecastWrites } from './aimlapi-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { captureAnthropicForecast } from './anthropic-forecast-samples.ts';
 import { captureOpenAIForecast } from './openai-forecast-samples.ts';
@@ -856,6 +857,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
+    ...(target.providerId==='aimlapi' && !target.cursor ? await aimlapiWalletForecastWrites(DB,job,page,records) : []),
     ...(openai ? [
       ...openaiCostAbsenceWrites(DB,job,page,records,job.observedAt),
       ...openAICostAnomalyPendingWrites(DB,job,page,records,job.observedAt)

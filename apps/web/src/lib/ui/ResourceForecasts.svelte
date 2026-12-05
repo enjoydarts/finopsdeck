@@ -21,6 +21,7 @@
     no_drain: 'forecast.noRecentUsage', beyond_horizon: 'forecast.beyondHorizon'
   } as const;
   const balanceDescriptions = [
+    ['aimlapi', 'forecast.aimlapiBalanceDescription'],
     ['matmul_cloud', 'forecast.balanceDescription'],
     ['moonshot', 'forecast.moonshotBalanceDescription'],
     ['openrouter', 'forecast.openrouterBalanceDescription']
@@ -54,7 +55,7 @@
     {:else}
       {#each descriptions as [providerId, message] (providerId)}
         <p class="panel-note">
-          {#if descriptions.length > 1}{providerName(locale, providerId)} · {/if}{t(locale, message)}
+          {#if descriptions.length > 1 || providerId === 'aimlapi'}{providerName(locale, providerId)} · {/if}{t(locale, message)}
         </p>
       {/each}
     {/if}
@@ -95,6 +96,11 @@
                     {/if}
                   {:else if row.balance}
                     <span class="table-secondary">{money(row.balance)}</span>
+                  {/if}
+                  {#if 'autoTopUpEnabled' in row && typeof row.autoTopUpEnabled === 'boolean'}
+                    <span class="table-secondary">
+                      {t(locale, row.autoTopUpEnabled ? 'forecast.aimlapiAutoTopUpEnabled' : 'forecast.aimlapiAutoTopUpDisabled')}
+                    </span>
                   {/if}
                   {#if row.observedAt}
                     <span class="table-secondary">{t(locale,'metric.observed')} · {@render instant(row.observedAt)}</span>
