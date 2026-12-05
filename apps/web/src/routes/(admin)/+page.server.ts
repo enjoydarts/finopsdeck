@@ -2,6 +2,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { countLiveConnections, dashboard } from '$lib/server/data';
 import { addDisplayConversions } from '$lib/server/fx';
 import { loadDashboardForecast } from '$lib/server/fixed-cost-forecast';
+import { readForecastScope } from '$lib/server/forecast-scope';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
 import { loadDashboardCostComparison } from '$lib/server/cost-changes';
 import { listQuotaWindows } from '$lib/server/quota-windows';
@@ -28,6 +29,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const shows = (...ids:DashboardWidgetId[]) => !filters.active && ids.some(id=>visible.has(id));
   const attentionExpanded = url.searchParams.get('attention') === 'all';
   const breakdownRequested = url.searchParams.get('breakdown') === 'all';
+  const vercelForecastScope = readForecastScope(url.searchParams,'vercelForecastConnection');
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
   const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts] = await Promise.all([
     dashboard(DB,{
@@ -36,7 +38,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       connections:shows('attention','financialSummary','monthOutlook','resourceOutlook','billingCycles','connectionHealth','trendAndSources'),
       alerts:shows('trendAndSources'),resourceCounts:shows('connectionHealth')
     }),
-    shows('monthOutlook') ? loadDashboardForecast(DB,{now}).catch(() => {
+    shows('monthOutlook') ? loadDashboardForecast(DB,{
+      now,vercelConnectionId:vercelForecastScope.invalid ? null : vercelForecastScope.selected
+    }).catch(() => {
       console.warn('dashboard_forecast_unavailable');
       return null;
     }) : null,
@@ -75,7 +79,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyOutlook
   ]);
   return {
-    ...data, monthEndForecast, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
+    ...data, monthEndForecast, vercelForecastScope, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),

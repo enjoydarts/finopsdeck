@@ -49,6 +49,11 @@
     params.delete('openrouterForecastConnection');
     return [...params];
   });
+  let vercelForecastScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    params.delete('vercelForecastConnection');
+    return [...params];
+  });
   let cloudflareScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
     for (const field of ['cloudflareAnomaly','cloudflareConnection','cloudflareDate']) params.delete(field);
@@ -172,7 +177,8 @@
       moonshotScope={{...data.moonshotForecastScope, choices: data.moonshotForecastChoices, params: moonshotForecastScopeParams}}
       githubScope={{...data.githubForecastScope, choices: data.githubForecastChoices, params: githubForecastScopeParams}}
       openrouterScope={{...data.openrouterForecastScope, choices: data.openrouterForecastChoices,
-        params: openrouterForecastScopeParams, historyHref: data.openrouterForecastHistoryHref}} />
+        params: openrouterForecastScopeParams, historyHref: data.openrouterForecastHistoryHref}}
+      vercelScope={{...data.vercelForecastScope, choices: data.vercelForecastChoices, params: vercelForecastScopeParams}} />
   {/if}
   {#if data.balanceForecasts}
     <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />

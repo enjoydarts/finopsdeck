@@ -3,6 +3,7 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
+  import VercelForecastCoverage from './VercelForecastCoverage.svelte';
 
   type ScopePicker = {
     choices: { id: string; label: string }[];
@@ -12,7 +13,7 @@
   };
 
   let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope, moonshotScope, githubScope,
-    openrouterScope }: {
+    openrouterScope, vercelScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -24,6 +25,7 @@
     moonshotScope: ScopePicker;
     githubScope: ScopePicker;
     openrouterScope: ScopePicker & { historyHref: string | null };
+    vercelScope: ScopePicker;
   } = $props();
 
   const reasonKeys = {
@@ -75,7 +77,8 @@
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
     utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate',
-    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate'
+    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
+    pacific_daily_billed_cost_run_rate: 'forecast.vercelBilledCostEstimate'
   } as const;
   const calendarTimeZone = 'UTC';
   let ociCoverage = $derived(report.ociCoverage);
@@ -84,7 +87,9 @@
   let moonshotCoverage = $derived(report.moonshotCoverage);
   let githubCoverage = $derived(report.githubCoverage);
   let openrouterCoverage = $derived(report.openrouterCoverage);
-  let showUtcPeriod = $derived(moonshotCoverage.state === 'no_connection' ||
+  let vercelCoverage = $derived(report.vercelCoverage);
+  let hasLocalCoverage = $derived(moonshotCoverage.state !== 'no_connection' || vercelCoverage.state !== 'no_connection');
+  let showUtcPeriod = $derived(!hasLocalCoverage ||
     [ociCoverage, openaiCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     report.rows.some(row => !row.reportingPeriod));
@@ -101,7 +106,7 @@
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
 </script>
 
-{#snippet reportingPeriod(period: typeof moonshotCoverage.reportingPeriod)}
+{#snippet reportingPeriod(period: NonNullable<(typeof report.rows)[number]['reportingPeriod']>)}
   {@const end = lastIncludedDay(period.periodEnd)}
   <time datetime={period.periodStart}>{formatCalendarDate(locale, period.periodStart)}</time>
   – <time datetime={end}>{formatCalendarDate(locale, end)}</time> · {period.timeZone}
@@ -109,14 +114,15 @@
 
 {#snippet scopePicker(
   parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection' | 'moonshotForecastConnection' |
-    'githubForecastConnection' | 'openrouterForecastConnection',
+    'githubForecastConnection' | 'openrouterForecastConnection' | 'vercelForecastConnection',
   label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection' | 'forecast.moonshotConnection' |
-    'forecast.githubConnection' | 'forecast.openrouterConnection',
+    'forecast.githubConnection' | 'forecast.openrouterConnection' | 'forecast.vercelConnection',
   scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     {@const fragment = parameter === 'githubForecastConnection' ? '#github-forecast-scope'
-      : parameter === 'openrouterForecastConnection' ? '#openrouter-forecast-scope' : '#forecast-title'}
+      : parameter === 'openrouterForecastConnection' ? '#openrouter-forecast-scope'
+      : parameter === 'vercelForecastConnection' ? '#vercel-forecast-scope' : '#forecast-title'}
     <form method="GET" action={'/costs' + fragment} class="scope-picker">
       {#each scope.params as field (field)}
         <input type="hidden" name={field[0]} value={field[1]} />
@@ -144,18 +150,18 @@
 <section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
   data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}
   data-moonshot-forecast-state={moonshotCoverage.state} data-github-forecast-state={githubCoverage.state}
-  data-openrouter-forecast-state={openrouterCoverage.state}>
+  data-openrouter-forecast-state={openrouterCoverage.state} data-vercel-forecast-state={vercelCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
     {#if showUtcPeriod}
       <span><time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
-        {#if [moonshotCoverage, githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
+        {#if hasLocalCoverage || [githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
           · {calendarTimeZone}
         {/if}
       </span>
     {/if}
   </header>
-  <p class="panel-note">{t(locale, moonshotCoverage.state === 'no_connection' ? 'forecast.description' : 'forecast.calendarDescription')}</p>
+  <p class="panel-note">{t(locale, hasLocalCoverage ? 'forecast.calendarDescription' : 'forecast.description')}</p>
   {#if hasFixedCosts}<p class="panel-note">{t(locale, 'contracts.forecastHelp')}</p>{/if}
   {@render scopePicker('forecastConnection', 'forecast.ociConnection', {choices, selected, invalid: invalidSelection, params: scopeParams})}
   {#if invalidSelection}
@@ -352,6 +358,13 @@
       {/if}
     </div>
   {/if}
+  {#if !report.truncated && (vercelCoverage.state !== 'no_connection' || vercelScope.selected || vercelScope.invalid)}
+    <div id="vercel-forecast-scope">
+      {@render scopePicker('vercelForecastConnection', 'forecast.vercelConnection', vercelScope)}
+      <VercelForecastCoverage {locale} coverage={vercelCoverage} selected={vercelScope.selected} invalid={vercelScope.invalid}
+        hasRow={report.rows.some(row => row.providerId === 'vercel')} />
+    </div>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
@@ -364,7 +377,9 @@
       (githubCoverage.state === 'ready' ||
         (githubCoverage.state === 'no_connection' && !githubScope.selected && !githubScope.invalid)) &&
       (openrouterCoverage.state === 'ready' ||
-        (openrouterCoverage.state === 'no_connection' && !openrouterScope.selected && !openrouterScope.invalid))}
+        (openrouterCoverage.state === 'no_connection' && !openrouterScope.selected && !openrouterScope.invalid)) &&
+      (vercelCoverage.state === 'ready' ||
+        (vercelCoverage.state === 'no_connection' && !vercelScope.selected && !vercelScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
     {/if}
   {:else}
@@ -449,7 +464,7 @@
 </section>
 
 <style>
-  #github-forecast-scope, #openrouter-forecast-scope { scroll-margin-block-start: 72px; }
+  #github-forecast-scope, #openrouter-forecast-scope, #vercel-forecast-scope { scroll-margin-block-start: 72px; }
   .scope-picker { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; padding: .8rem 1rem; }
   .scope-picker label { max-inline-size: 100%; }
 </style>

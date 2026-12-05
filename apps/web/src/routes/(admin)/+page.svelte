@@ -252,7 +252,7 @@
 
 {#snippet monthOutlook()}
   <DashboardMonth {locale} comparison={data.costComparison} forecast={data.monthEndForecast}
-    breakdownRequested={data.breakdownRequested} attentionExpanded={data.attentionExpanded} />
+    breakdownRequested={data.breakdownRequested} attentionExpanded={data.attentionExpanded} vercelScope={data.vercelForecastScope} />
 {/snippet}
 
 {#snippet budgets()}

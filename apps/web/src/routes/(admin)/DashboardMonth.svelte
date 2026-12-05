@@ -2,15 +2,17 @@
   import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
   import { metricName, providerName } from '$lib/ui/measurements';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
+  import VercelForecastCoverage from '$lib/ui/VercelForecastCoverage.svelte';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
 
-  let { locale, comparison, forecast, breakdownRequested, attentionExpanded }: {
+  let { locale, comparison, forecast, breakdownRequested, attentionExpanded, vercelScope }: {
     locale: Locale;
     comparison: DashboardCostComparisonReport[] | null;
     forecast: DashboardForecastReport | null;
     breakdownRequested: boolean;
     attentionExpanded: boolean;
+    vercelScope: { selected?: string; invalid: boolean };
   } = $props();
 
   const calendarTimeZone = 'UTC';
@@ -68,7 +70,8 @@
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
     utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate',
-    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate'
+    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
+    pacific_daily_billed_cost_run_rate: 'forecast.vercelBilledCostEstimate'
   } as const;
   const breakdownDimensions = ['services', 'projects'] as const;
   const breakdownLabels = {
@@ -87,12 +90,17 @@
     const params = new URLSearchParams();
     if (attentionExpanded) params.set('attention', 'all');
     if (!breakdownRequested) params.set('breakdown', 'all');
+    if (vercelScope.selected) params.set('vercelForecastConnection', vercelScope.selected);
     return '/' + (params.size ? '?' + params : '') + '#dashboard-month-comparison';
   });
+  let forecastDetailsHref = $derived(vercelScope.selected
+    ? '/costs?vercelForecastConnection=' + encodeURIComponent(vercelScope.selected) + '#vercel-forecast-scope'
+    : '/costs#forecast-title');
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
   let currencyList = $derived(new Intl.ListFormat(locale));
   const formattedDates = (dates: string[]) => currencyList.format(dates.map(date => formatCalendarDate(locale, date)));
-  let showUtcForecastPeriod = $derived(forecast && (forecast.moonshotCoverage.state === 'no_connection' ||
+  let showUtcForecastPeriod = $derived(forecast && ((forecast.moonshotCoverage.state === 'no_connection' &&
+    forecast.vercelCoverage.state === 'no_connection') ||
     [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage, forecast.githubCoverage, forecast.openrouterCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     forecast.rows.some(row => !row.reportingPeriod)));
@@ -101,7 +109,7 @@
   type Breakdown = NonNullable<DashboardCostComparisonReport['breakdowns']>[string][Dimension];
   type BreakdownAmounts = Extract<Breakdown, { state: 'ready' }>['residual'];
   type ForecastRow = DashboardForecastReport['rows'][number];
-  type ReportingPeriod = DashboardForecastReport['moonshotCoverage']['reportingPeriod'];
+  type ReportingPeriod = NonNullable<ForecastRow['reportingPeriod']>;
   type ScenarioRange = NonNullable<ForecastRow['scenarioRange']>;
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
@@ -410,7 +418,7 @@
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
     data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
     data-moonshot-forecast-state={forecast?.moonshotCoverage.state} data-github-forecast-state={forecast?.githubCoverage.state}
-    data-openrouter-forecast-state={forecast?.openrouterCoverage.state}>
+    data-openrouter-forecast-state={forecast?.openrouterCoverage.state} data-vercel-forecast-state={forecast?.vercelCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -419,7 +427,7 @@
             · {calendarTimeZone}</p>
         {/if}
       </div>
-      <a href="/costs#forecast-title">{t(locale, 'forecast.details')}</a>
+      <a href={forecastDetailsHref}>{t(locale, 'forecast.details')}</a>
     </header>
     {#if forecast === null}
       <p class="panel-empty" role="status">{t(locale, 'dashboard.forecastUnavailable')}</p>
@@ -430,6 +438,7 @@
       {@const moonshotCoverage = forecast.moonshotCoverage}
       {@const githubCoverage = forecast.githubCoverage}
       {@const openrouterCoverage = forecast.openrouterCoverage}
+      {@const vercelCoverage = forecast.vercelCoverage}
       {@const cloudflareUnavailable = cloudflareCoverage.unavailableCurrencies.filter(currency =>
         !cloudflareCoverage.misalignedCurrencies.includes(currency))}
       <div class="month-group">
@@ -603,6 +612,10 @@
             {/if}
           {/if}
         {/if}
+        {#if !forecast.truncated && (vercelCoverage.state !== 'no_connection' || vercelScope.selected || vercelScope.invalid)}
+          <VercelForecastCoverage {locale} coverage={vercelCoverage} selected={vercelScope.selected} invalid={vercelScope.invalid}
+            hasRow={forecast.rows.some(row => row.providerId === 'vercel')} overview />
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
@@ -611,7 +624,9 @@
             (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection') &&
             (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection') &&
             (githubCoverage.state === 'ready' || githubCoverage.state === 'no_connection') &&
-            (openrouterCoverage.state === 'ready' || openrouterCoverage.state === 'no_connection')}
+            (openrouterCoverage.state === 'ready' || openrouterCoverage.state === 'no_connection') &&
+            (vercelCoverage.state === 'ready' ||
+              (vercelCoverage.state === 'no_connection' && !vercelScope.selected && !vercelScope.invalid))}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}

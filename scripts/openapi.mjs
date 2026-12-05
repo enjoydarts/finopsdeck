@@ -169,19 +169,25 @@ const forecastRowFields = {
   observedDays: { ...integers(0, 31), description: 'Distinct comparable reporting days with a recorded reading.' },
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions.' },
+    description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions. Vercel returns null.' },
   reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
-    description: 'OpenRouter returns adjustments_present with a null forecast when an eligible UTC day has a negative amount.' },
+    description: 'OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
-  method: choices('utc_daily_usage_run_rate', 'utc_daily_reported_cost_run_rate', 'utc_daily_metered_cost_run_rate', 'shanghai_daily_reported_cost_run_rate'),
+  method: choices('utc_daily_usage_run_rate', 'utc_daily_reported_cost_run_rate', 'utc_daily_metered_cost_run_rate',
+    'shanghai_daily_reported_cost_run_rate', 'pacific_daily_billed_cost_run_rate'),
   fixedCosts: { ...nullable(object({
     billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
     monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
-  })), description: 'Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub, Moonshot and OpenRouter reported cost forecasts keep contract totals separate.' }
+  })), description: 'Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. Other providers report contract totals separately.' }
 };
-const forecastRow = object({...forecastRowFields,reportingPeriod:{...ref('MoonshotForecastPeriod'),
-  description:'Present on Moonshot rows. Otherwise the UTC periods in the response metadata apply.'}},Object.keys(forecastRowFields));
+const forecastRow = object({
+  ...forecastRowFields,
+  reportingPeriod: {
+    oneOf: [ref('MoonshotForecastPeriod'), ref('VercelForecastPeriod')],
+    description: 'Present on Moonshot and Vercel rows. The response metadata supplies the UTC period for other rows.'
+  }
+}, Object.keys(forecastRowFields));
 const reportedForecastCoverage = maturity => refine(dtoSchemas.ReportedForecastCoverage, {
   expectedThrough: { ...nullable(date), description: `End-exclusive UTC date of the expected mature range in the current month. ${maturity} Null when there is no selected report scope or no mature day this month.` },
   unavailableCurrencies: { ...array(currency), maxItems: 512, description: 'Recorded currencies with no eligible daily amount in the mature range.' }
@@ -209,6 +215,22 @@ const moonshotForecastCoverage = object({
   expectedThrough:{...nullable(date),description:'End-exclusive date of the expected Shanghai reporting days. Each bill is ready at 07:00 the following day.'},
   unavailableCurrencies:{...array(currency),maxItems:1},
   reportingPeriod:ref('MoonshotForecastPeriod')
+});
+const vercelForecastPeriod = object({
+  timeZone: literal('America/Los_Angeles'),
+  periodStart: { ...date, description: 'Inclusive start of the Pacific calendar month.' },
+  periodEnd: { ...date, description: 'Exclusive end of the Pacific calendar month.' }
+});
+const vercelForecastCoverage = object({
+  ...dtoSchemas.ReportedForecastCoverage.properties,
+  expectedThrough: { ...nullable(date),
+    description: 'End-exclusive Pacific date of the expected range, including every closed day in the current Pacific month. Null when there is no selected scope or closed day.' },
+  unavailableCurrencies: { ...array(literal('USD')), maxItems: 1 },
+  reportingPeriod: ref('VercelForecastPeriod'),
+  missingDates: { ...array(date), maxItems: 30,
+    description: 'Expected Pacific dates without verified FOCUS BilledCost, in ascending order.' },
+  adjustmentDates: { ...array(date), maxItems: 30,
+    description: 'Expected Pacific dates with a verified negative daily FOCUS BilledCost total, in ascending order. Any such date withholds the forecast.' }
 });
 const fixedCostReport = object({
   periodStart:date, periodEnd:date, truncated:binary,
@@ -609,6 +631,8 @@ const schema = {
   ForecastRow: forecastRow,
   MoonshotForecastPeriod: moonshotForecastPeriod,
   MoonshotForecastCoverage: moonshotForecastCoverage,
+  VercelForecastPeriod: vercelForecastPeriod,
+  VercelForecastCoverage: vercelForecastCoverage,
   OciForecastCoverage: reportedForecastCoverage('A day matures 48 hours after it ends.'),
   OpenAIForecastCoverage: reportedForecastCoverage('A day matures 24 hours after it ends.'),
   OpenRouterForecastCoverage: openrouterForecastCoverage,
@@ -704,13 +728,13 @@ const document = {
       jsonResponse('Manual count and reported per-unit costs.',object({data:ref('BusinessUnitCostReport'),meta:object({asOf:utc})})),[400,404]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current reporting month',
-      'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
+      'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, Moonshot organization daily bills, and Vercel FOCUS 1.3 BilledCost. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. Vercel uses native USD BilledCost from one organization or directly billed team. It requires verified amounts for every closed Pacific day of the month and at least three days. Explicit zeros qualify. Missing dates and negative daily totals withhold the projection. The estimate covers the daily feed, and charges outside that feed can change the final invoice. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
       [...listParams, parameter('SpendForecastConnectionId')],
-      jsonResponse('Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month used by other forecasts.', paged(ref('ForecastRow'), {
+      jsonResponse('Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month for rows without their own reportingPeriod.', paged(ref('ForecastRow'), {
         ...metadata, periodStart: date, periodEnd: date, truncated: binary, ociCoverage: ref('OciForecastCoverage'),
         openaiCoverage: ref('OpenAIForecastCoverage'), cloudflareCoverage: ref('CloudflareForecastCoverage'),
         moonshotCoverage: ref('MoonshotForecastCoverage'), githubCoverage:ref('GitHubForecastCoverage'),
-        openrouterCoverage: ref('OpenRouterForecastCoverage')
+        openrouterCoverage: ref('OpenRouterForecastCoverage'), vercelCoverage: ref('VercelForecastCoverage')
       })), [400]),
     '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
@@ -757,7 +781,7 @@ const document = {
       ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
       SpendForecastConnectionId: {
         name: 'connectionId', in: 'query', schema: {...text,format:'uuid'},
-        description: 'Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope.'
+        description: 'Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope. Vercel requires a single saved connection and verifies its organization or directly billed team charges separately.'
       },
       ForecastConnectionId: { name: 'connectionId', in: 'query', schema: {...text,format:'uuid'}, description: 'Filter by connection UUID.' },
       From: {

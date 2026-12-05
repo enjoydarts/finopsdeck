@@ -21,13 +21,7 @@ import { loadConnectionCapabilities } from '$lib/server/capabilities';
 import { historyRange } from '$lib/server/history';
 import { acknowledgeCostAnomaly, loadCostAnomalyIncidentPage, readIncidentCursor } from '$lib/server/cost-anomaly-incidents';
 import { readForm } from '$lib/server/forms';
-
-function readForecastScope(params: URLSearchParams, key: string) {
-  const values = params.getAll(key);
-  const scope = z.uuid().safeParse(values[0]);
-  const selected = values.length === 1 && scope.success ? scope.data.toLowerCase() : undefined;
-  return { selected, invalid: values.length > 0 && !selected };
-}
+import { readForecastScope } from '$lib/server/forecast-scope';
 
 async function loadCloudflarePanel(db: D1Database, params: URLSearchParams, now: Date) {
   const intent = params.getAll('cloudflareAnomaly');
@@ -156,6 +150,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const moonshotForecastScope = readForecastScope(url.searchParams, 'moonshotForecastConnection');
   const githubForecastScope = readForecastScope(url.searchParams, 'githubForecastConnection');
   const openrouterForecastScope = readForecastScope(url.searchParams, 'openrouterForecastConnection');
+  const vercelForecastScope = readForecastScope(url.searchParams, 'vercelForecastConnection');
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
   const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
@@ -178,7 +173,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       cloudflareConnectionId: cloudflareForecastScope.invalid ? null : cloudflareForecastScope.selected,
       moonshotConnectionId: moonshotForecastScope.invalid ? null : moonshotForecastScope.selected,
       githubConnectionId: githubForecastScope.invalid ? null : githubForecastScope.selected,
-      openrouterConnectionId: openrouterForecastScope.invalid ? null : openrouterForecastScope.selected
+      openrouterConnectionId: openrouterForecastScope.invalid ? null : openrouterForecastScope.selected,
+      vercelConnectionId: vercelForecastScope.invalid ? null : vercelForecastScope.selected
     }) : null,
     showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
     showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
@@ -210,14 +206,18 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openrouterCoverage = forecasts?.openrouterCoverage;
   const showOpenRouterChoices = forecasts && !forecasts.truncated &&
     (openrouterForecastScope.selected || openrouterForecastScope.invalid || openrouterCoverage?.state === 'ambiguous_scope');
-  const [ociAccounts, openaiAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts, openrouterForecastAccounts] = await Promise.all([
+  const showVercelChoices = forecasts && !forecasts.truncated &&
+    (vercelForecastScope.selected || vercelForecastScope.invalid || forecasts.vercelCoverage.state === 'ambiguous_scope');
+  const [ociAccounts, openaiAccounts, cloudflareAccounts, moonshotAccounts, githubForecastAccounts, openrouterForecastAccounts,
+    vercelForecastAccounts] = await Promise.all([
     showAnomalyChoices || showForecastChoices ? providerConnections(DB,'oci') : [],
     showOpenaiChoices ? providerConnections(DB,'openai') : [],
     showCloudflareChoices ? providerConnections(DB,'cloudflare') : [],
     showMoonshotChoices ? DB.prepare(`SELECT id,label FROM connections WHERE provider_id='moonshot'
       ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit).all<{id:string;label:string}>().then(result => result.results) : [],
     showGitHubChoices ? githubComparisonConnections().then(({accounts}) => accounts) : [],
-    showOpenRouterChoices ? openrouterConnections() : []
+    showOpenRouterChoices ? openrouterConnections() : [],
+    showVercelChoices ? providerConnections(DB,'vercel') : []
   ]);
   const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
@@ -232,6 +232,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     githubState === 'ambiguous_scope' || githubState === 'no_connection'
     ? eligibleGitHubAccounts.map(({id,label}) => ({id,label})) : [];
   const openrouterForecastChoices = openrouterForecastAccounts.map(({id,label}) => ({id,label}));
+  const vercelForecastChoices = vercelForecastAccounts.map(({id,label}) => ({id,label}));
   let openrouterForecastHistoryHref: string | null = null;
   if (forecasts && !forecasts.truncated && openrouterCoverage?.connection &&
     openrouterCoverage.missingDates.some(date => historyRange(date,date,'openrouter',now.getTime()))) {
@@ -262,7 +263,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices,
     cloudflareForecastScope, cloudflareForecastChoices, cloudflareForecastHistoryHref,
     moonshotForecastScope, moonshotForecastChoices, githubForecastScope, githubForecastChoices,
-    openrouterForecastScope, openrouterForecastChoices, openrouterForecastHistoryHref, anomalies, ociAnomalies,
+    openrouterForecastScope, openrouterForecastChoices, openrouterForecastHistoryHref,
+    vercelForecastScope, vercelForecastChoices, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel };

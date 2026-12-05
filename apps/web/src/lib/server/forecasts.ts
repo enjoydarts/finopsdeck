@@ -5,6 +5,7 @@ import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
+import { loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
 
 interface Series {
   connectionId: string;
@@ -26,8 +27,8 @@ export type Projection = Series & Omit<Forecast, 'reason'> & {
   reason: Forecast['reason'] | 'stale_history' | 'adjustments_present';
   observedThrough: string;
   lastObservedAt: string;
-  method: 'utc_daily_usage_run_rate' | 'utc_daily_reported_cost_run_rate' | 'utc_daily_metered_cost_run_rate' | 'shanghai_daily_reported_cost_run_rate';
-  reportingPeriod?: MoonshotForecastCoverage['reportingPeriod'];
+  method: 'utc_daily_usage_run_rate' | 'utc_daily_reported_cost_run_rate' | 'utc_daily_metered_cost_run_rate' | 'shanghai_daily_reported_cost_run_rate' | 'pacific_daily_billed_cost_run_rate';
+  reportingPeriod?: MoonshotForecastCoverage['reportingPeriod'] | VercelForecastCoverage['reportingPeriod'];
   resourceId: 'account';
   coverage: 'account';
 };
@@ -90,7 +91,7 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
 
 export interface ForecastOptions {
   now?: Date; connectionId?: string; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
-  moonshotConnectionId?: string|null; githubConnectionId?: string|null; openrouterConnectionId?: string|null;
+  moonshotConnectionId?: string|null; githubConnectionId?: string|null; openrouterConnectionId?: string|null; vercelConnectionId?: string|null;
 }
 
 export async function loadCurrentForecasts(db: D1Database, options: ForecastOptions = {}) {
@@ -133,7 +134,7 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
       midnight(periodStart), midnight(today), ...(connectionId ? [connectionId] : []), sampleLimit + 1)
     .all<DailyCost>();
 
-  const [result,oci,openai,cloudflare,moonshot,github,openrouter] = await Promise.all([
+  const [result,oci,openai,cloudflare,moonshot,github,openrouter,vercel] = await Promise.all([
     usage,
     loadReportedForecast(db,'oci',now,periodStart,periodEnd,connectionId ?? options.ociConnectionId),
     loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId ?? options.openaiConnectionId),
@@ -145,13 +146,15 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
         console.warn('OpenRouter month-end forecast evidence unavailable');
         return {coverage:{state:'unavailable' as const,connection:null,expectedThrough:null,
           unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},rows:[]};
-      })
+      }),
+    loadVercelCostForecast(db,now,connectionId ?? options.vercelConnectionId)
   ]);
   const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
     ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,
-    moonshotCoverage:moonshot.coverage,githubCoverage:github.coverage,openrouterCoverage:openrouter.coverage};
+    moonshotCoverage:moonshot.coverage,githubCoverage:github.coverage,openrouterCoverage:openrouter.coverage,
+    vercelCoverage:vercel.coverage};
   const groups = Map.groupBy(result.results, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
-  const reportedRows = [...oci.rows,...openai.rows,...cloudflare.rows,...moonshot.rows,...github.rows,...openrouter.rows];
+  const reportedRows = [...oci.rows,...openai.rows,...cloudflare.rows,...moonshot.rows,...github.rows,...openrouter.rows,...vercel.rows];
   if (groups.size + reportedRows.length > seriesLimit || result.results.length > sampleLimit) {
     return { ...report, truncated: true };
   }

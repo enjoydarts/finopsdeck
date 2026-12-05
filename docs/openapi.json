@@ -1070,7 +1070,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current reporting month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, Moonshot organization daily bills, and Vercel FOCUS 1.3 BilledCost. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. Vercel uses native USD BilledCost from one organization or directly billed team. It requires verified amounts for every closed Pacific day of the month and at least three days. Explicit zeros qualify. Missing dates and negative daily totals withhold the projection. The estimate covers the daily feed, and charges outside that feed can change the final invoice. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1084,7 +1084,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month used by other forecasts.",
+            "description": "Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month for rows without their own reportingPeriod.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1113,7 +1113,8 @@
                         "cloudflareCoverage",
                         "moonshotCoverage",
                         "githubCoverage",
-                        "openrouterCoverage"
+                        "openrouterCoverage",
+                        "vercelCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -1161,6 +1162,9 @@
                         },
                         "openrouterCoverage": {
                           "$ref": "#/components/schemas/OpenRouterForecastCoverage"
+                        },
+                        "vercelCoverage": {
+                          "$ref": "#/components/schemas/VercelForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1611,7 +1615,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope."
+        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope. Vercel requires a single saved connection and verifies its organization or directly billed team charges separately."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -5639,7 +5643,7 @@
               "stale_history",
               "adjustments_present"
             ],
-            "description": "OpenRouter returns adjustments_present with a null forecast when an eligible UTC day has a negative amount."
+            "description": "OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total."
           },
           "observedDays": {
             "type": "integer",
@@ -5695,7 +5699,7 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions."
+            "description": "Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions. Vercel returns null."
           },
           "observedThrough": {
             "type": "string",
@@ -5713,7 +5717,8 @@
               "utc_daily_usage_run_rate",
               "utc_daily_reported_cost_run_rate",
               "utc_daily_metered_cost_run_rate",
-              "shanghai_daily_reported_cost_run_rate"
+              "shanghai_daily_reported_cost_run_rate",
+              "pacific_daily_billed_cost_run_rate"
             ]
           },
           "fixedCosts": {
@@ -5799,11 +5804,18 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub, Moonshot and OpenRouter reported cost forecasts keep contract totals separate."
+            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. Other providers report contract totals separately."
           },
           "reportingPeriod": {
-            "$ref": "#/components/schemas/MoonshotForecastPeriod",
-            "description": "Present on Moonshot rows. Otherwise the UTC periods in the response metadata apply."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoonshotForecastPeriod"
+              },
+              {
+                "$ref": "#/components/schemas/VercelForecastPeriod"
+              }
+            ],
+            "description": "Present on Moonshot and Vercel rows. The response metadata supplies the UTC period for other rows."
           }
         },
         "additionalProperties": false
@@ -5899,6 +5911,119 @@
           },
           "reportingPeriod": {
             "$ref": "#/components/schemas/MoonshotForecastPeriod"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VercelForecastPeriod": {
+        "type": "object",
+        "required": [
+          "timeZone",
+          "periodStart",
+          "periodEnd"
+        ],
+        "properties": {
+          "timeZone": {
+            "const": "America/Los_Angeles"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive start of the Pacific calendar month."
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date",
+            "description": "Exclusive end of the Pacific calendar month."
+          }
+        },
+        "additionalProperties": false
+      },
+      "VercelForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies",
+          "reportingPeriod",
+          "missingDates",
+          "adjustmentDates"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive Pacific date of the expected range, including every closed day in the current Pacific month. Null when there is no selected scope or closed day."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "const": "USD"
+            },
+            "maxItems": 1
+          },
+          "reportingPeriod": {
+            "$ref": "#/components/schemas/VercelForecastPeriod"
+          },
+          "missingDates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "maxItems": 30,
+            "description": "Expected Pacific dates without verified FOCUS BilledCost, in ascending order."
+          },
+          "adjustmentDates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "maxItems": 30,
+            "description": "Expected Pacific dates with a verified negative daily FOCUS BilledCost total, in ascending order. Any such date withholds the forecast."
           }
         },
         "additionalProperties": false

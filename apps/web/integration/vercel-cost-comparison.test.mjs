@@ -13,6 +13,7 @@ import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 const now = '2026-03-10T06:30:00.000Z'; // March 9 is still in progress in America/Los_Angeles.
 const sourceRef = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
 const metricId = 'vercel.daily_billed_cost';
+const forecastMethod = 'pacific_daily_billed_cost_run_rate';
 const team = { id:'a8090000-0000-4000-8000-000000000001', label:'Synthetic Vercel team', scope:'team/team_synthetic' };
 const org = { id:'a8090000-0000-4000-8000-000000000002', label:'Synthetic Vercel organization', scope:'organization/org_other' };
 const projectId = 'a8090000-0000-4000-8000-000000000003';
@@ -23,7 +24,7 @@ const dayArgs = { provider:'vercel', period:'day', connectionId:team.id };
 const api = args => '/api/v1/cost-changes?' + new URLSearchParams(args);
 const comparisonPage = args => '/costs/changes?' + new URLSearchParams(args);
 
-test('Vercel native BilledCost comparisons follow closed Pacific dates across browser, REST and MCP', { timeout:40_000 }, async () => {
+test('Vercel native BilledCost comparisons and forecasts follow closed Pacific dates across browser, REST and MCP', { timeout:40_000 }, async () => {
   const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
   const config = JSON.parse(await readFile(built, 'utf8'));
   config.assets.directory = resolve(dirname(built), config.assets.directory);
@@ -43,7 +44,7 @@ test('Vercel native BilledCost comparisons follow closed Pacific dates across br
     let upstreamRequests = 0;
     globalThis.fetch = async () => {
       upstreamRequests++;
-      throw new Error('Unexpected upstream fetch in saved Vercel comparison');
+      throw new Error('Unexpected upstream fetch in saved Vercel billing analysis');
     };
     export default { ...worker, fetch(request, env, ctx) {
       if (new URL(request.url).pathname === '/__fixture/upstream-requests') return Response.json(upstreamRequests);
@@ -92,6 +93,20 @@ test('Vercel native BilledCost comparisons follow closed Pacific dates across br
       assert.deepEqual(payload.result?.structuredContent, {data:report.data, asOf:now});
       return report.data;
     };
+    const forecast = async connectionId => {
+      const args = connectionId ? {connectionId} : {};
+      const restResponse = await request('/api/v1/forecast?' + new URLSearchParams(args), {headers:bearer});
+      if (restResponse.status !== 200) assert.equal(restResponse.status, 200, await restResponse.text());
+      const {data,meta:{asOf,nextCursor,...meta}} = await restResponse.json();
+      assert.equal(asOf, now);
+      assert.equal(nextCursor, null);
+      const mcpResponse = await request('/mcp', {method:'POST',
+        headers:{...bearer, 'content-type':'application/json', accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0', id:2, method:'tools/call', params:{name:'get_forecast',arguments:args}})});
+      assert.equal(mcpResponse.status, 200);
+      assert.deepEqual((await mcpResponse.json()).result?.structuredContent, {data:{rows:data,...meta},asOf});
+      return {rows:data.filter(row => row.providerId === 'vercel'),coverage:meta.vercelCoverage};
+    };
     const html = async path => {
       const response = await request(path, {headers:{cookie, accept:'text/html'}});
       assert.equal(response.status, 200);
@@ -116,15 +131,46 @@ test('Vercel native BilledCost comparisons follow closed Pacific dates across br
     assert.equal(march[7].periodEnd, '2026-03-09T07:00:00.000Z');
     await DB.batch([
       addConnection(team),
-      ...march.map((day,i) => dayRow(team,teamHash,day,['1','1','1','1','1','1','0',signed][i])),
+      ...march.map((day,i) => dayRow(team,teamHash,day,['1','1','1','1','1','1','0','2'][i])),
       ...february.map(day => dayRow(team,teamHash,day,'2')),
       dayRow(team,teamHash,{date:'2026-03-08',periodStart:'2026-03-08T00:00:00.000Z',periodEnd:'2026-03-09T00:00:00.000Z'},'1000','vercel/legacy_utc_day'),
       DB.prepare(`INSERT INTO fx_rates VALUES
         ('USD','EUR','2026-03-08','0.8','Synthetic stored rate'),
         ('USD','EUR','2026-03-09','0.9','Synthetic stored rate')`),
       DB.prepare(`INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
-        VALUES (?,?,'Project at Pacific close',10000,'2026-03-09T06:30:00.000Z')`).bind(team.id,projectId)
+        VALUES (?,?,'Project at Pacific close',10000,'2026-03-09T06:30:00.000Z')`).bind(team.id,projectId),
+      DB.prepare(`INSERT INTO fixed_contracts
+        (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        VALUES ('a8090000-0000-4000-8000-000000000004','Synthetic Vercel renewal','connection',?,
+          'monthly','2026-03-01','2026-03-20','25','USD','included')`).bind(team.id)
     ]);
+
+    assert.equal((await request('/api/v1/forecast')).status, 401);
+    const reportingPeriod = {timeZone:'America/Los_Angeles',periodStart:'2026-03-01',periodEnd:'2026-04-01'};
+    const projected = await forecast();
+    assert.deepEqual(projected.coverage, {state:'ready',connection:{id:team.id,label:team.label},
+      expectedThrough:'2026-03-09',unavailableCurrencies:[],reportingPeriod,missingDates:[],adjustmentDates:[]});
+    assert.equal(projected.rows.length,1);
+    const [projection] = projected.rows;
+    assert.deepEqual({method:projection.method,reason:projection.reason,observedDays:projection.observedDays,
+      observedThrough:projection.observedThrough,forecast:projection.forecast,period:projection.reportingPeriod,
+      backtest:projection.backtest,fixedCosts:projection.fixedCosts},
+    {method:forecastMethod,reason:'projected',observedDays:8,observedThrough:'2026-03-09',
+      forecast:{amount:'31',currency:'USD'},period:reportingPeriod,backtest:null,fixedCosts:null});
+    assert.ok(!JSON.stringify(projected).includes(teamHash));
+    for (const path of ['/costs','/']) {
+      const forecastPage = await html(path);
+      assert.match(forecastPage, /data-vercel-forecast-state="ready"/);
+      const row = forecastPage.match(/<[^>]*data-forecast-provider="vercel"[^>]*>/)?.[0] ?? '';
+      assert.ok(row.includes('data-forecast-amount="31"'));
+    }
+
+    const {periodStart:start,periodEnd:end} = march[7];
+    await DB.prepare(`UPDATE cost_records SET billed_cost=? WHERE connection_id=? AND source_record_key=?`)
+      .bind(signed,team.id,JSON.stringify([metricId,team.scope,'USD',start,end])).run();
+    const adjusted = await forecast(team.id);
+    assert.deepEqual(adjusted.coverage.adjustmentDates,['2026-03-08']);
+    assert.deepEqual(adjusted.rows.map(({reason,forecast}) => [reason,forecast]),[['adjustments_present',null]]);
 
     assert.equal((await request(api(dayArgs))).status, 401);
     const report = await compare(dayArgs);
@@ -173,7 +219,16 @@ test('Vercel native BilledCost comparisons follow closed Pacific dates across br
     assert.equal((await request(api({...dayArgs,connectionId:'malformed'}), {headers:bearer})).status, 400);
     assert.equal((await compare({...dayArgs,connectionId:projectId})).state, 'no_connection');
 
-    const {periodStart:start,periodEnd:end} = march[7];
+    const ambiguousForecast = await forecast();
+    assert.equal(ambiguousForecast.coverage.state,'ambiguous_scope');
+    assert.deepEqual(ambiguousForecast.rows,[]);
+    assert.equal((await forecast(team.id.toUpperCase())).rows[0].connectionId,team.id);
+    assert.equal((await forecast(projectId)).coverage.state,'no_connection');
+    assert.match(await html('/costs?vercelForecastConnection='+team.id), /name="vercelForecastConnection"/);
+    const scopedOverview = await html('/?vercelForecastConnection='+team.id);
+    assert.match(scopedOverview, /data-vercel-forecast-state="ready"/);
+    assert.ok(scopedOverview.includes(`href="/costs?vercelForecastConnection=${team.id}#vercel-forecast-scope"`));
+
     const emptyReceipt = '2026-03-09T09:00:00.000Z';
     await DB.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
       billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
@@ -184,12 +239,20 @@ test('Vercel native BilledCost comparisons follow closed Pacific dates across br
     assert.deepEqual(withdrawn.comparisons, []);
     assert.deepEqual(withdrawn.gaps, [{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
     assert.equal((await compare({...dayArgs,connectionId:org.id})).state, 'ready');
+    const missing = await forecast(team.id);
+    assert.deepEqual(missing.coverage.missingDates,['2026-03-08']);
+    assert.deepEqual(missing.coverage.adjustmentDates,[]);
+    assert.deepEqual(missing.rows.map(({reason,forecast}) => [reason,forecast]),[['incomplete_history',null]]);
 
     await DB.prepare(`UPDATE cost_records SET billed_cost='0', observed_at='2026-03-09T10:00:00.000Z'
       WHERE connection_id=? AND source_record_key=?`).bind(team.id, JSON.stringify([metricId,team.scope,'USD',start,end])).run();
     const restored = await compare(dayArgs);
     assert.equal(restored.state, 'ready');
     assert.deepEqual(restored.comparisons.map(({current,previous,delta}) => [current,previous,delta]), [['0','0','0']]);
+    const restoredForecast = await forecast(team.id);
+    assert.deepEqual(restoredForecast.coverage.missingDates,[]);
+    assert.equal(restoredForecast.rows[0].observedDays,8);
+    assert.equal(restoredForecast.rows[0].reason,'projected');
     assert.equal(await (await request('/__fixture/upstream-requests')).json(), 0);
   } finally {
     await server.close();

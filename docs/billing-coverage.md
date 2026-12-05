@@ -138,6 +138,8 @@ GitHub estimates net metered USD for the current UTC month from one verified per
 
 OpenRouter estimates current-month USD credit consumption for one saved connection. Every completed UTC day needs a matching Activity receipt and eligible ledger amount. The estimate requires at least three days and stays unavailable for a missing receipt or negative adjustment. Credit purchases and external BYOK spend retain their own accounting scope. [OpenRouter audit](audits/openrouter.md#month-end-credit-consumption)
 
+Vercel's Experimental forecast estimates the current Pacific month's native USD FOCUS 1.3 `BilledCost` for one verified organization or directly billed team. Choose a Vercel forecast connection on **Costs** when multiple scopes are available. The estimate needs at least three days and a verified amount for every closed Pacific date since the first of the month. Recorded zeros qualify. A missing date or negative daily billed total withholds the estimate. Use **Import history** on the selected connection to refresh missing dates. Separate CLI gross usage imports and fixed-cost schedules stay outside the model. Publication timing can vary, and subscriptions, taxes and other charges absent from the daily feed can change the final invoice. Live validation is pending. [Vercel forecast evidence](audits/vercel.md#pacific-month-end-billed-cost-forecast)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |
