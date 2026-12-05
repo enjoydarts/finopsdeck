@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import { aimlapiAnomalyEligible, aimlapiAnomalyProof, aimlapiAnomalyProofCtes, aimlapiCostAnomalyPendingWrites,
   discardAimlapiCostAnomalyPending, loadAimlapiCostIncidentAssessment, loadAimlapiOpeningEvidence } from '../src/lib/server/aimlapi-cost-anomaly-tracking.ts';
-import type { CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
+import { applyCostAnomalyAssessment, recoverAimlapiModelIncidents, type CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
 import type { CollectionPage, CostRecord } from '../../../packages/plugin-sdk/src/index.ts';
 
 const now=new Date('2026-03-01T00:01:00.000Z');
@@ -20,9 +20,30 @@ function fixture() {
   const dir=new URL('../../../packages/db/migrations/',import.meta.url);
   for (const name of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort()) sql.exec(readFileSync(new URL(name,dir),'utf8'));
   sql.limits.exprDepth=100;
-  const db={prepare:(query:string)=>({bind:(...args:SQLInputValue[])=>({
-    first:async()=>sql.prepare(query).get(...args)??null,run:async()=>sql.prepare(query).run(...args)
-  })})} as unknown as D1Database;
+  let databaseClock=asOf;
+  let afterModelClaim:(()=>void)|undefined;
+  let beforeBatch:(()=>void)|undefined;
+  const db={prepare:(query:string)=>({bind:(...args:SQLInputValue[])=>{
+    const statement=()=>sql.prepare(query.replaceAll("date('now','-1 day')",`date('${databaseClock}','-1 day')`));
+    return {first:async()=>statement().get(...args)??null,
+      all:async()=>({results:statement().all(...args)}),
+      run:async()=>{
+        const {changes}=statement().run(...args);
+        if (changes && query.includes('INSERT INTO aimlapi_model_anomaly_assessed_days')) afterModelClaim?.();
+        return {meta:{changes}};
+      }};
+  }}),batch:async (writes:D1PreparedStatement[])=>{
+    const hook=beforeBatch;
+    beforeBatch=undefined;
+    hook?.();
+    sql.exec('BEGIN');
+    try {
+      const results=[];
+      for (const write of writes) results.push(await write.run());
+      sql.exec('COMMIT');
+      return results;
+    } catch (error) { sql.exec('ROLLBACK'); throw error; }
+  }} as unknown as D1Database;
   function wallet(id='one',key=payer) {
     sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at,collection_sources)
       VALUES (?,'aimlapi',?,'connected','2025-01-01',0,?,?) ON CONFLICT(id) DO NOTHING`).run(id,id,asOf,
@@ -54,7 +75,9 @@ function fixture() {
       token:'receipt',observedThrough:stamp,billingAccountKey:payer,sourceRecordKey,reportedCost:amount};
     return pending;
   }
-  return {sql,db,wallet,day,marker,[Symbol.dispose]:()=>sql.close()};
+  return {sql,db,wallet,day,marker,setDatabaseClock(value:string) {databaseClock=value;},
+    onModelClaim(callback:()=>void) {afterModelClaim=callback;},onBatchStart(callback:()=>void) {beforeBatch=callback;},
+    [Symbol.dispose]:()=>sql.close()};
 }
 
 test('checks exact training values and receipt times atomically, preserves amounts across a receipt refresh',async()=>{
@@ -158,4 +181,160 @@ test('only a selected ordinary wallet page can mark its committed zero; later ma
   assert.equal(await loadAimlapiCostIncidentAssessment(f.db,latest,now),null);
   f.sql.exec("UPDATE connections SET status='partial',lease_token=NULL,last_attempt_at=1772323200000");
   assert.ok(await loadAimlapiCostIncidentAssessment(f.db,latest,now));
+});
+
+test('a split-only correction leaves a model-ready pending day retryable and a fresh flat-account evaluation opens one episode',async()=>{
+  using f=fixture();f.wallet();
+  const setModels=(offset:number,values:[string,string][])=>f.sql.prepare(
+    'UPDATE aimlapi_model_cost_days SET model_charges=? WHERE connection_id=? AND posting_date=?')
+    .run(JSON.stringify(values),'one',dateAt(offset));
+  for(let day=-7;day<0;day++) {
+    f.day(day,'10');
+    setModels(day,[['model/a','1'],['model/b','9']]);
+  }
+  f.day(0,'10');const pending=f.marker('10');
+  setModels(0,[['model/a','8'],['model/b','2']]);
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET aimlapi_model_connection_id='one'");
+  const read=async()=>{
+    const report=await loadAimlapiCostIncidentAssessment(f.db,pending,now);
+    assert.ok(report?.account && report.models);
+    return report;
+  };
+  const apply=async (report:Awaited<ReturnType<typeof read>>)=>applyCostAnomalyAssessment(f.db,pending,report.account!,{assessedAt:asOf,aimlapiEvidence:report});
+  const original=await read();
+  assert.equal(original.account?.kind,'normal');
+  setModels(0,[['model/a','7'],['model/b','3']]);
+  assert.equal(await apply(original),'stale');
+  for (const table of ['cost_anomaly_incidents','aimlapi_cost_anomaly_assessed_days','aimlapi_model_anomaly_assessed_days'])
+    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM '+table).get()?.n,0);
+  assert.equal(f.sql.prepare('SELECT pending_token FROM cost_anomaly_progress').get()?.pending_token,'receipt');
+  const corrected=await read();
+  const midnightAfter='2026-03-02T00:00:00.000Z';
+  f.setDatabaseClock(midnightAfter);
+  assert.equal(await apply(corrected),'stale');
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM aimlapi_model_anomaly_assessed_days').get()?.n,0);
+  f.setDatabaseClock(asOf);
+  f.onModelClaim(()=>f.setDatabaseClock(midnightAfter));
+  assert.equal(await apply(corrected),'assessed','an accepted claim and its incident writes must commit together across rollover');
+  const incidents=f.sql.prepare(`SELECT metric_id,resource_id,resource_label,scope_kind,opening_assessment->>'$.delta' AS delta
+    FROM account_cost_anomaly_incident_items`).all().map(row=>({...row}));
+  assert.deepEqual(incidents,[{metric_id:metric,resource_id:'model/a',resource_label:'a',scope_kind:'resource',delta:'6'}]);
+  assert.equal(f.sql.prepare('SELECT last_assessed_day FROM aimlapi_model_anomaly_assessed_days').get()?.last_assessed_day,candidate);
+  assert.equal(await loadAimlapiCostIncidentAssessment(f.db,pending,now),null);
+});
+
+test('model recovery can finish on exact zero with too little account history, and never treats unattributed spend as zero', async()=>{
+  for (const amount of ['0','3']) {
+    using f=fixture();
+    f.wallet();
+    f.day(-1,'0');
+    f.day(0,amount);
+    f.sql.exec("UPDATE aimlapi_model_cost_days SET model_charges='[]'");
+    const pending=f.marker(amount);
+    f.sql.exec("UPDATE cost_anomaly_notification_settings SET aimlapi_model_connection_id='one'");
+    const resource='model/ended';
+    const day=dateAt(-2);
+    f.sql.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+      opening_assessment,recovery_threshold,last_anomaly_day,healthy_days,billing_account_key,
+      aimlapi_model_id,aimlapi_model_label,aimlapi_model_last_day,aimlapi_model_last_receipt_at,
+      aimlapi_model_last_connection_id,aimlapi_model_generation,aimlapi_model_opening_evidence)
+      VALUES ('prior','one',?,'USD',?,?,?,'0',?,1,?,?,'ended',?,?,'one',0,?)`)
+      .run(metric+'/'+payer+'/'+resource,day,midnight(dateAt(-1)),JSON.stringify({kind:'new_spend',observed:'5',expected:'0'}),day,
+        payer,resource,dateAt(-1),midnight(dateAt(0)),JSON.stringify([payer,0,resource,[[day,'5']]]));
+    const report=await loadAimlapiCostIncidentAssessment(f.db,pending,now);
+    assert.equal(report?.account,null);
+    assert.ok(report?.models);
+    assert.equal(await recoverAimlapiModelIncidents(f.db,pending,report,asOf),true);
+    assert.deepEqual({...f.sql.prepare(`SELECT healthy_days,resolved_day FROM cost_anomaly_incidents WHERE id='prior'`).get()},
+      {healthy_days:amount==='0'?2:1,resolved_day:amount==='0'?candidate:null});
+    assert.equal(f.sql.prepare('SELECT last_assessed_day FROM aimlapi_model_anomaly_assessed_days').get()?.last_assessed_day,candidate);
+    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM aimlapi_cost_anomaly_assessed_days').get()?.n,0);
+    assert.equal(f.sql.prepare('SELECT pending_token FROM cost_anomaly_progress').get()?.pending_token,null);
+  }
+});
+
+test('a closed payer day queues the account opening or the largest model increase once per channel',async()=>{
+  for (const total of ['30','20']) {
+    using f=fixture();
+    f.wallet();
+    const amounts=(offset:number,value:string,a:string,b:string,c:string)=>{
+      f.day(offset,value);
+      f.sql.prepare(`UPDATE aimlapi_model_cost_days SET model_charges=? WHERE connection_id='one' AND posting_date=?`)
+        .run(JSON.stringify([['model/a',a],['model/b',b],['model/c',c]]),dateAt(offset));
+    };
+    for(let day=-7;day<0;day++) amounts(day,'20','1','1','18');
+    amounts(0,total,'5','8',total==='30'?'17':'7');
+    const pending=f.marker(total);
+    f.sql.exec(`INSERT INTO admin VALUES (1,'hash','https://fixture.example','en','UTC','USD','2026-03-01');
+      INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','fixture',1),('discord','rev','fixture',1);
+      UPDATE cost_anomaly_notification_settings SET enabled=1,aimlapi_model_connection_id='one';`);
+    const report=await loadAimlapiCostIncidentAssessment(f.db,pending,now);
+    assert.ok(report?.account && report.models);
+    assert.equal(await applyCostAnomalyAssessment(f.db,pending,report.account,{assessedAt:asOf,aimlapiEvidence:report}),
+      total==='30'?'opened':'assessed');
+    const modelIds=f.sql.prepare(`SELECT aimlapi_model_id FROM cost_anomaly_incidents WHERE aimlapi_model_id IS NOT NULL ORDER BY aimlapi_model_id`)
+      .all().map(row=>row.aimlapi_model_id);
+    assert.deepEqual(modelIds,['model/a','model/b']);
+    const queued=f.sql.prepare(`SELECT o.channel,i.aimlapi_model_id FROM notification_outbox o
+      JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id ORDER BY o.channel`).all().map(row=>[row.channel,row.aimlapi_model_id]);
+    const representative=total==='30'?null:'model/b';
+    assert.deepEqual(queued,[['discord',representative],['slack',representative]]);
+  }
+});
+
+test('scheduled model assessment honors the 32-model candidate bound and still assesses the account',async()=>{
+  for (const count of [32,33]) {
+    using f=fixture();
+    f.wallet();
+    for(let day=-7;day<0;day++) f.day(day,'0');
+    f.day(0,String(count*5));
+    f.sql.exec("UPDATE aimlapi_model_cost_days SET model_charges='[]'");
+    f.sql.prepare('UPDATE aimlapi_model_cost_days SET model_charges=? WHERE posting_date=?')
+      .run(JSON.stringify(Array.from({length:count},(_,index)=>['model/item'+index.toString().padStart(2,'0'),'5'])),candidate);
+    const pending=f.marker(String(count*5));
+    f.sql.exec("UPDATE cost_anomaly_notification_settings SET aimlapi_model_connection_id='one'");
+    const report=await loadAimlapiCostIncidentAssessment(f.db,pending,now);
+    assert.ok(report?.account);
+    assert.equal(Boolean(report.models),count===32);
+    assert.equal(await applyCostAnomalyAssessment(f.db,pending,report.account,{assessedAt:asOf,aimlapiEvidence:report}),'opened');
+    assert.equal(f.sql.prepare('SELECT last_assessed_day FROM aimlapi_cost_anomaly_assessed_days').get()?.last_assessed_day,candidate);
+    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM aimlapi_model_anomaly_assessed_days').get()?.n,count===32?1:0);
+    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM cost_anomaly_incidents WHERE aimlapi_model_id IS NOT NULL').get()?.n,count===32?32:0);
+  }
+});
+
+test('deleting the earlier account credential cannot consume or notify the live model day before an account retry',async()=>{
+  using f=fixture();
+  f.wallet();
+  for(let day=-7;day<0;day++) f.day(day,'2');
+  f.day(0,'15');
+  f.sql.exec(`UPDATE aimlapi_model_cost_days SET model_charges='[["model/a","2"]]';
+    UPDATE aimlapi_model_cost_days SET model_charges='[["model/a","15"]]' WHERE posting_date='${candidate}';`);
+  const pending=f.marker('15');
+  f.sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('peer','aimlapi','peer','connected','2025-01-01',0);
+    INSERT INTO admin VALUES (1,'fixture-hash','https://fixture.example','en','UTC','USD','2026-03-01');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','fixture',1);
+    UPDATE cost_anomaly_notification_settings SET enabled=1,aimlapi_model_connection_id='one';`);
+  f.sql.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,
+    recovery_threshold,last_anomaly_day,billing_account_key) VALUES ('earlier','peer',?,'USD',?,?,'{"kind":"spike","expected":"2","observed":"15"}','2',?,?)`)
+    .run(metric,dateAt(-1),midnight(candidate),dateAt(-1),payer);
+  const read=async()=>{
+    const report=await loadAimlapiCostIncidentAssessment(f.db,pending,now);
+    assert.ok(report?.account && report.models);
+    return report;
+  };
+  const apply=async(report:Awaited<ReturnType<typeof read>>)=>applyCostAnomalyAssessment(f.db,pending,report.account!,
+    {assessedAt:asOf,aimlapiEvidence:report});
+  const first=await read();
+  f.onBatchStart(()=>f.sql.exec("DELETE FROM connections WHERE id='peer'"));
+  assert.equal(await apply(first),'stale');
+  for (const table of ['cost_anomaly_incidents','aimlapi_cost_anomaly_assessed_days','aimlapi_model_anomaly_assessed_days','notification_outbox'])
+    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM '+table).get()?.n,0,table);
+  assert.equal(f.sql.prepare('SELECT pending_token FROM cost_anomaly_progress').get()?.pending_token,pending.token);
+  assert.equal(await apply(await read()),'opened');
+  const incidents=f.sql.prepare('SELECT aimlapi_model_id FROM cost_anomaly_incidents ORDER BY aimlapi_model_id').all();
+  assert.deepEqual(incidents.map(i=>i.aimlapi_model_id),[null,'model/a']);
+  const sent=f.sql.prepare(`SELECT i.metric_id,o.channel FROM notification_outbox o
+    JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id`).all();
+  assert.deepEqual(sent.map(i=>({...i})),[{metric_id:metric,channel:'slack'}]);
 });

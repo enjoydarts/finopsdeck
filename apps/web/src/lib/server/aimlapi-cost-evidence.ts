@@ -8,10 +8,10 @@ import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evi
 type ModelCoverage='complete'|'unavailable'|'too_many';
 export type AimlapiCostEvidence = DailyCostEvidenceReport & {modelCoverage?:ModelCoverage};
 
-const maximumModelBytes=64*1024;
-const maximumModelTuples=1024;
+export const maximumModelBytes=64*1024;
+export const maximumModelTuples=1024;
 const dollars=/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
-const validAmount=(value:unknown):value is string=>typeof value==='string' && value.length<=228 && dollars.exec(value)?.[0]===value;
+export const validAimlapiAmount=(value:unknown):value is string=>typeof value==='string' && value.length<=228 && dollars.exec(value)?.[0]===value;
 
 function comparisonDates(windows:CostChangeWindows) {
   const dates:string[]=[];
@@ -25,16 +25,16 @@ function comparisonDates(windows:CostChangeWindows) {
   return dates;
 }
 
-function modelResources(text:string,amount:string):DailyCostReading['resources'] {
+export function modelResources(text:string|unknown[],amount:string):DailyCostReading['resources'] {
   try {
-    const entries:unknown=JSON.parse(text);
+    const entries:unknown=typeof text==='string' ? JSON.parse(text) : text;
     if (!Array.isArray(entries) || entries.length>128) return;
     const resources=[];
     let previous='',sum='0';
     for (const entry of entries) {
       if (!Array.isArray(entry) || entry.length!==2) return;
       const [id,charge]=entry;
-      if (typeof id!=='string' || !id.startsWith('model/') || id.length>606 || id<=previous || !validAmount(charge)) return;
+      if (typeof id!=='string' || !id.startsWith('model/') || id.length>606 || id<=previous || !validAimlapiAmount(charge)) return;
       const label=decodeURIComponent(id.slice(6));
       if (/[\r\n\u2028\u2029]/u.test(label) || 'model/'+modelId(label)!==id) return;
       resources.push({id,label,amount:charge});
@@ -47,7 +47,7 @@ function modelResources(text:string,amount:string):DailyCostReading['resources']
 
 // The day receipt owns the optional breakdown. A peer can contradict it only if
 // its own receipt and ledger confirm the same payer, day, time and account amount.
-const verifiedModelCharges=(asOf:string)=>`CASE WHEN typeof(p.model_charges)='text' AND length(CAST(p.model_charges AS BLOB))<=16384
+export const verifiedModelCharges=(asOf:string)=>`CASE WHEN typeof(p.model_charges)='text' AND length(CAST(p.model_charges AS BLOB))<=16384
   AND json_valid(p.model_charges) AND NOT EXISTS (
     SELECT 1 FROM aimlapi_model_cost_days q JOIN connections owner ON owner.id=q.connection_id AND owner.generation=q.generation
       AND owner.provider_id='aimlapi'
@@ -90,7 +90,7 @@ export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWi
   const rows:DailyCostReading[]=[];
   const resources:NonNullable<DailyCostReading['resources']>[]=[];
   for (const {date,chargeEnd,observedAt,amount,charges} of results) {
-    if (!date || !chargeEnd || !observedAt || !validAmount(amount)) continue;
+    if (!date || !chargeEnd || !observedAt || !validAimlapiAmount(amount)) continue;
     rows.push({date,currency:'USD',amount,observedAt,chargeEnd,chargeStart:date+'T00:00:00.000Z',
       sourceRecordKey:JSON.stringify([aimlapiWalletCharge,scope.payer,date]),projects:[]});
     if (modelCoverage==='complete') {
@@ -128,7 +128,7 @@ export async function loadAimlapiAnomalyEvidence(db:D1Database,id:string|undefin
     .bind(id??null,start,end,asOf).all<AnomalyEvidenceRow>();
   // Withhold oversized history while retaining the selected day's independently bounded breakdown.
   const modelsTooMany=results.some(({charges})=>charges==='too_many');
-  const days=results.flatMap(({date,observedAt,amount,charges})=> date!==null && observedAt!==null && validAmount(amount)
+  const days=results.flatMap(({date,observedAt,amount,charges})=> date!==null && observedAt!==null && validAimlapiAmount(amount)
     ? [{date,observedAt,amount,resources:charges && charges!=='too_many' ? modelResources(charges,amount) : undefined}] : []);
   return {scope:results[0]!,days,modelsTooMany,candidateUnverified:results.at(-1)?.candidateUnverified===1};
 }

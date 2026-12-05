@@ -17,7 +17,7 @@ const webhook = 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/aimlapi-loca
 const sensitive = /AIMLTEST|485371962|fixture-private@|private-inference|private-payment|private-refund/;
 const token = () => randomBytes(32).toString('base64url');
 
-function workerFixture(entrypoint, amounts, revisedDate, chargesByDay) {
+function workerFixture(entrypoint, amounts, revisedDate, chargesByDay, revisedCharges) {
   return `
     import worker from ${JSON.stringify('./' + basename(entrypoint))};
     import { AsyncLocalStorage } from 'node:async_hooks';
@@ -61,6 +61,7 @@ function workerFixture(entrypoint, amounts, revisedDate, chargesByDay) {
     const amounts = ${JSON.stringify(amounts)};
     const revisedDate = ${JSON.stringify(revisedDate)};
     const chargesByDay = ${JSON.stringify(chargesByDay)};
+    const revisedCharges = ${JSON.stringify(revisedCharges)};
     const page = data => Response.json({data, pagination:{has_more:false, next_cursor:null}});
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init), url = new URL(request.url), q = url.searchParams;
@@ -92,7 +93,8 @@ function workerFixture(entrypoint, amounts, revisedDate, chargesByDay) {
       }
       if (url.pathname !== '/v2/billing/transactions' || q.get('limit') !== '100') throw Error('Unexpected wallet route');
       const amount = date===revisedDate && (mode==='corrected' || mode==='mismatch') ? 2 : amounts[date];
-      const entries = chargesByDay[date] ?? (amount ? [['fixture/chat', amount]] : []);
+      const correction = date===revisedDate && mode==='corrected' ? revisedCharges : undefined;
+      const entries = correction ?? chargesByDay[date] ?? (amount ? [['fixture/chat', amount]] : []);
       const debitStart = Date.parse(date+'T12:00:00Z');
       const debits = entries.map(([model,usd],index)=>({created_at:new Date(debitStart-index*1000).toISOString(),direction:'CHARGE',type:'MODEL_USAGE',
         amount:{usd,credits:usd*100},model,reference_id:'private-inference-'+date+'-'+index}));
@@ -116,7 +118,7 @@ async function until(statement, accepted) {
   assert.fail('Collection did not finish: ' + JSON.stringify(row));
 }
 
-async function withAimlapiWorker({label,now,amounts={},revisedDate,chargesByDay={}},check) {
+async function withAimlapiWorker({label,now,amounts={},revisedDate,chargesByDay={},revisedCharges},check) {
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-aimlapi-month-'));
   const bundle = join(root, 'worker'), configPath = join(root, 'wrangler.json');
@@ -128,7 +130,7 @@ async function withAimlapiWorker({label,now,amounts={},revisedDate,chargesByDay=
   assert.equal(adapter.split(responseOptions).length,2);
   await writeFile(adapterFile,adapter.replace(responseOptions,responseOptions + ' platform: { env },'));
   const fixture = join(bundle, 'upstream-fixture.mjs');
-  await writeFile(fixture, workerFixture(config.main,amounts,revisedDate,chargesByDay));
+  await writeFile(fixture, workerFixture(config.main,amounts,revisedDate,chargesByDay,revisedCharges));
   config.main = fixture;
   config.assets.directory = resolve(dirname(built), config.assets.directory);
   await writeFile(configPath, JSON.stringify(config));
@@ -665,5 +667,152 @@ test('AI/ML API opt-in monitors one payer day, retries an eligible notice and re
     assert.equal(await pending.first(),null);
     assert.deepEqual((await deliveries()).results.map(row=>row.status),[429,200],'revised evidence suppresses the pending notice');
     assert.equal((await incident(revisedDate)).observed,'15','review revisions leave opening evidence intact');
+  });
+});
+
+test('AI/ML API scheduled model monitoring opens, acknowledges and resolves one model while the payer total stays flat', {timeout:70_000}, async () => {
+  const now = '2026-03-09T20:00:00.000Z';
+  const day = '2026-03-08', revisedDate = '2026-03-13';
+  const label = 'Synthetic model monitoring wallet';
+  const baseline = ['2026-03-01','2026-03-02','2026-03-03','2026-03-04','2026-03-05','2026-03-06','2026-03-07'];
+  const typical = [['fixture/chat',2.25],['fixture/legacy',7.75]];
+  const chargesByDay = {
+    ...Object.fromEntries(baseline.map(date=>[date,typical])),
+    [day]: [['fixture/chat',6.5],['fixture/legacy',3.5]],
+    '2026-03-09': typical,
+    '2026-03-10': [['fixture/legacy',7.75],[null,2.25]],
+    '2026-03-11': [['fixture/legacy',10]],
+    '2026-03-12': [['fixture/legacy',10]],
+    [revisedDate]: [['fixture/chat',9.5],['fixture/legacy',0.5]]
+  };
+  await withAimlapiWorker({label,now,chargesByDay,revisedDate,revisedCharges:typical},async ({
+    DB,request,action,bearer,countReads,importDay,collect,runCron,addPeer,setClock,htmlFor,future
+  }) => {
+    const modelId = 'model/fixture%2Fchat';
+    const peer = 'a1000000-0000-4000-8000-000000000005';
+    const rules = '/alerts/rules';
+    const select = id => action(rules+'?/saveAimlapiAnomaly',{aimlapiConnection:id});
+    const models = (id,enabled) => action(rules+'?/saveAimlapiAnomaly',{
+      aimlapiConnection:id,aimlapiModelField:'1',...(enabled ? {aimlapiModelEnabled:'1'} : {})
+    });
+    const incident = date => DB.prepare(`SELECT id,connection_id AS connectionId,metric_id AS metric,billing_account_key AS payer,
+      aimlapi_model_label AS label,aimlapi_model_opening_evidence AS evidence,opening_assessment AS assessment,
+      aimlapi_model_last_day AS lastDay,healthy_days AS healthy,acknowledged_at AS acknowledged,resolved_day AS resolved
+      FROM cost_anomaly_incidents WHERE aimlapi_model_id=? AND opened_day=?`).bind(modelId,date).first();
+    const incidentCount = () => DB.prepare('SELECT count(*) AS count FROM cost_anomaly_incidents').first('count');
+    const accountCount = () => DB.prepare('SELECT count(*) AS count FROM cost_anomaly_incidents WHERE aimlapi_model_id IS NULL').first('count');
+    const watermark = payer => DB.prepare(`SELECT last_assessed_day AS day,last_assessed_token AS token
+      FROM aimlapi_model_anomaly_assessed_days WHERE billing_account_key=?`).bind(payer).first();
+    const pendingNotice = id => DB.prepare("SELECT 1 FROM notification_outbox WHERE anomaly_incident_id=? AND state='pending'").bind(id).first();
+    const deliveries = () => DB.prepare('SELECT message,status FROM fixture_deliveries ORDER BY rowid').all();
+    const assessmentPath = '/api/v1/cost-anomalies?' + new URLSearchParams({provider:'aimlapi',connectionId,date:day});
+    const review = '/costs?' + new URLSearchParams({aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:day}) +
+      '#aimlapi-cost-anomaly-title';
+
+    for (const date of baseline) await importDay(date);
+    await collect(now);
+    assert.equal(await incidentCount(),0);
+    assert.ok((await htmlFor(rules)).includes('data-aimlapi-model-monitoring="off"'),'model monitoring starts off');
+    await action('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:webhook,enabled:'on'});
+    await action(rules+'?/saveAnomaly',{notify:'on'});
+    await select(connectionId);
+    const accountRules = await htmlFor(rules);
+    assert.match(accountRules,/data-aimlapi-anomaly-monitoring="active"/);
+    assert.match(accountRules,/data-aimlapi-model-monitoring="off"/);
+    await models(connectionId,true);
+    assert.match(await htmlFor(rules),/data-aimlapi-model-monitoring="active"/);
+    await collect('2026-03-09T20:20:00.000Z');
+    await runCron('2026-03-09T20:25:00.000Z');
+
+    const opened = await incident(day);
+    assert.ok(opened,'the model’s increase opens an incident even with no change in the account total');
+    assert.deepEqual([opened.connectionId,opened.label,opened.lastDay,opened.healthy,opened.resolved],
+      [connectionId,'fixture/chat',day,0,null]);
+    assert.equal(await accountCount(),0);
+    assert.equal(await incidentCount(),1);
+    assert.match(opened.payer,/^[0-9a-f]{64}$/);
+    const assessed = await watermark(opened.payer);
+    assert.equal(assessed.day,day);
+    const [evidencePayer,,evidenceModel,readings] = JSON.parse(opened.evidence);
+    assert.deepEqual([evidencePayer,evidenceModel],[opened.payer,modelId]);
+    assert.deepEqual(readings.slice(-8),[...baseline.map(date=>[date,'2.25']),[day,'6.5']]);
+    const response = await request(assessmentPath,{headers:bearer});
+    assert.equal(response.status,200);
+    const {data:{series:[reviewSeries]}} = await response.json();
+    assert.deepEqual([reviewSeries.assessment.kind,reviewSeries.assessment.observed,reviewSeries.assessment.delta],['normal','10','0']);
+    const finding = reviewSeries.modelAnomalies.findings.find(({id})=>id===modelId);
+    assert.deepEqual(JSON.parse(opened.assessment),finding?.assessment);
+    const overview = await htmlFor('/');
+    assert.match(overview,/data-aimlapi-model-attention/);
+    assert.ok(overview.includes(`data-attention-id="anomaly:${opened.id}"`));
+    const costs = await htmlFor('/costs?incident='+opened.id);
+    assert.ok(costs.includes(`id="cost-anomaly-${opened.id}"`));
+    for (const html of [overview,costs]) {
+      assert.match(html,/fixture\/chat/);
+      assert.ok(html.replaceAll('&amp;','&').includes(review));
+      assert.ok(!html.includes(opened.payer) && !html.includes(opened.metric));
+    }
+
+    assert.ok(await pendingNotice(opened.id));
+    await runCron('2026-03-09T20:30:00.000Z');
+    const sent = (await deliveries()).results;
+    assert.deepEqual(sent.map(row=>row.status),[200]);
+    assert.match(sent[0].message,/fixture\/chat/);
+    const incidentLink = sent[0].message.match(/\/costs\?[^)\s>]+#cost-anomaly-[0-9a-f-]+/)?.[0];
+    assert.ok(incidentLink,'the notice links to the exact model incident');
+    const link = new URL(incidentLink,'https://fixture.invalid');
+    assert.equal(link.hash,'#cost-anomaly-'+opened.id);
+    assert.deepEqual(Object.fromEntries(link.searchParams),{
+      aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:day,incident:opened.id
+    });
+    assert.ok(!sent[0].message.includes(opened.payer) && !sent[0].message.includes(opened.metric));
+    assert.doesNotMatch(sent[0].message,sensitive);
+    await action('/costs?/acknowledgeAnomaly',{id:opened.id});
+    assert.ok((await incident(day)).acknowledged);
+    assert.ok(!(await htmlFor('/')).includes(`data-attention-id="anomaly:${opened.id}"`));
+
+    await addPeer(peer,'Another credential for the same payer');
+    await select(peer);
+    assert.match(await htmlFor(rules),/data-aimlapi-model-monitoring="off"/);
+    await models(peer,true);
+    await collect('2026-03-09T20:40:00.000Z',peer);
+    await runCron('2026-03-09T20:45:00.000Z');
+    assert.deepEqual(await watermark(opened.payer),assessed);
+    assert.equal(await incidentCount(),1,'switching credentials does not reassess a payer day');
+    await DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(future,peer).run();
+    await select(connectionId);
+    await models(connectionId,true);
+
+    const recovery = async (collectDay,lastDay,healthy,resolved = null) => {
+      await collect(collectDay+'T20:00:00.000Z');
+      await runCron(collectDay+'T20:05:00.000Z');
+      const state = await incident(day);
+      assert.deepEqual([state.lastDay,state.healthy,state.resolved,state.evidence],[lastDay,healthy,resolved,opened.evidence]);
+    };
+    await recovery('2026-03-10','2026-03-09',1);
+    await recovery('2026-03-11','2026-03-09',1); // The positive unnamed residual leaves the missing model unknown.
+    await recovery('2026-03-12','2026-03-11',1); // A fully attributed day supplies zero, with no carryover across the gap.
+    await recovery('2026-03-13','2026-03-12',2,'2026-03-12');
+
+    await collect('2026-03-14T20:00:00.000Z');
+    await runCron('2026-03-14T20:05:00.000Z');
+    const later = await incident(revisedDate);
+    assert.ok(later && await pendingNotice(later.id));
+    await setClock('2026-03-14T20:06:00.000Z','corrected');
+    await importDay(revisedDate);
+    const corrected = await DB.prepare('SELECT amount,model_charges FROM aimlapi_model_cost_days WHERE connection_id=? AND posting_date=?')
+      .bind(connectionId,revisedDate).first();
+    assert.equal(corrected.amount,'10');
+    assert.deepEqual(JSON.parse(corrected.model_charges),[[modelId,'2.25'],['model/fixture%2Flegacy','7.75']]);
+    await runCron('2026-03-14T20:10:00.000Z');
+    assert.equal(await pendingNotice(later.id),null);
+    assert.deepEqual((await deliveries()).results,sent,'a correction to the model amount suppresses the unsent notice at the same account total');
+    assert.equal((await incident(revisedDate)).evidence,later.evidence);
+    assert.equal(await accountCount(),0);
+    await models(connectionId,false);
+    const accountOnly = await htmlFor(rules);
+    assert.match(accountOnly,/data-aimlapi-model-monitoring="off"/);
+    assert.match(accountOnly,/data-aimlapi-anomaly-monitoring="active"/);
+    assert.equal(await countReads(),7*4+8*5+4,'only history and snapshot collection request provider data');
   });
 });

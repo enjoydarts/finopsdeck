@@ -18,10 +18,12 @@ export function vercelAnomalyEvidenceHref(connectionId:string,openedDay:string):
   }) + '#vercel-cost-anomaly-title';
 }
 
-export function aimlapiAnomalyEvidenceHref(connectionId:string,openedDay:string):string {
-  return '/costs?' + new URLSearchParams({
+export function aimlapiAnomalyEvidenceHref(connectionId:string,openedDay:string,incidentId?:string):string {
+  const query=new URLSearchParams({
     aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:openedDay
-  }) + '#aimlapi-cost-anomaly-title';
+  });
+  if (incidentId) query.set('incident',incidentId);
+  return '/costs?' + query + (incidentId ? '#cost-anomaly-' + encodeURIComponent(incidentId) : '#aimlapi-cost-anomaly-title');
 }
 
 export function isGitHubProductFocusId(value: string): boolean {

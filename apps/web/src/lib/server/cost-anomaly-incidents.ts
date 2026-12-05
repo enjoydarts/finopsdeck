@@ -24,7 +24,9 @@ import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
 import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIAnomalyProofCtes } from './openai-cost-anomaly-tracking.ts';
-import { aimlapiAnomalyEligible,aimlapiAnomalyProof,aimlapiAnomalyProofCtes } from './aimlapi-cost-anomaly-tracking.ts';
+import { aimlapiAnomalyEligible,aimlapiAnomalyProof,aimlapiAnomalyProofCtes,aimlapiModelAnomalyProof,aimlapiModelAnomalyProofCtes,
+  type AimlapiCostIncidentEvidence } from './aimlapi-cost-anomaly-tracking.ts';
+import { aimlapiModelIncidentClaim, aimlapiModelIncidentWrites } from './aimlapi-model-incidents.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 import { vercelAnomalyEligible, vercelAnomalyProof, vercelAnomalyProofCtes } from './vercel-cost-anomaly-tracking.ts';
@@ -362,7 +364,7 @@ const openAIPendingEvidence = `p.pending_billing_account_key IS NULL AND p.pendi
 
 const aimlapiPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND p.pending_day=date('now','-1 day')
-  AND ${aimlapiAnomalyEligible} AND ${aimlapiAnomalyProof}`;
+  AND ${aimlapiAnomalyEligible}`;
 
 const vercelPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${vercelAnomalyEligible} AND ${vercelAnomalyProof}`;
@@ -406,6 +408,37 @@ function atOrBelowOpeningBaseline(amount:string|null,threshold:string):boolean {
 
 type AccountReceiptProof = {proof:string;previousComparableAmount:string|null};
 
+function aimlapiModelGuards() {
+  const predicate=`${aimlapiPendingEvidence} AND ${aimlapiModelAnomalyProof}`;
+  return {
+    proof:guardPending(predicate,aimlapiModelAnomalyProofCtes+', '),
+    // The claim is the first statement in this transaction and checks the live date and full evidence.
+    // Use its unique token for subsequent writes so midnight cannot split an accepted claim from its incident.
+    claimed:guardPending(aimlapiModelIncidentClaim)
+  };
+}
+
+function claimProof(proof:string) {
+  return JSON.stringify({...JSON.parse(proof),modelClaimToken:crypto.randomUUID().replaceAll('-','')});
+}
+
+export async function recoverAimlapiModelIncidents(db:D1Database,pending:CostAnomalyPending,report:AimlapiCostIncidentEvidence,assessedAt:string) {
+  if (pending.provider!=='aimlapi' || report.account!==null || !report.models) return false;
+  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps}=report.thresholds;
+  const binding=[pending.connectionId,pending.metricId,pending.currency,pending.date,pending.generation,pending.token,assessedAt,
+    pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,pending.reportedCost??null,
+    minimumAbsoluteIncrease,minimumRelativeIncreaseBps,claimProof(report.proof)] as const;
+  const guards=aimlapiModelGuards();
+  const batch=await aimlapiModelIncidentWrites(db,pending,report.models,null,guards.proof,guards.claimed,binding);
+  if (!batch) return false;
+  const discard=db.prepare(`${guards.claimed}
+    UPDATE cost_anomaly_progress SET ${clearPending}
+    WHERE connection_id=?1 AND metric_id=?2 AND currency=?3 AND EXISTS (SELECT 1 FROM pending)`).bind(...binding);
+  // A stale claim keeps the pending token available for a later assessment.
+  await db.batch([batch.claim,...batch.writes,discard]);
+  return true;
+}
+
 /**
  * Applies one durable assessment for each increasing native reporting date. Replays and
  * corrections can still change the read-only assessment, but never reopen an
@@ -418,7 +451,7 @@ export async function applyCostAnomalyAssessment(
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
     openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;
     githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
-    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof;aimlapiEvidence?:AccountReceiptProof}
+    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof;aimlapiEvidence?:AccountReceiptProof & Pick<AimlapiCostIncidentEvidence,'models'>}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
@@ -443,16 +476,17 @@ export async function applyCostAnomalyAssessment(
       pending.date !== eligibleDate) {
     return 'stale';
   }
+  const scheduledModels=aimlapi ? aimlapiEvidence?.models : undefined;
   const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
     pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
     assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
-    recheckPrevious ? accountEvidence?.proof ?? null
+    recheckPrevious ? (scheduledModels && accountEvidence ? claimProof(accountEvidence.proof) : accountEvidence?.proof ?? null)
       : pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
   const activeScope = pending.provider === 'anthropic' || openrouter || openai
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
-  const guardedPending = aimlapi ? guardPending(aimlapiPendingEvidence,aimlapiAnomalyProofCtes+', ')
+  let guardedPending = aimlapi ? guardPending(`${aimlapiPendingEvidence} AND ${aimlapiAnomalyProof}`,aimlapiAnomalyProofCtes+', ')
     : vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
     : github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
@@ -471,6 +505,13 @@ export async function applyCostAnomalyAssessment(
 
   let result: ApplyResult = 'assessed';
   const writes: D1PreparedStatement[] = [];
+  const modelGuards=scheduledModels ? aimlapiModelGuards() : null;
+  const models=modelGuards && scheduledModels ? await aimlapiModelIncidentWrites(db,pending,scheduledModels,assessment.thresholds,
+    modelGuards.proof,modelGuards.claimed,binding,state.incidentId) : null;
+  if (models && modelGuards) {
+    writes.push(models.claim);
+    guardedPending=modelGuards.claimed;
+  }
   const anomaly = isAnomaly(assessment);
   if (state.incidentId !== null) {
     const threshold = state.recoveryThreshold!;
@@ -537,6 +578,7 @@ export async function applyCostAnomalyAssessment(
   if (openrouter && openRouterEvidence?.groups) {
     writes.push(...await openRouterGroupIncidentWrites(db,pending,openRouterEvidence.groups,guardedPending,binding));
   }
+  if (models) writes.push(...models.writes);
 
   // An incident can belong to an earlier credential for this payer. If that
   // connection was deleted after the state read, leave the date available to retry.

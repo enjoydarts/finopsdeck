@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
-import { getAimlapiCostAnomalyConnection, getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
+import { getAimlapiCostAnomalySettings, getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
   getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
   setAimlapiCostAnomalyConnection, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
@@ -20,7 +20,7 @@ export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
     openrouter, openrouterConnections, moonshotConnectionId, moonshotConnections,
-    github, openai, vercelConnectionId, vercelConnections, aimlapiConnectionId, aimlapiConnections] = await Promise.all([
+    github, openai, vercelConnectionId, vercelConnections, aimlapi, aimlapiConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
@@ -28,7 +28,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
     getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB),
     getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel'),
-    getAimlapiCostAnomalyConnection(DB), providerConnections(DB, 'aimlapi')
+    getAimlapiCostAnomalySettings(DB), providerConnections(DB, 'aimlapi')
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
@@ -48,7 +48,8 @@ export const load: PageServerLoad = async ({ locals }) => {
     openaiChoices: openai.choices,
     vercelConnectionId,
     vercelChoices: vercelConnections.map(({ id, label, status }) => ({ id, label, status })),
-    aimlapiConnectionId,
+    aimlapiConnectionId: aimlapi.connectionId,
+    aimlapiModelEnabled: aimlapi.modelEnabled,
     aimlapiChoices: aimlapiConnections.map(({ id, label, status }) => ({ id, label, status })),
     decimalMark: decimalMark(locals.locale)
   };
@@ -57,10 +58,20 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
   saveAimlapiAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
+    if ([...form.keys()].some(key => key !== 'aimlapiConnection' && key !== 'aimlapiModelField' && key !== 'aimlapiModelEnabled')) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
     const [submitted, ...duplicates] = form.getAll('aimlapiConnection');
+    const [modelField, ...duplicateModelFields] = form.getAll('aimlapiModelField');
+    const [model, ...duplicateModels] = form.getAll('aimlapiModelEnabled');
+    if (duplicateModelFields.length || duplicateModels.length || (modelField !== undefined && modelField !== '1') ||
+      (model !== undefined && (modelField !== '1' || model !== '1'))) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const modelEnabled = modelField === '1' ? model === '1' : undefined;
     const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
     if (duplicates.length || !selection.success ||
-      !await setAimlapiCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setAimlapiCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, modelEnabled)) {
       return fail(400, { error: 'alertRules.aimlapiAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

@@ -1,8 +1,11 @@
 import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
+import { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyThresholds } from '../../../../../packages/pricing/src/anomalies.ts';
 import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiCostAnomalyDate, type AimlapiCostAnomalySeries } from './aimlapi-cost-anomalies.ts';
+import { verifiedModelCharges } from './aimlapi-cost-evidence.ts';
 import { aimlapiChargeLedger, aimlapiEvidenceCtes, aimlapiSourceAvailable, aimlapiWalletMetricMatch } from './aimlapi-cost-forecast.ts';
+import { maxAimlapiModelAnomalyCandidates } from './aimlapi-model-anomaly-assessment.ts';
+import { aimlapiModelWindowCtes, decodeAimlapiModelWindow, type AimlapiMonitoringDay } from './aimlapi-model-monitoring-evidence.ts';
 import { aimlapiWalletBalanceSource, aimlapiWalletDebitSource } from './aimlapi-wallet-receipts.ts';
 import type { CollectionJob } from './collector.ts';
 import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
@@ -74,9 +77,10 @@ export function aimlapiCostAnomalyPendingWrites(db:D1Database,job:CollectionJob,
 // An already-persisted contradiction vetoes a decision even if its clock is ahead of the worker.
 const conflictsThrough="'9999-12-31T23:59:59.999Z'";
 
-export function aimlapiOpeningSnapshotCtes(connection:string,start:string,end:string,asOf:string,through:string) {
+export function aimlapiOpeningSnapshotCtes(connection:string,start:string,end:string,asOf:string,through:string,includeModels=false) {
   const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps}=defaultCostAnomalyThresholds;
-  return `${aimlapiEvidenceCtes(true,false,through,{connection,start,end,asOf,positiveThrough:through})},
+  return `${aimlapiEvidenceCtes(true,false,through,{connection,start,end,asOf,positiveThrough:through,
+    modelCharges:includeModels ? verifiedModelCharges(through) : undefined})},
     aimlapi_day AS (SELECT d.date,
       CASE WHEN e.observedAt<=${asOf} THEN e.amount END AS amount,
       CASE WHEN e.observedAt<=${asOf} THEN e.observedAt END AS observedAt,
@@ -93,11 +97,12 @@ export function aimlapiOpeningSnapshotCtes(connection:string,start:string,end:st
     aimlapi_snapshot AS (SELECT w.payer,w.generation,a.readings,t.absolute,t.relative,
       json_array(w.payer,w.generation,w.walletObservedAt,w.debitAt,w.collectedAt,t.absolute,t.relative,json(a.readings),json(a.later)) AS signature,
       json_array(w.payer,w.generation,json(a.amounts)) AS semantic
-      FROM wallet w CROSS JOIN aimlapi_window a CROSS JOIN aimlapi_thresholds t)`;
+      FROM wallet w CROSS JOIN aimlapi_window a CROSS JOIN aimlapi_thresholds t)
+    ${includeModels ? ', '+aimlapiModelWindowCtes(asOf) : ''}`;
 }
 
-function proofCtes(proof:string,asOf:string) {
-  return aimlapiOpeningSnapshotCtes('?1',`json_extract(${proof},'$.start')`,`json_extract(${proof},'$.end')`,asOf,conflictsThrough);
+function proofCtes(proof:string,asOf:string,includeModels=false) {
+  return aimlapiOpeningSnapshotCtes('?1',`json_extract(${proof},'$.start')`,`json_extract(${proof},'$.end')`,asOf,conflictsThrough,includeModels);
 }
 function matches(proof:string,asOf:string) {
   return `(p.pending_day=date(${asOf},'-1 day') AND json_extract(${proof},'$.start')=date(p.pending_day,'-28 days')
@@ -107,8 +112,13 @@ function matches(proof:string,asOf:string) {
 }
 export const aimlapiAnomalyProofCtes=proofCtes('?14','?7');
 export const aimlapiAnomalyProof=matches('?14','?7');
+export const aimlapiModelAnomalyProofCtes=proofCtes('?14','?7',true);
+export const aimlapiModelAnomalyProof=`${aimlapiAnomalyProof} AND EXISTS (
+  SELECT 1 FROM aimlapi_model_window w WHERE w.modelSignature=json_extract(?14,'$.modelSignature'))
+  AND EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1
+    AND s.aimlapi_connection_id=p.connection_id AND s.aimlapi_model_connection_id=p.connection_id)`;
 
-type Snapshot={payer:string;readings:string;signature:string;semantic:string;absolute:string;relative:number};
+type Snapshot={payer:string;readings:string;signature:string;semantic:string;absolute:string;relative:number;modelSignature?:string};
 
 function assess(snapshot:Snapshot,start:string,end:string,date:string,asOf:string) {
   const rows:[string,string|null,string|null][]=JSON.parse(snapshot.readings);
@@ -117,7 +127,7 @@ function assess(snapshot:Snapshot,start:string,end:string,date:string,asOf:strin
     minimumAbsoluteIncrease:snapshot.absolute,minimumRelativeIncreaseBps:snapshot.relative});
   const series:Omit<AimlapiCostAnomalySeries,'modelAnomalies'>|null=candidate?.[1]!=null
     ? {receiptState:'comparable',observedAt:candidate[2],assessment} : null;
-  return {proof:JSON.stringify({start,end,asOf,signature:snapshot.signature,semantic:snapshot.semantic}),series,
+  return {proof:JSON.stringify({start,end,asOf,signature:snapshot.signature,semantic:snapshot.semantic,modelSignature:snapshot.modelSignature}),series,
     billingAccountKey:snapshot.payer,previousComparableAmount:rows.at(-2)?.[1]??null};
 }
 
@@ -125,20 +135,39 @@ const exactPending=`(p.connection_id,p.pending_day,p.pending_generation,p.pendin
   p.pending_billing_account_key,p.pending_source_record_key,p.pending_reported_cost)=(?1,?2,?3,?4,?5,?6,?7,?8)`;
 const pendingArgs=(p:CostAnomalyPending)=>[p.connectionId,p.date,p.generation,p.token,p.observedThrough,p.billingAccountKey,p.sourceRecordKey,p.reportedCost??null] as const;
 
+export interface AimlapiCostIncidentEvidence {
+  account:DailyCostAnomaly|null;
+  proof:string;
+  previousComparableAmount:string|null;
+  thresholds:DailyCostAnomalyThresholds;
+  models?:readonly AimlapiMonitoringDay[];
+}
+
 export async function loadAimlapiCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending,now:Date):
-Promise<{account:DailyCostAnomaly|null;proof:string;previousComparableAmount:string|null}|null> {
+Promise<AimlapiCostIncidentEvidence|null> {
   if (pending.provider!=='aimlapi' || pending.metricId!==aimlapiWalletCharge || pending.currency!=='USD' ||
     pending.date!==aimlapiCostAnomalyDate(undefined,now) || pending.observedThrough>now.toISOString()) return null;
   const start=shiftForecastDate(pending.date,-28),end=shiftForecastDate(pending.date,1);
-  const row=await db.prepare(`WITH RECURSIVE ${aimlapiOpeningSnapshotCtes('?1','?9','?10','?11',conflictsThrough)}
-    SELECT s.* FROM aimlapi_snapshot s CROSS JOIN cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
+  const includeModels=await db.prepare(`SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1
+    AND s.aimlapi_connection_id=?1 AND s.aimlapi_model_connection_id=?1
+    AND NOT EXISTS (SELECT 1 FROM aimlapi_model_anomaly_assessed_days d WHERE d.billing_account_key=?2 AND d.last_assessed_day>=?3)`)
+    .bind(pending.connectionId,pending.billingAccountKey,pending.date).first()!==null;
+  const row=await db.prepare(`WITH RECURSIVE ${aimlapiOpeningSnapshotCtes('?1','?9','?10','?11',conflictsThrough,includeModels)}
+    SELECT s.*${includeModels ? ',w.modelSignature' : ''} FROM aimlapi_snapshot s
+    ${includeModels ? 'CROSS JOIN aimlapi_model_window w' : ''}
+    CROSS JOIN cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
     WHERE ${exactPending} AND ${aimlapiAnomalyEligible} AND s.payer=p.pending_billing_account_key AND s.generation=p.pending_generation`)
     .bind(...pendingArgs(pending),start,end,now.toISOString()).first<Snapshot>();
   if (!row) return null;
   const {series,proof,previousComparableAmount}=assess(row,start,end,pending.date,now.toISOString());
-  const account=series?.observedAt===pending.observedThrough && series.assessment.observed===pending.reportedCost &&
-    series.assessment.kind!=='unavailable' ? series.assessment : null;
-  return {account,proof,previousComparableAmount:account ? previousComparableAmount : null};
+  const anchored=series?.observedAt===pending.observedThrough && series.assessment.observed===pending.reportedCost;
+  const account=anchored && series.assessment.kind!=='unavailable' ? series.assessment : null;
+  const models=anchored && row.modelSignature ? decodeAimlapiModelWindow(row.modelSignature,now.toISOString()) : null;
+  const modelCandidate=models?.at(-1);
+  const modelCount=modelCandidate?.resources?.length;
+  return {account,proof,previousComparableAmount:account ? previousComparableAmount : null,
+    thresholds:{minimumAbsoluteIncrease:row.absolute,minimumRelativeIncreaseBps:row.relative},
+    ...(models && modelCandidate?.date===pending.date && modelCount!==undefined && modelCount<=maxAimlapiModelAnomalyCandidates && {models})};
 }
 
 export async function loadAimlapiOpeningEvidence(db:D1Database,connectionId:string,date:string,now:Date) {

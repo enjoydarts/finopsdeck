@@ -588,3 +588,87 @@ test('Overview follows the selected AI/ML wallet and links the existing payer in
   f.sqlite.prepare('UPDATE connections SET generation=1 WHERE id=?').run(selected);
   assert.deepEqual(await anomalies(),[]);
 });
+
+test('Overview shows one actionable AI/ML model per selected, verified wallet and keeps account attention', async () => {
+  using f = fixture();
+  const original = '10000000-0000-4000-8000-000000000030';
+  const selected = '10000000-0000-4000-8000-000000000031';
+  const replacement = '10000000-0000-4000-8000-000000000032';
+  const day = '2026-01-27';
+  const payer = 'd'.repeat(64);
+  const otherPayer = 'e'.repeat(64);
+  f.connect(original,{providerId:'aimlapi',status:'paused'});
+  f.connect(selected,{providerId:'aimlapi',label:'Selected wallet'});
+  f.connect(replacement,{providerId:'aimlapi',label:'Replacement wallet'});
+  const saveSelection = (id: string, model: boolean) => {
+    f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id=?,aimlapi_model_connection_id=? WHERE id=1')
+      .run(id,model ? id : null);
+  };
+  saveSelection(selected,false);
+  const wallet = f.sqlite.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts
+    (connection_id,generation,billing_account_key,observed_at,collected_at,posting_date) VALUES (?,0,?,?,?,?)`);
+  for (const id of [selected,replacement]) {
+    wallet.run(id,payer,observedAt,observedAt,day);
+    f.sqlite.prepare('UPDATE connections SET collection_sources=? WHERE id=?')
+      .run(JSON.stringify([{id:'aimlapi-wallet',status:'available'}]),id);
+  }
+  const opening = JSON.stringify({kind:'spike',observed:'12',expected:'2'});
+  const metric = 'aimlapi.daily_reported_model_cost';
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES ('account',?,?,'USD',?,?,?,'2',?,?)`).run(original,metric,day,observedAt,opening,day,payer);
+  const insertModel = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key,
+      aimlapi_model_id,aimlapi_model_label,aimlapi_model_last_day,aimlapi_model_last_receipt_at,aimlapi_model_last_connection_id,
+      aimlapi_model_generation,aimlapi_model_opening_evidence,acknowledged_at)
+    VALUES (?,?,?,'USD',?,?,?,'2',?,?,?,?,?,?,?,?,'[]',?)`);
+  function model(id: string, minute: string, options: {payer?: string; connection?: string; generation?: number; acknowledged?: boolean} = {}) {
+    const accountKey = options.payer ?? payer;
+    const label = 'fixture/' + id;
+    const modelId = 'model/' + encodeURIComponent(label);
+    insertModel.run(id,original,metric+'/'+accountKey+'/'+modelId,day,'2026-01-28T11:'+minute+':00.000Z',opening,
+      day,accountKey,modelId,label,day,observedAt,options.connection ?? selected,options.generation ?? 0,
+      options.acknowledged ? now.toISOString() : null);
+  }
+  model('latest','25');
+  model('previous','20');
+  model('other-payer','45',{payer:otherPayer});
+  model('old-generation','40',{generation:1});
+  model('acknowledged','35',{acknowledged:true});
+  model('old-connection','30',{connection:original});
+  const anomalies = async () => (await f.load({expanded:true})).items.filter(({category})=>category==='anomaly');
+  assert.deepEqual((await anomalies()).map(({id})=>id),['anomaly:account']);
+
+  saveSelection(selected,true);
+  const visible = await anomalies();
+  assert.deepEqual(visible.map(({id})=>id),['anomaly:latest','anomaly:account']);
+  assert.deepEqual(visible[0],{
+    id:'anomaly:latest',category:'anomaly',severity:'warning',label:'Selected wallet',providerId:'aimlapi',
+    at:day,atKind:'date',metricId:metric,detailLabel:'fixture/latest',
+    amount:{value:'12',currency:'USD',unit:'money'},limit:{value:'2',currency:'USD',unit:'money'},
+    href:'/costs?aimlapiAnomaly=1&aimlapiAnomalyConnection='+selected+'&aimlapiAnomalyDate='+day+'#aimlapi-cost-anomaly-title',
+    incidentHref:'/costs?incident=latest#cost-anomaly-latest'
+  });
+  assert.ok(!JSON.stringify(visible).includes(payer));
+  const outsideScope = (await connections(f.db)).filter(connection => connection.id !== selected);
+  assert.deepEqual((await f.load({connections:outsideScope})).items.filter(({category})=>category==='anomaly'),[]);
+  const aged = (await f.load({now:new Date('2026-04-03T12:00:00.000Z')})).items.find(({id})=>id==='anomaly:latest');
+  assert.equal(aged?.href,'/costs?incident=latest#cost-anomaly-latest');
+
+  f.sqlite.prepare("UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id='latest'").run(now.toISOString());
+  assert.deepEqual((await anomalies()).map(({id})=>id),['anomaly:previous','anomaly:account']);
+  saveSelection(replacement,true);
+  assert.deepEqual((await anomalies()).map(({id})=>id),['anomaly:account']);
+
+  f.sqlite.prepare("UPDATE cost_anomaly_incidents SET aimlapi_model_last_connection_id=? WHERE id='previous'").run(replacement);
+  assert.deepEqual((await anomalies()).map(({id,label,href})=>[id,label,href]),[
+    ['anomaly:previous','Replacement wallet','/costs?aimlapiAnomaly=1&aimlapiAnomalyConnection='+replacement+
+      '&aimlapiAnomalyDate='+day+'#aimlapi-cost-anomaly-title'],
+    ['anomaly:account','Replacement wallet','/costs?aimlapiAnomaly=1&aimlapiAnomalyConnection='+replacement+
+      '&aimlapiAnomalyDate='+day+'#aimlapi-cost-anomaly-title']
+  ]);
+  f.sqlite.prepare("UPDATE connections SET status='partial',last_attempt_at=? WHERE id=?").run(now.getTime(),replacement);
+  assert.deepEqual(await anomalies(),[]);
+  f.sqlite.prepare("UPDATE connections SET status='connected',generation=1 WHERE id=?").run(replacement);
+  assert.deepEqual(await anomalies(),[]);
+});

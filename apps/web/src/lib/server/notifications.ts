@@ -7,6 +7,7 @@ import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
 import { aimlapiAnomalyEvidenceHref, openAIAnomalyEvidenceHref, vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
 import { aimlapiOpeningSnapshotCtes, loadAimlapiOpeningEvidence } from './aimlapi-cost-anomaly-tracking.ts';
+import { loadAimlapiModelOpeningEvidence } from './aimlapi-model-opening-notification.ts';
 import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMetric,
   loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
@@ -141,6 +142,8 @@ interface ClaimedDelivery {
   openrouterGroupKind: 'provider' | 'model' | null;
   openrouterGroupLabel: string | null;
   githubProductLabel: string | null;
+  aimlapiModelId: string | null;
+  aimlapiModelLabel: string | null;
   contractReminderId: number | null;
   ociDimensionIncidentId: string | null;
   scheduledReportCadence: ReportCadence | null;
@@ -232,30 +235,39 @@ async function canDeliverVercelOpening(db:D1Database,job:ClaimedDelivery,id:numb
 }
 
 async function canDeliverAimlapiOpening(db:D1Database,job:ClaimedDelivery,id:number,token:string,clock:()=>number) {
-  if (job.providerId!=='aimlapi' || job.metricId!==aimlapiWalletCharge || !job.connectionId || !job.anomalyDay || job.currency!=='USD')
+  const model=job.aimlapiModelId;
+  if (job.providerId!=='aimlapi' || (!model && job.metricId!==aimlapiWalletCharge) || !job.connectionId || !job.anomalyDay || job.currency!=='USD')
     return false;
   const now=new Date(clock());
   if (!aimlapiCostAnomalyDate(job.anomalyDay,now)) return false;
-  const evidence=await loadAimlapiOpeningEvidence(db,job.connectionId,job.anomalyDay,now);
+  const evidence=model ? await loadAimlapiModelOpeningEvidence(db,job.connectionId,job.anomalyDay,model,now)
+    : await loadAimlapiOpeningEvidence(db,job.connectionId,job.anomalyDay,now);
   const series=evidence?.series;
-  const snapshot=aimlapiOpeningSnapshotCtes('?4',"json_extract(?5,'$.start')","json_extract(?5,'$.end')",'?6',"'9999-12-31T23:59:59.999Z'");
+  const snapshot=aimlapiOpeningSnapshotCtes('?4',"json_extract(?5,'$.start')","json_extract(?5,'$.end')",'?6',"'9999-12-31T23:59:59.999Z'",!!model);
+  const openingEvidence=model ? 'i.aimlapi_model_opening_evidence' : 'i.aimlapi_opening_evidence';
+  const metric=model ? `'${aimlapiWalletCharge}/'||i.billing_account_key||'/'||i.aimlapi_model_id` : `'${aimlapiWalletCharge}'`;
   const current=await db.prepare(`WITH ${snapshot}
-    SELECT o.due_at AS leaseExpiresAt,a.signature IS json_extract(?5,'$.signature') AS evidenceCurrent,
-      a.payer=i.billing_account_key AND a.payer=?7 AND a.semantic=i.aimlapi_opening_evidence
+    SELECT o.due_at AS leaseExpiresAt,(a.signature IS json_extract(?5,'$.signature')
+      ${model ? "AND (CASE WHEN a.payer IS NOT NULL THEN w.modelSignature END) IS json_extract(?5,'$.modelSignature')" : ''}) AS evidenceCurrent,
+      a.payer=i.billing_account_key AND a.payer=?7
+      AND ${model ? "json_extract(?5,'$.modelSemantic')" : 'a.semantic'}=${openingEvidence}
       AND i.opening_assessment=?8 AS openingCurrent,
       c.status='pending' AND c.collection_started_at IS NOT NULL AND c.collection_cursor GLOB 'aiml:????-??-??:*:[0-9]*:s'
-        AND c.generation=json_extract(i.aimlapi_opening_evidence,'$[1]') AND NOT EXISTS (
+        AND c.generation=json_extract(${openingEvidence},'$[1]') AND NOT EXISTS (
           SELECT 1 FROM aimlapi_wallet_forecast_receipts r WHERE r.connection_id=c.id AND r.generation=c.generation
             AND r.billing_account_key<>i.billing_account_key
         ) AS awaitingManagement
     FROM notification_outbox o JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
     JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.id=?9 AND i.connection_id=?4
-      AND i.metric_id='${aimlapiWalletCharge}' AND i.currency='USD' AND i.opened_day=?10 AND i.resolved_at IS NULL
+      AND i.metric_id=${metric} AND i.aimlapi_model_id IS ?11 AND i.aimlapi_model_label IS ?12
+      AND i.currency='USD' AND i.opened_day=?10 AND i.resolved_at IS NULL
     JOIN cost_anomaly_notification_settings s ON s.id=1 AND s.enabled=1 AND s.aimlapi_connection_id=i.connection_id
+      ${model ? 'AND s.aimlapi_model_connection_id=i.connection_id' : ''}
     JOIN connections c ON c.id=i.connection_id AND c.provider_id='aimlapi' AND c.status<>'paused'
-    LEFT JOIN aimlapi_snapshot a ON 1 WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'`)
+    LEFT JOIN aimlapi_snapshot a ON 1 ${model ? 'CROSS JOIN aimlapi_model_window w' : ''}
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'`)
     .bind(id,token,job.revision,job.connectionId,evidence?.proof ?? null,now.toISOString(),evidence?.billingAccountKey ?? null,
-      series ? JSON.stringify(series.assessment) : null,job.anomalyId,job.anomalyDay)
+      series ? JSON.stringify(series.assessment) : null,job.anomalyId,job.anomalyDay,model,job.aimlapiModelLabel)
     .first<{leaseExpiresAt:number;evidenceCurrent:number;openingCurrent:number;awaitingManagement:number}>();
   if (!current) return false;
   // A change during evaluation (including a UTC retention rollover) needs a fresh, bounded outbox attempt.
@@ -294,6 +306,9 @@ function deliveryMessage(job: ClaimedDelivery): string {
       const scope = t(job.locale,job.openrouterGroupKind === 'provider' ? 'costChanges.openRouterProvider' : 'costChanges.openRouterModel');
       details.push(scope + ' · ' + webhookLabel(job.kind,job.openrouterGroupLabel));
     }
+    if (job.aimlapiModelLabel) {
+      details.push(t(job.locale,'costChanges.openRouterModel') + ' · ' + webhookLabel(job.kind,job.aimlapiModelLabel));
+    }
     if (job.githubProductLabel) {
       details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,job.githubProductLabel));
     }
@@ -310,9 +325,9 @@ function deliveryMessage(job: ClaimedDelivery): string {
         ? [job.origin+openAIAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       ...(job.metricId===vercelBilledMetric && job.connectionId
         ? [job.origin+vercelAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
-      ...(job.providerId==='aimlapi' && job.metricId===aimlapiWalletCharge && job.connectionId
-        ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
-      anomalyLink(job.origin, job.anomalyId)
+      ...(job.providerId==='aimlapi' && (job.metricId===aimlapiWalletCharge || job.aimlapiModelId) && job.connectionId
+        ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.aimlapiModelId ? job.anomalyId : undefined)] : []),
+      ...(job.aimlapiModelId ? [] : [anomalyLink(job.origin, job.anomalyId)])
     ].join('\n');
   }
   if (low && currency && amount !== null && threshold !== null) {
@@ -394,7 +409,7 @@ export async function drainNotificationOutbox(
           i.cloudflare_zone_id IS NOT NULL AS cloudflareZone,
           CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
           i.openrouter_group_kind AS openrouterGroupKind,i.openrouter_group_label AS openrouterGroupLabel,
-          i.github_product_label AS githubProductLabel,
+          i.github_product_label AS githubProductLabel,i.aimlapi_model_id AS aimlapiModelId,i.aimlapi_model_label AS aimlapiModelLabel,
           COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
         FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
         JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
@@ -457,7 +472,7 @@ export async function drainNotificationOutbox(
       } else {
         message = deliveryMessage(job);
       }
-      const aimlapiOpening=job.anomalyId!==null && (job.providerId==='aimlapi' || job.metricId===aimlapiWalletCharge);
+      const aimlapiOpening=job.anomalyId!==null && (job.providerId==='aimlapi' || job.metricId===aimlapiWalletCharge || job.aimlapiModelId!==null);
       if (job.scheduledReportCadence !== null) {
         const deliverable = await db.prepare(`SELECT 1 FROM notification_outbox o
           JOIN notification_channels n ON n.kind = o.channel

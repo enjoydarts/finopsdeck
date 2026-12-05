@@ -8,7 +8,7 @@ export type AimlapiModelAnomalyAssessment =
   | {state:'unavailable'|'too_many'}
   | {state:'ready';present:number;comparable:number;anomalous:number;findings:AimlapiModelAnomalyFinding[]};
 
-const maximumCandidates = 32;
+export const maxAimlapiModelAnomalyCandidates = 32;
 const maximumFindings = 5;
 
 /** Resource amounts come from the same verified USD receipts as the account amount. */
@@ -16,7 +16,7 @@ export function assessAimlapiModelAnomalies(date:string,thresholds:DailyCostAnom
   days:readonly VerifiedModelDay[]):AimlapiModelAnomalyAssessment {
   const candidates = days.find(day=>day.date===date)?.resources;
   if (!candidates) return {state:'unavailable'};
-  if (candidates.length>maximumCandidates) return {state:'too_many'};
+  if (candidates.length>maxAimlapiModelAnomalyCandidates) return {state:'too_many'};
 
   const byDate = days.map(({date,amount,resources})=>({
     date,

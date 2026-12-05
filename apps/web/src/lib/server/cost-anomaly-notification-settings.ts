@@ -112,16 +112,29 @@ export async function setVercelCostAnomalyConnection(db:D1Database,id:string|nul
   return saved !== null;
 }
 
-export async function getAimlapiCostAnomalyConnection(db:D1Database):Promise<string|null> {
-  const row = await db.prepare(`SELECT aimlapi_connection_id AS connectionId
-    FROM cost_anomaly_notification_settings WHERE id=1`).first<{connectionId:string|null}>();
-  return row?.connectionId ?? null;
+export async function getAimlapiCostAnomalySettings(db: D1Database) {
+  const row = await db.prepare(`
+    SELECT s.aimlapi_connection_id AS connectionId, active.id = s.aimlapi_model_connection_id AS modelEnabled
+    FROM cost_anomaly_notification_settings s
+    LEFT JOIN connections active ON active.id = s.aimlapi_connection_id
+      AND active.provider_id = 'aimlapi' AND active.status <> 'paused'
+    WHERE s.id = 1
+  `).first<{ connectionId: string | null; modelEnabled: number | null }>();
+  return { connectionId: row?.connectionId ?? null, modelEnabled: row?.modelEnabled === 1 };
 }
 
-export async function setAimlapiCostAnomalyConnection(db:D1Database,id:string|null):Promise<boolean> {
-  const saved = await db.prepare(`UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id=?1
-    WHERE id=1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections c WHERE c.id=?1 AND c.provider_id='aimlapi'
-      AND c.status<>'paused')) RETURNING id`).bind(id).first<{id:number}>();
+export async function setAimlapiCostAnomalyConnection(db: D1Database, id: string | null, modelEnabled?: boolean): Promise<boolean> {
+  const saved = await db.prepare(`
+    UPDATE cost_anomaly_notification_settings SET aimlapi_connection_id = ?1,
+      aimlapi_model_connection_id = CASE
+        WHEN ?1 IS NULL OR aimlapi_connection_id IS NOT ?1 OR ?2 = 0 THEN NULL
+        WHEN ?2 = 1 OR aimlapi_model_connection_id = ?1 THEN ?1
+      END
+    WHERE id = 1 AND (?1 IS NULL OR EXISTS (
+      SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'aimlapi' AND status <> 'paused'
+    ))
+    RETURNING id
+  `).bind(id, modelEnabled === undefined ? null : Number(modelEnabled)).first<{ id: number }>();
   return saved !== null;
 }
 

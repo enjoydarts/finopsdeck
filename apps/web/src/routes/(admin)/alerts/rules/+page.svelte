@@ -19,6 +19,10 @@
     vercelConnection ? { vercelAnomaly: '1', vercelConnection: vercelConnection.id } : { vercelAnomaly: '1' }
   ) + '#vercel-cost-anomaly-title');
   let aimlapiConnection = $derived(data.aimlapiChoices.find(({ id }) => id === data.aimlapiConnectionId));
+  let aimlapiConnectionId = $derived(aimlapiConnection?.id ?? '');
+  let aimlapiModelEnabled = $derived(data.aimlapiModelEnabled);
+  let canMonitorAimlapiModels = $derived(Boolean(aimlapiConnection && aimlapiConnection.status !== 'paused' &&
+    aimlapiConnectionId === aimlapiConnection.id));
   let aimlapiReviewHref = $derived('/costs?' + new URLSearchParams(
     aimlapiConnection && aimlapiConnection.status !== 'paused'
       ? { aimlapiAnomaly: '1', aimlapiAnomalyConnection: aimlapiConnection.id } : { aimlapiAnomaly: '1' }
@@ -233,16 +237,17 @@
   </form>
   <form method="POST" action="?/saveAimlapiAnomaly" class="stack-form mt-6"
     aria-labelledby="aimlapi-anomaly-settings-title" data-aimlapi-anomaly-settings
-    data-aimlapi-anomaly-monitoring={aimlapiConnection?.status === 'paused' ? 'paused' : aimlapiConnection ? 'active' : 'off'}>
+    data-aimlapi-anomaly-monitoring={aimlapiConnection?.status === 'paused' ? 'paused' : aimlapiConnection ? 'active' : 'off'}
+    data-aimlapi-model-monitoring={data.aimlapiModelEnabled && aimlapiConnection && aimlapiConnection.status !== 'paused' ? 'active' : 'off'}>
     <label class="field">
       <span id="aimlapi-anomaly-settings-title">{t(locale, 'alertRules.aimlapiAnomalyConnection')}</span>
-      <select name="aimlapiConnection"
+      <select name="aimlapiConnection" bind:value={aimlapiConnectionId}
         aria-invalid={form?.error === 'alertRules.aimlapiAnomalyInvalid' || undefined}
         aria-describedby={aimlapiConnection?.status === 'paused'
           ? 'aimlapi-anomaly-explanation aimlapi-anomaly-paused' : 'aimlapi-anomaly-explanation'}>
-        <option value="" selected={!aimlapiConnection}>{t(locale, 'alertRules.aimlapiAnomalyNone')}</option>
+        <option value="">{t(locale, 'alertRules.aimlapiAnomalyNone')}</option>
         {#each data.aimlapiChoices as connection (connection.id)}
-          <option value={connection.id} selected={connection.id === aimlapiConnection?.id} disabled={connection.status === 'paused'}>
+          <option value={connection.id} disabled={connection.status === 'paused'}>
             {connection.label}{connection.status === 'paused' ? ' · ' + t(locale, 'connections.statusPaused') : ''}
           </option>
         {/each}
@@ -252,6 +257,22 @@
     {#if aimlapiConnection?.status === 'paused'}
       <p class="panel-note" id="aimlapi-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
     {/if}
+    <input type="hidden" name="aimlapiModelField" value="1" />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="aimlapiModelEnabled" value="1" checked={canMonitorAimlapiModels && aimlapiModelEnabled}
+          onchange={({ currentTarget }) => { aimlapiModelEnabled = currentTarget.checked; }}
+          disabled={!canMonitorAimlapiModels}
+          aria-describedby={canMonitorAimlapiModels ? 'aimlapi-model-description' : 'aimlapi-model-description aimlapi-model-requires-connection'} />
+        <span>{t(locale, 'alertRules.aimlapiModelMonitoring')}</span>
+      </label>
+      <p class="page-description" id="aimlapi-model-description">
+        {t(locale, 'providers.verificationExperimental')} · {t(locale, 'alertRules.aimlapiModelMonitoringDescription')}
+      </p>
+      {#if !canMonitorAimlapiModels}
+        <p class="panel-note" id="aimlapi-model-requires-connection">{t(locale, 'alertRules.aimlapiModelRequiresConnection')}</p>
+      {/if}
+    </div>
     <div class="flex flex-wrap gap-2">
       <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
       <a class="button button-secondary" href={aimlapiReviewHref}

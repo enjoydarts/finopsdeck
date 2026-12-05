@@ -11,6 +11,7 @@ import { aimlapiWalletCharge, moonshotDailyCharge } from '../../../../../package
 import { aimlapiAnomalyEvidenceHref, githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref,
   vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
+import { aimlapiSourceAvailable } from './aimlapi-cost-forecast.ts';
 import { aimlapiWalletBalanceSource } from './aimlapi-wallet-receipts.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
@@ -102,6 +103,9 @@ const accountIncidentFields = `a.id AS id,a.connection_id AS connectionId,a.open
   a.recovery_threshold AS limitValue`;
 const actionableVercelIncident = `i.metric_id='${vercelBilledMetric}' AND i.currency='USD'
   AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2`;
+const publishedAimlapiWallet = `c.provider_id='aimlapi' AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
+  AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))
+  AND ${aimlapiSourceAvailable(aimlapiWalletBalanceSource)}`;
 
 async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],now:string,closedVercelPeriod?:string) {
   const cloudflareIds=candidates.filter(row=>row.receiptProvider==='cloudflare').map(row=>row.connectionId);
@@ -210,14 +214,12 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         AND wallet.collected_at<=c.last_collected_at
       JOIN cost_anomaly_incidents a ON a.billing_account_key=wallet.billing_account_key
         AND a.metric_id='${aimlapiWalletCharge}' AND a.currency='USD' AND a.resolved_at IS NULL AND a.acknowledged_at IS NULL AND a.opened_at<=?2
-      WHERE c.provider_id='aimlapi' AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
-        AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))
-        AND (SELECT count(*)=1 AND min(value->>'$.status')='available' AND count(value->>'$.error')=0
-          FROM json_each(CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END)
-          WHERE type='object' AND value->>'$.id'='${aimlapiWalletBalanceSource}')
+      WHERE ${publishedAimlapiWallet}
         AND c.id=(SELECT aimlapi_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
-    db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+    // D1 accepts at most five terms in one compound SELECT.
+    db.prepare(`WITH existing_dimensions AS (
+      SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
         a.resource_label AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
         a.recovery_threshold AS limitValue
@@ -273,6 +275,24 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'github' AND c.id = (SELECT github_connection_id FROM cost_anomaly_notification_settings
         WHERE id=1 AND github_product_connection_id=github_connection_id)
+      )
+      SELECT * FROM existing_dimensions
+      UNION ALL
+      SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        '${aimlapiWalletCharge}' AS metricId,a.aimlapi_model_label AS resourceLabel,
+        a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue
+      FROM cost_anomaly_notification_settings s
+      CROSS JOIN connections c ON c.id=s.aimlapi_model_connection_id
+      CROSS JOIN aimlapi_wallet_forecast_receipts wallet ON wallet.connection_id=c.id AND wallet.generation=c.generation
+        AND wallet.observed_at<=wallet.collected_at AND wallet.collected_at<=c.last_collected_at
+      CROSS JOIN cost_anomaly_incidents a ON a.id = (
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_aimlapi_model
+        WHERE i.aimlapi_model_last_connection_id=c.id AND i.aimlapi_model_generation=c.generation
+          AND i.billing_account_key=wallet.billing_account_key AND i.aimlapi_model_last_receipt_at<=wallet.collected_at
+          AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2 AND i.aimlapi_model_id IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE s.id=1 AND s.aimlapi_model_connection_id=s.aimlapi_connection_id AND ${publishedAimlapiWallet}
+        AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'aimlapi'))
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {

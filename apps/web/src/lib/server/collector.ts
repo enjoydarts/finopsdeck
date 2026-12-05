@@ -58,6 +58,7 @@ import { claimCloudflareDailyBilling, cloudflareDailyBillingDate, finishCloudfla
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
   applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardCostAnomalyPending, discardOciCostAnomalyPending,
+  recoverAimlapiModelIncidents,
   ociCostAnomalyPendingWrite, ociEmptyCostAnomalyWrite, type CostAnomalyPending
 } from './cost-anomaly-incidents.ts';
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
@@ -254,7 +255,8 @@ export async function runScheduler(env: Env): Promise<void> {
         const report = await loadAimlapiCostIncidentAssessment(env.DB,pending,new Date());
         if (report?.account) await applyCostAnomalyAssessment(env.DB,pending,report.account,
           {assessedAt:new Date().toISOString(),aimlapiEvidence:report});
-        else if (report) await discardAimlapiCostAnomalyPending(env.DB,pending,report.proof);
+        else if (report && !await recoverAimlapiModelIncidents(env.DB,pending,report,new Date().toISOString()))
+          await discardAimlapiCostAnomalyPending(env.DB,pending,report.proof);
       } else if (pending.provider === 'vercel') {
         const report = await loadVercelCostIncidentAssessment(env.DB,pending,scheduledAt);
         if (report?.account) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,vercelEvidence:report});
