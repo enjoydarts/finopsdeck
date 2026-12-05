@@ -12,6 +12,7 @@ import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/ser
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
+import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
@@ -51,15 +52,21 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');
       const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
       const [displayCurrency, ...extraCurrencies] = query.getAll('displayCurrency');
-      if (extraProviders.length || extraPeriods.length || extraCurrencies.length ||
+      const [openAiArchiveId, ...extraArchives] = query.getAll('openAiArchiveId');
+      if (openAiArchiveId !== undefined && !hasWorkspacePermission(locals.member?.role, 'admin')) {
+        return json({ error: { code: 'forbidden', message: t(locals.locale, 'error.forbidden') } }, { status: 403 });
+      }
+      if (extraProviders.length || extraPeriods.length || extraCurrencies.length || extraArchives.length ||
         query.getAll('connectionId').length > 1 ||
-        [...query.keys()].some(key => !['provider','period','displayCurrency','connectionId'].includes(key))) return invalid();
+        [...query.keys()].some(key => !['provider','period','displayCurrency','connectionId','openAiArchiveId'].includes(key))) return invalid();
       const provider = costChangeProviders.find(option => option === providerInput);
       const period = costChangePeriods.find(option => option === periodInput);
       if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency) ||
         connectionId !== undefined && (!costChangeConnectionProviders.has(provider) || !z.uuid().safeParse(connectionId).success)) return invalid();
+      if (openAiArchiveId !== undefined &&
+          (provider !== 'openai' || connectionId === undefined || !z.uuidv4().safeParse(openAiArchiveId).success)) return invalid();
       return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency,
-        connectionId:connectionId?.toLowerCase() }), meta: { asOf } });
+        connectionId:connectionId?.toLowerCase(), openAiArchiveId:openAiArchiveId?.toLowerCase() }), meta: { asOf } });
     }
     case 'forecast': {
       if (window || query.getAll('connectionId').length > 1 || !z.uuid().optional().safeParse(connectionId).success) return invalid();

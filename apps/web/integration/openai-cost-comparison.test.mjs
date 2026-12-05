@@ -9,6 +9,7 @@ import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
 import {getCostChangeWindows} from '../../../packages/pricing/src/cost-changes.ts';
 import {openaiOrganizationCostRef} from '../../../packages/providers/src/cost-mapping.ts';
 import {formatAlertValue} from '../src/lib/alert-values.ts';
+import {digestToken} from '../../../packages/core/src/security.ts';
 
 const workspace = fileURLToPath(new URL('..',import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
@@ -134,6 +135,7 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     assert.match(html,/name="connectionId"/);
     assert.match(html,new RegExp('/dashboards/openai\\?connection='+connectionId));
     assert.ok(html.includes(formatAlertValue('ja',exact,'USD','money')));
+    await assertArchivedCostComparison(DB,request,browser,{cookie,bearer,base,changes,api,scope,previous,current,observedAt,exact});
     await DB.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)').bind(connectionId,current.slice(0,10),observedAt).run();
     assert.deepEqual((await readComparison(scope)).comparisons,[]);
 
@@ -144,6 +146,106 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     await rm(root,{recursive:true,force:true});
   }
 });
+
+async function assertArchivedCostComparison(db,request,browser,context) {
+  const {cookie,bearer,base,changes,api,scope,previous,current,observedAt,exact} = context;
+  const archiveId = '16d3343f-3901-41af-b9d6-6d8a5641852c';
+  const partialId = '16d3343f-3901-41af-b9d6-6d8a5641852d';
+  const archivedName = 'project-distinct-archived-evidence';
+  const former = previous.slice(0,10);
+  const recent = current.slice(0,10);
+  const partition = (day,total,identified,unattributed) => ({
+    day,currency:'USD',total,groupedTotal:total,savedTotal:total,savedObservedAt:observedAt,
+    groups:[[archivedName,identified],[null,unattributed]].map(([name,amount])=>({name,amount,quantity:null,quantityUnit:null}))
+  });
+  const rows = [partition(former,'0','1','-1'),partition(recent,exact,'3.250000000000000001','3')];
+  const save = (id,snapshot,capturedAt = observedAt) => db.prepare(`INSERT INTO openai_cost_breakdown_archives
+    (id,connection_id,generation,grouping,from_day,to_day,read_at,matched_count,snapshot)
+    VALUES (?, ?, 0, 'project_id', ?, ?, ?, ?, ?)`)
+    .bind(id,connectionId,former,recent,capturedAt,snapshot.length,JSON.stringify(snapshot));
+  const viewer = token();
+  const viewerId = '8af9cf47-8b9b-415f-98e6-eae9dbf49ae3';
+  const viewerCookie = 'finopsdeck_session='+viewer;
+  await db.batch([
+    db.prepare("UPDATE connections SET status='connected' WHERE id=?").bind(connectionId),
+    db.prepare("INSERT INTO credentials (connection_id,encrypted) VALUES (?,'fixture-unused')").bind(connectionId),
+    save(archiveId,rows),save(partialId,[rows[1]],new Date(Date.parse(observedAt)+1).toISOString()),
+    db.prepare(`INSERT INTO workspace_members (id,role,status,locale,time_zone,display_currency,created_at)
+      VALUES (?,'viewer','active','ja','Asia/Tokyo','USD',?)`).bind(viewerId,observedAt),
+    db.prepare('INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at) VALUES (?,?,?)')
+      .bind(await digestToken(viewer),viewerId,Date.parse(observedAt)+dayMs)
+  ]);
+  const archiveQuery = '&openAiArchiveId='+archiveId;
+  const ownerApi = async (query = archiveQuery) => {
+    const response = await request(api+scope+query,{headers:{cookie}});
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    return (await response.json()).data;
+  };
+  const callMcp = (auth,selected = archiveId) => request('/mcp',{
+    method:'POST',headers:{origin:base,...auth,'content-type':'application/json',accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'get_cost_changes',
+      arguments:{provider:'openai',period:'day',connectionId,openAiArchiveId:selected}}})
+  });
+  const expected = {state:'ready',currency:'USD',previous:'0',current:exact,delta:exact,matched:1,
+    groups:[{name:archivedName,previous:'1',current:'3.250000000000000001',delta:'2.250000000000000001'}],
+    other:null,residual:'4'};
+  const selected = await ownerApi();
+  assert.equal(selected.openAiArchive.state,'ready');
+  assert.deepEqual(selected.openAiArchive.summary,{id:archiveId,from:former,to:recent,grouping:'project_id',readAt:observedAt,matchedCount:2});
+  assert.deepEqual(selected.openAiArchive.series,[expected]);
+  const native = await ownerApi('');
+  assert.equal(native.openAiArchive,undefined);
+  assert.deepEqual(selected.comparisons,native.comparisons);
+  const mcp = await callMcp({cookie});
+  assert.equal(mcp.status,200);
+  assert.deepEqual((await mcp.json()).result.structuredContent.data,selected);
+  for (const headers of [bearer,{cookie:viewerCookie}]) {
+    const denied = await request(api+scope+archiveQuery,{headers});
+    assert.equal(denied.status,403);
+    assert.doesNotMatch(await denied.text(),new RegExp(archivedName+'|'+archiveId));
+    const deniedTool = await callMcp(headers);
+    assert.equal(deniedTool.status,200);
+    const tool = await deniedTool.json();
+    assert.equal(tool.result.isError,true);
+    assert.doesNotMatch(JSON.stringify(tool),new RegExp(archivedName+'|'+archiveId));
+  }
+  assert.equal((await request(api+archiveQuery,{headers:{cookie}})).status,400);
+  assert.equal((await request(api+scope+archiveQuery+archiveQuery,{headers:{cookie}})).status,400);
+  const resultPage = await browser(changes+scope+archiveQuery);
+  assert.equal(resultPage.status,200);
+  const rendered = await resultPage.text();
+  assert.match(rendered,/data-openai-archive-comparison="ready"/);
+  assert.match(rendered,/data-openai-archive-currency="USD"/);
+  assert.ok(rendered.includes(archivedName));
+  assert.match(rendered,/name="openAiArchiveId"/);
+  assert.equal((await browser(changes+scope+archiveQuery+'&period=week')).status,400);
+  assert.equal((await browser('/costs/changes?provider=openai&period=bad'+scope+archiveQuery)).status,400);
+  const overviewBookmark = await browser('/costs/changes?provider=openai&period=monthToDate&currency=USD&dimension=projects'+scope+archiveQuery);
+  assert.equal(overviewBookmark.status,200);
+  const monthMarkup = await overviewBookmark.text();
+  assert.match(monthMarkup,/data-openai-archive-comparison="ready"/);
+  assert.match(monthMarkup,/data-openai-archive-series="incomplete"/);
+  assert.doesNotMatch(monthMarkup,new RegExp(archivedName));
+  const viewerBase = await request(changes+scope,{headers:{cookie:viewerCookie}});
+  assert.equal(viewerBase.status,200);
+  assert.doesNotMatch(await viewerBase.text(),new RegExp('name="openAiArchiveId"|'+archivedName+'|'+archiveId));
+  assert.equal((await request(changes+scope+archiveQuery,{headers:{cookie:viewerCookie}})).status,403);
+
+  const missing = await ownerApi('&openAiArchiveId='+partialId);
+  assert.deepEqual(missing.openAiArchive.series,[{state:'incomplete',currency:'USD',missingDates:[former],changedDates:[]}]);
+  await db.prepare(`UPDATE cost_records SET reported_cost='10.250000000000000001'
+    WHERE connection_id=? AND billing_currency='USD' AND charge_period_start=?`).bind(connectionId,current).run();
+  const revised = await ownerApi();
+  assert.equal(revised.comparisons[0].delta,'10.250000000000000001');
+  assert.deepEqual(revised.openAiArchive.series,[{state:'incomplete',currency:'USD',missingDates:[],changedDates:[recent]}]);
+  await db.prepare(`UPDATE cost_records SET reported_cost=? WHERE connection_id=? AND billing_currency='USD' AND charge_period_start=?`)
+    .bind(exact,connectionId,current).run();
+  await db.prepare('UPDATE connections SET generation=generation+1 WHERE id=?').bind(connectionId).run();
+  const retired = await ownerApi();
+  assert.deepEqual(retired.openAiArchive,{state:'unavailable'});
+  assert.deepEqual(retired.comparisons,native.comparisons);
+}
 
 async function assertMonthEndForecast(db,request,browser,bearer) {
   const primary = 'Synthetic OpenAI forecast organization';

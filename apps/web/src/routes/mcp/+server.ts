@@ -16,6 +16,7 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { businessUnitCountScope,loadBusinessUnitCost } from '$lib/server/business-unit-costs';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
+import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -99,14 +100,23 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       provider: z.enum(costChangeProviders).default('oci'),
       period: z.enum(costChangePeriods).default('day'),
       displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional(),
-      connectionId: z.uuid().optional()
+      connectionId: z.uuid().optional(),
+      openAiArchiveId: z.uuidv4().optional().describe(
+        'Saved OpenAI cost archive. Requires provider openai, an explicit connectionId, and a workspace admin or owner session.'
+      )
     }),
     annotations
-  }, async ({ provider, period, displayCurrency, connectionId }) => {
+  }, async ({ provider, period, displayCurrency, connectionId, openAiArchiveId }) => {
+    if (openAiArchiveId !== undefined) {
+      if (!hasWorkspacePermission(locals.member?.role, 'admin')) {
+        return { isError: true, content: [{ type: 'text', text: t(locals.locale, 'error.forbidden') }] };
+      }
+      if (provider !== 'openai' || connectionId === undefined) return invalidToolInput(locals.locale);
+    }
     if (connectionId !== undefined && !costChangeConnectionProviders.has(provider)) return invalidToolInput(locals.locale);
     const now = new Date();
     return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
-      connectionId:connectionId?.toLowerCase() }), now.toISOString());
+      connectionId:connectionId?.toLowerCase(), openAiArchiveId:openAiArchiveId?.toLowerCase() }), now.toISOString());
   });
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {
     const now = new Date();

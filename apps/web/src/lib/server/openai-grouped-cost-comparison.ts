@@ -13,7 +13,7 @@ interface QuantityDrivers {
   averageCostEffect: string;
   residual: string;
 }
-interface GroupChange { name: string; previous: string; current: string; delta: string; quantityDrivers?: QuantityDrivers }
+export interface GroupChange { name: string; previous: string; current: string; delta: string; quantityDrivers?: QuantityDrivers }
 interface ComparisonCurrency {
   currency: string;
   previous: string | null;
@@ -104,7 +104,7 @@ function absolute(value: string) {
   return value.startsWith('-') ? value.slice(1) : value;
 }
 
-function compareCurrency(currency: string, before: CostSlot[], after: CostSlot[], includeQuantity: boolean): ComparisonCurrency {
+export function compareCurrency(currency: string, before: CostSlot[], after: CostSlot[], includeQuantity: boolean): ComparisonCurrency {
   const previous = total(before);
   const current = total(after);
   const delta = previous === null || current === null ? null : subtractDecimal(current, previous);

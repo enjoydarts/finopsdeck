@@ -4,6 +4,7 @@
   import { providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
   import GitHubSpendDrivers from './GitHubSpendDrivers.svelte';
+  import OpenAiArchiveComparison from './OpenAiArchiveComparison.svelte';
   import OpenRouterSpendDrivers from './OpenRouterSpendDrivers.svelte';
   import type { PageProps } from './$types';
 
@@ -20,6 +21,7 @@
   let providerName = $derived(providerText(locale, report.provider, 'name'));
   let cloudflare = $derived(report.provider === 'cloudflare');
   let openai = $derived(report.provider === 'openai');
+  let archiveComparison = $derived('openAiArchive' in report ? report.openAiArchive : undefined);
   let github = $derived(report.provider === 'github');
   let openRouter = $derived(report.provider === 'openrouter');
   let productBreakdown = $derived(cloudflare || github);
@@ -271,6 +273,11 @@
     </p>
   {/if}
 </section>
+
+{#if openai && selectedProvider === 'openai' && (data.archiveOptions || archiveComparison)}
+  <OpenAiArchiveComparison {locale} {archiveComparison} options={data.archiveOptions} period={report.period}
+    connectionId={report.connection?.id ?? data.connectionId} {fullReportLink} />
+{/if}
 
 {#if report.windows && report.gaps.length}
   {@const currentDays = daysIn(report.windows.current)}

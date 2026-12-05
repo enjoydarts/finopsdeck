@@ -630,7 +630,7 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting an OpenAI cost archive requires an administrator or owner session cookie. Read tokens can access the native comparison when the archive parameter is omitted. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
@@ -643,6 +643,9 @@
           },
           {
             "$ref": "#/components/parameters/CostChangeDisplayCurrency"
+          },
+          {
+            "$ref": "#/components/parameters/CostChangeOpenAiArchiveId"
           }
         ],
         "responses": {
@@ -684,6 +687,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -1558,7 +1564,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "finopsdeck_session",
-        "description": "Administrator session cookie."
+        "description": "Workspace session cookie. Some options require an administrator or owner session."
       }
     },
     "parameters": {
@@ -1726,6 +1732,16 @@
         },
         "description": "Add a dated exchange-rate comparison for complete series in other currencies."
       },
+      "CostChangeOpenAiArchiveId": {
+        "name": "openAiArchiveId",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+        },
+        "description": "Select one saved OpenAI cost archive. Requires provider=openai, an explicit valid connectionId, and an administrator or owner session cookie."
+      },
       "ExportFormat": {
         "name": "format",
         "in": "query",
@@ -1799,6 +1815,39 @@
                   "properties": {
                     "code": {
                       "const": "invalid_input"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Localized explanation."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Selecting an OpenAI cost archive requires an administrator or owner session.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "const": "forbidden"
                     },
                     "message": {
                       "type": "string",
@@ -5159,6 +5208,278 @@
               }
             },
             "additionalProperties": false
+          },
+          "openAiArchive": {
+            "description": "Optional detail from the selected OpenAI cost archive. Unavailable means the archive cannot be used for the selected scope. Too many means a report limit withheld the detail.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "summary",
+                  "series"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "ready"
+                  },
+                  "summary": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "from",
+                      "to",
+                      "grouping",
+                      "readAt",
+                      "matchedCount"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+                      },
+                      "from": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "to": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "grouping": {
+                        "type": "string",
+                        "enum": [
+                          "project_id",
+                          "line_item",
+                          "api_source",
+                          "completion_window"
+                        ]
+                      },
+                      "readAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "matchedCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 496,
+                        "description": "Matched day and currency partitions in the archived date range."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "series": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "state",
+                            "currency",
+                            "current",
+                            "previous",
+                            "delta",
+                            "matched",
+                            "groups",
+                            "other",
+                            "residual"
+                          ],
+                          "properties": {
+                            "state": {
+                              "const": "ready"
+                            },
+                            "currency": {
+                              "type": "string",
+                              "pattern": "^[A-Z]{3}$",
+                              "description": "ISO currency code in which the amount was reported."
+                            },
+                            "current": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "previous": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "delta": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Current amount minus previous amount."
+                            },
+                            "matched": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Groups with comparable amounts on every date in both windows."
+                            },
+                            "groups": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "name",
+                                  "current",
+                                  "previous",
+                                  "delta"
+                                ],
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "current": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  "delta": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Current amount minus previous amount."
+                                  },
+                                  "quantityDrivers": {
+                                    "type": "object",
+                                    "required": [
+                                      "unit",
+                                      "previousQuantity",
+                                      "currentQuantity",
+                                      "previousAverage",
+                                      "currentAverage",
+                                      "quantityEffect",
+                                      "averageCostEffect",
+                                      "residual"
+                                    ],
+                                    "properties": {
+                                      "unit": {
+                                        "type": "string"
+                                      },
+                                      "previousQuantity": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "currentQuantity": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "previousAverage": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "currentAverage": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "quantityEffect": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "averageCostEffect": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      },
+                                      "residual": {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                        "description": "Exact decimal string without exponent notation."
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "other": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Combined delta for comparable groups beyond the display limit, or null if all are shown."
+                            },
+                            "residual": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Delta remaining after all comparable group contributions."
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "state",
+                            "currency",
+                            "missingDates",
+                            "changedDates"
+                          ],
+                          "properties": {
+                            "state": {
+                              "const": "incomplete"
+                            },
+                            "currency": {
+                              "type": "string",
+                              "pattern": "^[A-Z]{3}$",
+                              "description": "ISO currency code in which the amount was reported."
+                            },
+                            "missingDates": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "date"
+                              }
+                            },
+                            "changedDates": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "date"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unavailable",
+                      "too_many"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "additionalProperties": false

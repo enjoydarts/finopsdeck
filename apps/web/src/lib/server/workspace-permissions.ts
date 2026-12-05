@@ -104,6 +104,10 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
 
 const authority: Record<WorkspaceRole,number> = {viewer:0,admin:1,owner:2};
 
+export function hasWorkspacePermission(role: WorkspaceRole | undefined, required: WorkspaceRole) {
+  return role !== undefined && authority[role] >= authority[required];
+}
+
 export function workspaceRouteAllowed(role: WorkspaceRole, routeId: string, method: string, params: URLSearchParams) {
   const policy = workspaceRoutePolicies.get(routeId);
   if (!policy) return false;
@@ -118,5 +122,5 @@ export function workspaceRouteAllowed(role: WorkspaceRole, routeId: string, meth
     const action = selector ? selector.slice(1) : 'default';
     if (selector !== '/default' && Object.hasOwn(policy.actions,action)) required=policy.actions[action];
   }
-  return required!==undefined && authority[role]>=authority[required];
+  return required !== undefined && hasWorkspacePermission(role,required);
 }

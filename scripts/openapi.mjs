@@ -29,6 +29,8 @@ const utc = { type: 'string', format: 'date-time' };
 const date = { type: 'string', format: 'date' };
 const decimal = { type: 'string', pattern: '^-?\\d+(?:\\.\\d+)?$', description: 'Exact decimal string without exponent notation.' };
 const currency = { type: 'string', pattern: '^[A-Z]{3}$', description: 'ISO currency code in which the amount was reported.' };
+const uuidV4 = { type: 'string', format: 'uuid',
+  pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' };
 const nil = { type: 'null' };
 const nullable = (schema) => ({ anyOf: [schema, nil] });
 const integers = (minimum, maximum) => ({ type: 'integer', minimum, ...(maximum === undefined ? {} : { maximum }) });
@@ -486,6 +488,44 @@ const costChangeExchange = object({
       rates: array(object({ date, rateDate: date, rate: decimal, source: text })) })
   ] })
 });
+const openAiArchiveGroupFields = { name: text, ...costChangeAmounts };
+const openAiArchiveGroup = object({
+  ...openAiArchiveGroupFields,
+  quantityDrivers: object({
+    unit: text, previousQuantity: decimal, currentQuantity: decimal,
+    previousAverage: decimal, currentAverage: decimal,
+    quantityEffect: decimal, averageCostEffect: decimal, residual: decimal
+  })
+}, Object.keys(openAiArchiveGroupFields));
+const openAiArchiveSeries = { oneOf: [
+  object({
+    state: literal('ready'), currency, ...costChangeAmounts,
+    matched: { ...integers(0), description: 'Groups with comparable amounts on every date in both windows.' },
+    groups: array(openAiArchiveGroup),
+    other: { ...nullable(decimal), description: 'Combined delta for comparable groups beyond the display limit, or null if all are shown.' },
+    residual: { ...decimal, description: 'Delta remaining after all comparable group contributions.' }
+  }),
+  object({
+    state: literal('incomplete'), currency,
+    missingDates: array(date), changedDates: array(date)
+  })
+] };
+const costChangeOpenAiArchive = {
+  description: 'Optional detail from the selected OpenAI cost archive. Unavailable means the archive cannot be used for the selected scope. Too many means a report limit withheld the detail.',
+  oneOf: [
+    object({
+      state: literal('ready'),
+      summary: object({
+        id: uuidV4, from: date, to: date,
+        grouping: choices('project_id', 'line_item', 'api_source', 'completion_window'),
+        readAt: utc,
+        matchedCount: { ...integers(1, 496), description: 'Matched day and currency partitions in the archived date range.' }
+      }),
+      series: array(openAiArchiveSeries)
+    }),
+    object({ state: choices('unavailable', 'too_many') })
+  ]
+};
 const costChangeReportFields = {
   provider: costChangeProvider,
   period: costChangePeriod,
@@ -498,7 +538,8 @@ const costChangeReportFields = {
 const costChangeReport = object({
   ...costChangeReportFields,
   reportingTimeZone: { ...literal('Asia/Shanghai'), description: 'Present for Moonshot. When omitted, reporting dates use UTC.' },
-  fx: costChangeExchange
+  fx: costChangeExchange,
+  openAiArchive: costChangeOpenAiArchive
 }, Object.keys(costChangeReportFields));
 const health = object({
   data: object({
@@ -573,12 +614,13 @@ const filters = ['ConnectionId', 'From', 'To'].map(parameter);
 const error = (code, description) => jsonResponse(description, object({
   error: object({ code: literal(code), message: { ...text, description: 'Localized explanation.' } })
 }));
+const errorResponses = { 400: 'InvalidInput', 403: 'Forbidden', 404: 'NotFound' };
 const operation = (operationId, summary, description, parameters, success, errors = []) => ({
   get: {
     operationId, summary, description, ...(parameters.length ? { parameters } : {}),
     responses: {
       200: success, 401: response('Unauthorized'),
-      ...Object.fromEntries(errors.map((code) => [code, response(code === 400 ? 'InvalidInput' : 'NotFound')]))
+      ...Object.fromEntries(errors.map((code) => [code, response(errorResponses[code])]))
     }
   }
 });
@@ -625,10 +667,11 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
-      [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
+      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting an OpenAI cost archive requires an administrator or owner session cookie. Read tokens can access the native comparison when the archive parameter is omitted. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
+      [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'),
+        parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
-        object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
+        object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
       'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
       [
@@ -688,7 +731,7 @@ const document = {
         description: 'Read-only access token issued in Settings. MCP OAuth tokens apply to the MCP endpoint.'
       },
       AdministratorSession: {
-        type: 'apiKey', in: 'cookie', name: sessionCookie, description: 'Administrator session cookie.'
+        type: 'apiKey', in: 'cookie', name: sessionCookie, description: 'Workspace session cookie. Some options require an administrator or owner session.'
       }
     },
     parameters: {
@@ -743,6 +786,10 @@ const document = {
         name: 'displayCurrency', in: 'query', schema: { ...currency, description: 'Supported display currency code.' },
         description: 'Add a dated exchange-rate comparison for complete series in other currencies.'
       },
+      CostChangeOpenAiArchiveId: {
+        name: 'openAiArchiveId', in: 'query', schema: uuidV4,
+        description: 'Select one saved OpenAI cost archive. Requires provider=openai, an explicit valid connectionId, and an administrator or owner session cookie.'
+      },
       ExportFormat: { name: 'format', in: 'query', schema: { ...choices('json', 'csv'), default: 'json' } }
     },
     responses: {
@@ -751,6 +798,7 @@ const document = {
         headers: { 'WWW-Authenticate': { schema: literal('Bearer realm="FinOpsDeck"') } }
       },
       InvalidInput: error('invalid_input', 'Invalid query parameters.'),
+      Forbidden: error('forbidden', 'Selecting an OpenAI cost archive requires an administrator or owner session.'),
       NotFound: error('not_found', 'Connection not found.')
     },
     schemas: schema

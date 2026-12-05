@@ -9,6 +9,7 @@ import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
 import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
 import { loadGitHubSpendDrivers, type GitHubSpendDrivers } from './github-spend-drivers.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
+import { loadOpenAiArchivedCostChanges, type OpenAiArchivedCostChanges } from './openai-archive-comparison.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
 import { addDisplayConversions } from './fx.ts';
@@ -330,15 +331,18 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
 }
 
 export async function loadCostChanges(db: D1Database, options: {
-  provider: Provider; period: CostChangePeriod; now?: Date; displayCurrency?: string; connectionId?:string;
+  provider: Provider; period: CostChangePeriod; now?: Date; displayCurrency?: string; connectionId?:string; openAiArchiveId?:string;
 }) {
-  const {provider,period,now = new Date(),displayCurrency,connectionId} = options;
+  const {provider,period,now = new Date(),displayCurrency,connectionId,openAiArchiveId} = options;
   const oci = provider === 'oci';
+  const requestedArchive = provider === 'openai' && connectionId ? openAiArchiveId : undefined;
+  const archiveUnavailable = {state:'unavailable'} as const;
   const scope = comparisonScope(provider,period,now);
   const { windows } = scope;
   const requestedFx: ExchangeReport | undefined = displayCurrency ? {currency:displayCurrency,state:'ready',comparisons:[]} : undefined;
   const empty = (state: State, connection: {id:string;label:string} | null = null) =>
-    ({provider,period,...scope,state,connection,comparisons:[],gaps:[],fx:requestedFx});
+    ({provider,period,...scope,state,connection,comparisons:[],gaps:[],fx:requestedFx,
+      ...(requestedArchive ? {openAiArchive:archiveUnavailable} : {})});
   if (!windows) return empty('unavailable');
 
   const cloudflare = provider === 'cloudflare';
@@ -354,7 +358,8 @@ export async function loadCostChanges(db: D1Database, options: {
     provider,period,...scope,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
     comparisons:nativeComparisons,
     gaps:includeAbsentCurrencyGaps(evidence,gaps),
-    fx: undefined as ExchangeReport | undefined
+    fx: undefined as ExchangeReport | undefined,
+    openAiArchive: undefined as OpenAiArchivedCostChanges | undefined
   };
   if (!reportFits(report)) return empty('too_many',connection);
   if (oci && comparisons.length) {
@@ -451,6 +456,16 @@ export async function loadCostChanges(db: D1Database, options: {
       const limited = {...report.comparisons[0]!,openRouterSpendDrivers:{state:'too_many' as const}};
       if (reportFits({...report,comparisons:[limited]})) report.comparisons[0] = limited;
     }
+  }
+  if (requestedArchive) {
+    const openAiArchive = report.comparisons.length && connection.id === connectionId
+      ? await loadOpenAiArchivedCostChanges(db,connection.id,requestedArchive,windows,rows,
+        report.comparisons.map(({currency})=>currency),now.toISOString()).catch(()=>archiveUnavailable)
+      : archiveUnavailable;
+    const detailed = {...report,openAiArchive};
+    if (reportFits(detailed)) return detailed;
+    const limited = {...report,openAiArchive:{state:'too_many' as const}};
+    if (reportFits(limited)) return limited;
   }
   return report;
 }
