@@ -170,7 +170,7 @@ const forecastRowFields = {
   observedDays: { ...integers(0, 31), description: 'Distinct comparable reporting days with a recorded reading.' },
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day forecasts. For Vercel, compares predictions saved before the day closed with the latest verified signed daily BilledCost for the same payer.' },
+    description: 'Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub and Vercel compare predictions saved before the day closed with the latest verified signed daily amounts for the same payer.' },
   reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
     description: 'OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
@@ -193,11 +193,34 @@ const reportedForecastCoverage = maturity => refine(dtoSchemas.ReportedForecastC
   expectedThrough: { ...nullable(date), description: `End-exclusive UTC date of the expected mature range in the current month. ${maturity} Null when there is no selected report scope or no mature day this month.` },
   unavailableCurrencies: { ...array(currency), maxItems: 512, description: 'Recorded currencies with no eligible daily amount in the mature range.' }
 });
-const cloudflareForecastCoverage = object({
+const utcMonthEndBacktest = object({
+  reportingPeriod: object({timeZone:literal('UTC'),periodStart:date,periodEnd:date}),
+  forecastDate: { ...date, description: 'UTC reporting date with seven dates remaining in the selected month.' },
+  issuedAt: { ...utc, description: 'UTC time when the eligible prediction was saved.' },
+  remainingDays: literal(7),
+  forecast: { ...ref('Money'), description: 'Saved month-end estimate in the source currency.' },
+  actual: { ...ref('Money'), description: 'Verified closed-month total for the same payer and source currency.' },
+  absoluteError: { ...ref('Money'), description: 'Absolute difference between the saved estimate and verified total.' }
+});
+const utcBacktestField = (maxItems) => ({
+  ...array(ref('UtcMonthEndBacktest')),maxItems,
+  description:'Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon.'
+});
+const cloudflareForecastFields = {
   ...reportedForecastCoverage('The previous UTC day becomes expected at 06:00 UTC or earlier when a dated daily receipt is already saved.').properties,
   unavailableCurrencies: { ...array(currency), description: 'Recorded currencies with no eligible daily amount in the mature range.' },
   misalignedCurrencies: { ...array(currency), description: 'Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code.' }
-});
+};
+const cloudflareForecastCoverage = object({
+  ...cloudflareForecastFields,lastMonthBacktests:utcBacktestField(256)
+},Object.keys(cloudflareForecastFields));
+const githubForecastFields = {
+  ...reportedForecastCoverage('The expected range includes every completed UTC date, through yesterday.').properties,
+  unavailableCurrencies:{...array(literal('USD')),maxItems:1}
+};
+const githubForecastCoverage=object({
+  ...githubForecastFields,lastMonthBacktests:utcBacktestField(1)
+},Object.keys(githubForecastFields));
 const openrouterForecastCoverage = object({
   ...reportedForecastCoverage('The expected range includes every completed UTC date from the first of the month through yesterday.').properties,
   unavailableCurrencies: { ...array(literal('USD')), maxItems: 1 },
@@ -656,6 +679,7 @@ const schema = {
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
+  UtcMonthEndBacktest: utcMonthEndBacktest,
   MoonshotForecastPeriod: moonshotForecastPeriod,
   MoonshotForecastCoverage: moonshotForecastCoverage,
   VercelForecastPeriod: vercelForecastPeriod,
@@ -665,9 +689,7 @@ const schema = {
   OpenAIForecastCoverage: reportedForecastCoverage('A day matures 24 hours after it ends.'),
   OpenRouterForecastCoverage: openrouterForecastCoverage,
   CloudflareForecastCoverage: cloudflareForecastCoverage,
-  GitHubForecastCoverage:refine(reportedForecastCoverage('The expected range includes every completed UTC date, through yesterday.'), {
-    unavailableCurrencies:{...array(literal('USD')),maxItems:1}
-  }),
+  GitHubForecastCoverage:githubForecastCoverage,
   FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,
   BalanceForecastRow: balanceForecastRow,

@@ -2,6 +2,7 @@
   import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
   import { metricName, providerName } from '$lib/ui/measurements';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
+  import UtcMonthForecastAccuracy from '$lib/ui/UtcMonthForecastAccuracy.svelte';
   import VercelForecastCoverage from '$lib/ui/VercelForecastCoverage.svelte';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
@@ -523,6 +524,7 @@
             </p>
           {/if}
         {/if}
+        <UtcMonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && moonshotCoverage.state !== 'no_connection'}
           <p class="secondary">
             {providerName(locale, 'moonshot')} · {@render reportingPeriod(moonshotCoverage.reportingPeriod)}
@@ -577,6 +579,7 @@
             {/if}
           {/if}
         {/if}
+        <UtcMonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && openrouterCoverage.state !== 'no_connection'}
           {#if openrouterCoverage.state !== 'ready' &&
             (openrouterCoverage.state !== 'unavailable' ||

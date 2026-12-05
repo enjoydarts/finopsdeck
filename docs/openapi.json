@@ -5857,7 +5857,7 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day forecasts. For Vercel, compares predictions saved before the day closed with the latest verified signed daily BilledCost for the same payer."
+            "description": "Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub and Vercel compare predictions saved before the day closed with the latest verified signed daily amounts for the same payer."
           },
           "observedThrough": {
             "type": "string",
@@ -5974,6 +5974,68 @@
               }
             ],
             "description": "Present on Moonshot and Vercel rows. The response metadata supplies the UTC period for other rows."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UtcMonthEndBacktest": {
+        "type": "object",
+        "required": [
+          "reportingPeriod",
+          "forecastDate",
+          "issuedAt",
+          "remainingDays",
+          "forecast",
+          "actual",
+          "absoluteError"
+        ],
+        "properties": {
+          "reportingPeriod": {
+            "type": "object",
+            "required": [
+              "timeZone",
+              "periodStart",
+              "periodEnd"
+            ],
+            "properties": {
+              "timeZone": {
+                "const": "UTC"
+              },
+              "periodStart": {
+                "type": "string",
+                "format": "date"
+              },
+              "periodEnd": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "additionalProperties": false
+          },
+          "forecastDate": {
+            "type": "string",
+            "format": "date",
+            "description": "UTC reporting date with seven dates remaining in the selected month."
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time when the eligible prediction was saved."
+          },
+          "remainingDays": {
+            "const": 7
+          },
+          "forecast": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Saved month-end estimate in the source currency."
+          },
+          "actual": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Verified closed-month total for the same payer and source currency."
+          },
+          "absoluteError": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Absolute difference between the saved estimate and verified total."
           }
         },
         "additionalProperties": false
@@ -6535,6 +6597,14 @@
               "description": "ISO currency code in which the amount was reported."
             },
             "description": "Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code."
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 256,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false
@@ -6600,6 +6670,14 @@
               "const": "USD"
             },
             "maxItems": 1
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 1,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false

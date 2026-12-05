@@ -127,9 +127,19 @@ function workerFixture(entrypoint) {
       constructor(...args) { super(...(args.length ? args : [now])); }
       static now() { return now; }
     };
+    const databasesWithClock = new WeakSet();
     // Refresh the test clock for each dispatch so queue and HTTP events agree
     // even if the harness puts them in different isolates.
     const clocked = handler => async (event,env,ctx) => {
+      const db = env.DB;
+      if (!databasesWithClock.has(db)) {
+        const prepare = db.prepare.bind(db);
+        db.prepare = sql => prepare(sql.includes('INSERT INTO utc_forecast_samples') ? sql.replaceAll(
+          "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+          "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
+        ) : sql);
+        databasesWithClock.add(db);
+      }
       now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
       const outcome = await fixtureBindings.run(env.DB,()=>worker[handler](event,env,ctx));
       if (handler === 'queue') {
@@ -479,11 +489,17 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     const normalRequests = ({inventory,analytics,...counts}) =>
       [inventory ?? 0,analytics ?? 0,counts['snapshot-billing'] ?? 0,counts['dated-billing'] ?? 0];
     const startCounts = normalRequests(await requests());
+    await DB.batch(Array.from({length:6},(_,index)=>seedReceipt.bind(selected.id,
+      '2026-11-'+String(index+1).padStart(2,'0'),'2026-11-08T07:00:00.000Z',payer,
+      JSON.stringify(receiptCharges(baselineCharges)))));
+    const savedForecasts=()=>DB.prepare(`SELECT forecast_date AS date,observed_days AS days,captured_at AS capturedAt
+      FROM utc_forecast_samples WHERE connection_id=? AND source='cloudflare_metered' ORDER BY forecast_date`).bind(selected.id).all();
 
     await normalSnapshot('2026-11-25T06:00:00.000Z');
     assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+Number(index!==3)));
     assert.equal(await readReceipt(selected.id,automaticChargeDay),null);
     assert.equal(await DB.prepare('SELECT count(*) AS count FROM cloudflare_daily_billing_run').first('count'),0);
+    assert.deepEqual((await savedForecasts()).results,[],'history imports do not issue forecasts');
 
     await action('/alerts/rules?/saveCloudflareAnomaly',{
       cloudflareConnection:selected.id,cloudflareDailyBillingField:'1',cloudflareDailyBilling:'on'
@@ -503,10 +519,13 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
     assert.equal(firstAttempt.charge_date,automaticChargeDay);
     assert.ok(firstAttempt.finished_at);
     assert.equal(firstAttempt.state,'recorded');
+    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt}],
+      'the regular dated receipt issues the first UTC forecast before the day closes');
 
     await normalSnapshot('2026-11-25T06:20:00.000Z');
     assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:3)));
     assert.deepEqual(await run(),firstAttempt);
+    assert.deepEqual((await savedForecasts()).results,[{date:'2026-11-25',days:24,capturedAt:automaticAt}]);
     await runCron('2026-11-25T06:20:00.000Z');
     const automaticIncidents = await openings(automaticChargeDay);
     assert.deepEqual(automaticIncidents.map(row=>row.metric_id),[r2,workers]);

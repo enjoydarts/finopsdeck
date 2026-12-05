@@ -37,6 +37,8 @@ import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostI
 import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, vercelCostAnomalyPendingWrites } from './vercel-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { captureCloudflareForecast } from './cloudflare-forecast-samples.ts';
+import { captureGitHubForecast } from './github-forecast-samples.ts';
 import { reconcileVercelBudget, vercelCollectionBudgetJoin } from './vercel-budget-alerts.ts';
 import { captureVercelForecastSample } from './vercel-forecast-samples.ts';
 import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
@@ -600,7 +602,7 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
     const lease = {connectionId,generation,leaseToken,observedAt:receivedAt};
     const records = await mapCostRecords('cloudflare',connectionId,page.observations);
     const receipt = await prepareCloudflareBillingReceipt(run,page,records,receivedAt,credentials.accountId);
-    await db.batch([
+    const committed = await db.batch([
       ...persistMetrics(db,lease,page.observations,'archive'),
       ...cloudflareDailyMeterBlockWrites(db,lease,page,receivedAt),
       ...costRecordWrites(db,lease,records),
@@ -609,6 +611,10 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
       ...(!page.error ? cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true) : []),
       ...finishCloudflareDailyBilling(db,run,receivedAt,Boolean(page.error))
     ]);
+    if (!page.error && receipt && committed.at(-1)?.meta.changes) {
+      await captureCloudflareForecast(db,{connectionId,generation},receipt,receiptClock===collectionClock ? undefined : receiptClock)
+        .catch(()=>console.warn('cloudflare_forecast_capture_failed'));
+    }
   } catch {
     // Billing-only errors leave the already committed connection status and schedule intact.
     if (run) {
@@ -1010,6 +1016,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
   const committed = await DB.batch(writes);
+  if (target.providerId === 'github' && !target.cursor && !page.nextCursor && page.completedDailyCostWindow?.accountReceipt &&
+    committed.at(-1)?.meta.changes) {
+    await captureGitHubForecast(DB,job,page,records,snapshotClock===collectionClock ? undefined : snapshotClock)
+      .catch(()=>console.warn('github_forecast_capture_failed'));
+  }
   if (target.providerId === 'vercel' && committed.at(-1)?.meta.changes) {
     if (!target.cursor && !page.nextCursor && !error && records.length===1 && records[0]) {
       await captureVercelForecastSample(DB,job,records[0],snapshotClock===collectionClock ? undefined : snapshotClock)

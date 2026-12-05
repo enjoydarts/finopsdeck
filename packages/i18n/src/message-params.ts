@@ -64,6 +64,7 @@ export const messageParamNames = {
   "forecast.backtestDays": ["count"],
   "forecast.ociUnavailableCurrencies": ["currencies"],
   "forecast.rangeAmounts": ["high","low"],
+  "forecast.utcMonthAccuracy": ["provider"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
   "gcpBilling.capturedAtHelp": ["format"],

@@ -27,7 +27,7 @@ export const githubPersonalAnomalyEligible = `(p.metric_id='${githubPersonalMete
   AND p.pending_day=date(p.pending_at,'-1 day') AND p.pending_billing_account_key IS NOT NULL
   AND p.pending_source_record_key IS NOT NULL AND p.pending_reported_cost IS NOT NULL AND ${githubAnomalyUnassessed})`;
 
-const comparable = `r.reported_cost IS NOT NULL AND r.absence IS NULL AND r.tied=1
+export const githubPersonalComparableReceipt = `r.reported_cost IS NOT NULL AND r.absence IS NULL AND r.tied=1
   AND r.other_absence IS NULL AND r.peer_conflict_at IS NULL AND r.verified_key`;
 
 // Inputs to the scheduler are bounded by the assessment clock. The committing transaction sees
@@ -42,7 +42,7 @@ export function githubPersonalAnomalySnapshotCtes(observedThrough:string) {
       SELECT json_array(s.accountKey,s.accountUser,json_group_array(json_object(
         'start',r.charge_period_start,'end',r.charge_period_end,'observedAt',r.observed_at,
         'sourceKey',CASE WHEN length(CAST(r.source_record_key AS BLOB))<=256 THEN r.source_record_key END,
-        'amount',CASE WHEN ${comparable} THEN r.reported_cost END,
+        'amount',CASE WHEN ${githubPersonalComparableReceipt} THEN r.reported_cost END,
         'absence',r.absence,'tied',r.tied,'otherAbsence',r.other_absence,'peerConflictAt',r.peer_conflict_at
       ) ORDER BY r.charge_period_start)) AS proof
       FROM stats s CROSS JOIN receipts r WHERE s.payerCount=1 AND s.userCount=1
@@ -82,7 +82,7 @@ export async function githubPersonalCostAnomalyPendingWrites(db:D1Database,job:C
     ${githubPersonalReceiptCtes('?4','?5',latestInstant)},
     candidate AS (SELECT r.connection_id,substr(r.charge_period_start,1,10) AS pending_day,r.billing_account_key AS pending_billing_account_key
       FROM receipts r WHERE r.billing_account_key=?6 AND r.source_record_key=?7 AND r.observed_at=?8
-        AND r.reported_cost=?9 AND ${comparable})
+        AND r.reported_cost=?9 AND ${githubPersonalComparableReceipt})
     INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,pending_token,
       pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost)
     SELECT c.id,'${githubPersonalMeteredMetric}','USD',p.pending_day,c.generation,hex(randomblob(16)),?8,?6,?7,?9

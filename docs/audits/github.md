@@ -105,7 +105,11 @@ The existing queue and Cron carry the assessment. Migration 0116 adds product tr
 
 Costs, Overview, REST and MCP estimate this UTC month's net metered USD for one verified personal or App organization. Select a connection in Costs when more than one GitHub connection is eligible. The estimate requires an active receipt on every completed day since the first of the month and at least three days. Recorded zero and signed net adjustments are retained. A missing day or unresolved revision leaves the forecast unavailable. The evidence and original USD values follow the same eligibility rules as the cost comparison. [GitHub billing usage](https://docs.github.com/en/rest/billing/usage) · [Forecast contract](../api.md)
 
-The estimate extends the observed daily average to the remaining UTC days. The scenario uses the minimum and maximum daily amounts. A retrospective score needs proof that the retained training receipts were already available before each scored day ended. The projection covers net metered usage. AI credits, invoices and manual contract charges have separate evidence. This **Experimental** report adds no provider calls, data writes, schedules or Queue operations. Forecast accuracy against a live account remains open.
+The estimate extends the observed daily average to the remaining UTC days. The scenario uses the minimum and maximum daily amounts. The projection covers net metered usage. AI credits, invoices and manual contract charges have separate evidence.
+
+Regular collection saves the first eligible prediction before the current UTC day closes, using verified personal or App organization billing evidence. The write rechecks the exact training receipts, payer, connection generation, competing peer revisions and UTC cutoff. Daily error compares the saved prediction with the latest eligible same-payer signed USD outcome. The separate prior-month check uses the prediction made with seven UTC reporting days remaining and the complete signed totals for that same scope. Amount corrections can change scored actuals while the original prediction remains verifiable. Historical imports and reads leave the saved predictions intact. [Forecast contract](../api.md)
+
+Migration 0122 adds bounded sample storage. The implementation uses the existing collection and adds no provider requests, schedules or Queue operations. This capability remains **Experimental** pending a real-account reconciliation.
 
 ## Organization repository usage costs
 

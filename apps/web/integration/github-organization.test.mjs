@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
+import { subtractDecimal } from '../../../packages/pricing/src/decimal.ts';
 
 const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
@@ -43,7 +44,17 @@ function fixtureWorker(main, pem) {
       constructor(...args) { super(...(args.length ? args : [Date.now()])); }
       static now() { return context.getStore()?.now ?? ActualDate.now(); }
     };
+    const databasesWithClock = new WeakSet();
     const clocked = name => async (event, env, ctx) => {
+      const db = env.DB;
+      if (!databasesWithClock.has(db)) {
+        const prepare = db.prepare.bind(db);
+        db.prepare = sql => prepare(sql.includes('INSERT INTO utc_forecast_samples') ? sql.replaceAll(
+          "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+          "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',now/1000.0,'unixepoch') FROM fixture_clock)"
+        ) : sql);
+        databasesWithClock.add(db);
+      }
       const { now, receipt } = await env.DB.prepare('SELECT now,receipt FROM fixture_clock').first();
       if (name === 'fetch') {
         const url = new URL(event.url);
@@ -534,8 +545,32 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       assert.deepEqual([productState.id,productState.healthyDays,productState.resolvedDay],
         [productIncident.id,healthyDays,healthyDays===2 ? reportedDate : null]);
     }
+    const readOriginalForecast=()=>first(`SELECT daily_amount AS daily,observed_days AS days,captured_at AS capturedAt
+      FROM utc_forecast_samples WHERE connection_id=? AND forecast_date='2026-12-04' AND currency='USD'`,primary);
+    const originalForecast=await readOriginalForecast();
+    assert.equal(originalForecast?.days,3,'the regular App collection issued a complete three-day forecast');
+    assert.equal(originalForecast?.capturedAt,'2026-12-04T00:00:00.000Z');
+    assert.ok(Number(originalForecast.daily)>1000,'the issue-time prediction still includes the December 2 spike');
     await writeSummary('fixture-renamed',day,amountRows('4.25'));
     await backfill(primary,day,'2026-12-05T00:10:00.000Z');
+    assert.deepEqual(await readOriginalForecast(),originalForecast);
+    const seedMonth = DB.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+      source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
+      metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'github/1','provider_api',?,?,'USD',?,?,?,?,'daily','account','complete',?)
+      ON CONFLICT(connection_id,source_record_key) DO NOTHING`);
+    const originalSummaryRef='https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization';
+    await DB.batch([
+      ...Array.from({length:30},(_,index)=>{
+        const from='2026-11-'+String(index+1).padStart(2,'0')+'T00:00:00.000Z';
+        const to=new Date(Date.parse(from)+86_400_000).toISOString();
+        return seedMonth.bind(primary,JSON.stringify([metric,organization,'USD',from,to]),originalSummaryRef,payer,
+          from,to,index===23 ? '-1' : '2',metric,to);
+      }),
+      DB.prepare(`INSERT INTO utc_forecast_samples(connection_id,forecast_date,currency,source,billing_account_key,
+        captured_at,observed_days,daily_amount,month_end_amount)
+        VALUES (?,'2026-11-24','USD','github_organization_metered',?,'2026-11-24T08:00:00.000Z',23,'2','60')`).bind(primary,payer)
+    ]);
     const beforeForecast = await requests();
     const forecastResponse = await request('/api/v1/forecast?connectionId='+primary,{headers:{cookie,accept:'application/json'}});
     assert.equal(forecastResponse.status,200);
@@ -550,9 +585,14 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.equal(projected.observedDays,4);
     assert.equal(projected.observedThrough,'2026-12-05');
     assert.equal(projected.fixedCosts,null);
-    assert.equal(projected.backtest,null,'late revisions cannot score a previous prediction');
+    assert.deepEqual(projected.backtest,{scoredDays:1,meanAbsoluteError:{amount:subtractDecimal(originalForecast.daily,'2'),currency:'USD'}});
     assert.deepEqual(forecast.meta.githubCoverage,{state:'ready',connection:organizationReport.connection,
-      expectedThrough:'2026-12-05',unavailableCurrencies:[]});
+      expectedThrough:'2026-12-05',unavailableCurrencies:[],lastMonthBacktests:[{
+        reportingPeriod:{timeZone:'UTC',periodStart:'2026-11-01',periodEnd:'2026-12-01'},
+        forecastDate:'2026-11-24',issuedAt:'2026-11-24T08:00:00.000Z',remainingDays:7,
+        forecast:{amount:'60',currency:'USD'},actual:{amount:'57.5',currency:'USD'},absoluteError:{amount:'2.5',currency:'USD'}
+      }]});
+    assert.ok(!JSON.stringify(forecast).includes(payer));
     const forecastTool = await request('/mcp',{method:'POST',headers:{cookie,origin,'content-type':'application/json',
       accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:5,method:'tools/call',
         params:{name:'get_forecast',arguments:{connectionId:primary}}})});
@@ -563,8 +603,11 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const forecastHtml = await browser('/costs?githubForecastConnection='+primary);
     assert.match(forecastHtml,/data-github-forecast-state="ready"/);
     assert.match(forecastHtml,/data-forecast-amount="81\.375"/);
+    assert.ok(forecastHtml.includes('data-utc-month-backtest-provider="github"'));
+    assert.ok(forecastHtml.includes('data-utc-month-backtest-actual="57.5"'));
     const invalidForecast = await browser('/costs?githubForecastConnection=invalid&githubForecastConnection='+primary);
     assert.match(invalidForecast,/data-github-forecast-invalid-selection/);
+    assert.doesNotMatch(invalidForecast,/data-utc-month-backtest-provider="github"/);
     const forecastOverview = await browser('/');
     assert.match(forecastOverview,/data-github-forecast-state="ambiguous_scope"/);
     assert.ok(forecastOverview.includes('/costs#github-forecast-scope'));

@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCurrentForecasts } from '../src/lib/server/forecasts.ts';
+import { captureCloudflareForecast } from '../src/lib/server/cloudflare-forecast-samples.ts';
+import { loadCloudflareCostForecast } from '../src/lib/server/cloudflare-cost-forecast.ts';
 
 function database() {
   const db = new DatabaseSync(':memory:');
@@ -72,14 +74,20 @@ function openaiDay(db: DatabaseSync, day: number, amount: string, options: {
   });
 }
 
+function forecastDb(db:DatabaseSync,beforeWrite?:()=>void,beforeRead?:(params:readonly unknown[])=>void) {
+  return { prepare(sql: string) {
+    return { bind(...params: (string | number | null)[]) {
+      return {
+        all: async () => {beforeRead?.(params);return {results: db.prepare(sql).all(...params)};},
+        run:()=>db.prepare(sql).run(...params)
+      };
+    } };
+  },batch:async (stmts:{run:()=>unknown}[])=>{beforeWrite?.();return stmts.map(stmt=>stmt.run());} } as unknown as D1Database;
+}
+
 function load(db: DatabaseSync, now = '2024-02-04T17:00:00.000Z', connectionId?: string, ociConnectionId?: string|null,
   openaiConnectionId?: string|null, cloudflareConnectionId?: string|null) {
-  const adapter = { prepare(sql: string) {
-    return { bind(...params: (string | number | null)[]) {
-      return { all: async () => ({ results: db.prepare(sql).all(...params) }) };
-    } };
-  } } as unknown as D1Database;
-  return loadCurrentForecasts(adapter, { now: new Date(now), connectionId, ociConnectionId, openaiConnectionId, cloudflareConnectionId });
+  return loadCurrentForecasts(forecastDb(db), { now: new Date(now), connectionId, ociConnectionId, openaiConnectionId, cloudflareConnectionId });
 }
 
 function cloudflareConnection(db: DatabaseSync, id: string) {
@@ -91,9 +99,11 @@ function cloudflareDay(db: DatabaseSync, id: string, day: number, charges: Array
   {account = 'payer',at = `2024-02-${String(day + 1).padStart(2,'0')}T07:00:00.000Z`}: {account?:string;at?:string} = {}) {
   const receipt = charges.map(([currency,amount,anchor = '2024-02-01T00:00:00.000Z',adjustment]) =>
     [currency,'cloudflare.daily_billed_usage_cost',amount,anchor,adjustment ?? null]);
+  const date = `2024-02-${String(day).padStart(2,'0')}`;
   db.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
     (connection_id,charge_date,billing_account_key,observed_at,charges) VALUES (?,?,?,?,?)`)
-    .run(id,`2024-02-${String(day).padStart(2,'0')}`,account,at,JSON.stringify(receipt));
+    .run(id,date,account,at,JSON.stringify(receipt));
+  return {date,account,observedAt:at,charges:JSON.stringify(receipt)};
 }
 
 test('Cloudflare forecasts exact metered cost from consecutive calendar-aligned receipts in each original currency', async () => {
@@ -115,7 +125,7 @@ test('Cloudflare forecasts exact metered cost from consecutive calendar-aligned 
     ['cloudflare','utc_daily_metered_cost_run_rate',{amount:'0',currency:'EUR'}],
     ['cloudflare','utc_daily_metered_cost_run_rate',{amount:'0.00029',currency:'USD'}]
   ]);
-  assert.deepEqual(report.rows[1]?.backtest,{scoredDays:1,meanAbsoluteError:{amount:'0',currency:'USD'}});
+  assert.equal(report.rows[1]?.backtest,null);
   assert.deepEqual(report.rows[1]?.scenarioRange,{low:{amount:'0.00029',currency:'USD'},high:{amount:'0.00029',currency:'USD'}});
 });
 
@@ -141,6 +151,108 @@ test('Cloudflare withholds mixed billing cycles, adjusted days and conflicted du
   assert.equal(restored?.backtest,null);
   cloudflareDay(db,'cf',1,[],{at:'2024-02-05T11:00:00.000Z'});
   assert.equal((await load(db,now,'cf')).rows.find(row=>row.currency === 'USD')?.reason,'incomplete_history');
+});
+
+test('a same-payer peer correction after the outcome closes cannot create an earlier Cloudflare prediction', async () => {
+  using db = database();
+  for (const id of ['cf','peer']) cloudflareConnection(db,id);
+  for (const day of [1,2,3]) cloudflareDay(db,'cf',day,[['USD','3',undefined,false]]);
+  cloudflareDay(db,'peer',2,[['USD','15',undefined,false]],{at:'2024-02-03T09:00:00.000Z'});
+  assert.equal((await load(db,'2024-02-04T23:59:59.999Z','cf')).rows[0]?.forecast,null);
+  cloudflareDay(db,'cf',4,[['USD','9',undefined,false]]);
+  cloudflareDay(db,'peer',2,[['USD','3',undefined,false]],{at:'2024-02-05T08:00:00.000Z'});
+  const restored = (await load(db,'2024-02-05T08:01:00.000Z','cf')).rows[0]!;
+  assert.equal(restored.forecast?.amount,'130.5');
+  assert.equal(restored.backtest,null);
+});
+
+test('Cloudflare capture rechecks peer partitions at commit and scores the issued currency against a signed correction', async () => {
+  using db = database();
+  for (const id of ['cf','peer']) cloudflareConnection(db,id);
+  const account = 'a'.repeat(64);
+  const charges:Array<[string,string,string?,boolean?]> = [['USD','3',undefined,false],['EUR','4',undefined,false]];
+  for (const day of [1,2]) cloudflareDay(db,'cf',day,charges,{account});
+  const receipt = cloudflareDay(db,'cf',3,charges,{account});
+  const issuedAt = '2024-02-04T07:30:00.000Z';
+  const job = {connectionId:'cf',generation:0};
+  const adapter = forecastDb(db,()=>cloudflareDay(db,'peer',1,[
+    ['USD','33',undefined,false],['EUR','4',undefined,false]
+  ],{account,at:'2024-02-04T07:29:00.000Z'}));
+  await captureCloudflareForecast(adapter,job,receipt,()=>issuedAt);
+  cloudflareDay(db,'cf',4,[['USD','10',undefined,false],['EUR','-0.25',undefined,true]],{account});
+  const report = await load(db,'2024-02-05T08:00:00.000Z','cf');
+  assert.equal(report.rows.find(row=>row.currency==='USD')?.backtest,null);
+  const eur = report.rows.find(row=>row.currency==='EUR')!;
+  assert.equal(eur.forecast,null);
+  assert.deepEqual(eur.backtest,{scoredDays:1,meanAbsoluteError:{currency:'EUR',amount:'4.25'}});
+  // Revising the training charges after issuance keeps the issued EUR 4 daily prediction.
+  cloudflareDay(db,'cf',1,[['USD','33',undefined,false],['EUR','22',undefined,false]],
+    {account,at:'2024-02-05T09:00:00.000Z'});
+  const revised = await load(db,'2024-02-05T09:00:00.000Z','cf');
+  assert.deepEqual(revised.rows.find(row=>row.currency==='EUR')?.backtest,eur.backtest);
+  for (const day of [1,2,3]) cloudflareDay(db,'cf',day,[],{account,at:'2024-02-05T10:00:00.000Z'});
+  const withdrawnTraining = await load(db,'2024-02-05T10:00:00.000Z','cf');
+  assert.deepEqual(withdrawnTraining.rows.find(row=>row.currency==='EUR')?.backtest,eur.backtest);
+});
+
+test('a revised Cloudflare billing anchor blocks the month projection but only withdraws a daily score for its own date', async () => {
+  using db = database();
+  cloudflareConnection(db,'cf');
+  const account = 'a'.repeat(64);
+  const charges:Array<[string,string,string?,boolean?]> = [['USD','3',undefined,false]];
+  for (const day of [1,2]) cloudflareDay(db,'cf',day,charges,{account});
+  const receipt = cloudflareDay(db,'cf',3,charges,{account});
+  await captureCloudflareForecast(forecastDb(db),{connectionId:'cf',generation:0},receipt,()=>receipt.observedAt);
+  cloudflareDay(db,'cf',4,[['USD','9',undefined,false]],{account});
+  const original = (await load(db,'2024-02-05T08:00:00.000Z','cf')).rows[0]!;
+  assert.equal(original.forecast?.amount,'130.5');
+  assert.deepEqual(original.backtest,{scoredDays:1,meanAbsoluteError:{currency:'USD',amount:'6'}});
+
+  const otherAnchor = '2024-01-15T00:00:00.000Z';
+  cloudflareDay(db,'cf',2,[['USD','3',otherAnchor,false]],{account,at:'2024-02-05T09:00:00.000Z'});
+  const revised = await load(db,'2024-02-05T09:01:00.000Z','cf');
+  assert.deepEqual(revised.cloudflareCoverage.misalignedCurrencies,['USD']);
+  assert.deepEqual(revised.cloudflareCoverage.unavailableCurrencies,['USD']);
+  assert.deepEqual(revised.rows[0]?.backtest,original.backtest);
+  assert.equal(revised.rows[0]?.forecast,null);
+
+  cloudflareDay(db,'cf',4,[['USD','9',otherAnchor,false]],{account,at:'2024-02-05T10:00:00.000Z'});
+  const invalidOutcome = await load(db,'2024-02-05T10:01:00.000Z','cf');
+  assert.equal(invalidOutcome.rows.length,0);
+});
+
+test('seven days remaining in a leap February scores the saved native Cloudflare forecasts on March 1', async () => {
+  using db = database();
+  cloudflareConnection(db,'cf');
+  const account = 'a'.repeat(64);
+  const charges:Array<[string,string,string?,boolean?]> = [['USD','3',undefined,false],['EUR','4',undefined,false]];
+  for (let day=1;day<=21;day++) cloudflareDay(db,'cf',day,charges,{account});
+  const receipt = cloudflareDay(db,'cf',22,charges,{account});
+  const issuedAt = '2024-02-23T07:45:00.000Z';
+  await captureCloudflareForecast(forecastDb(db),{connectionId:'cf',generation:0},receipt,()=>issuedAt);
+  for (let day=23;day<=28;day++) cloudflareDay(db,'cf',day,charges,{account});
+  const now = '2024-03-01T07:00:00.000Z';
+  cloudflareDay(db,'cf',29,[['USD','-1',undefined,true],['EUR','1',undefined,false]],{account,at:now});
+  const report = await load(db,now,'cf');
+  assert.equal(report.cloudflareCoverage.state,'waiting_for_period');
+  const scores = report.cloudflareCoverage.lastMonthBacktests!;
+  assert.deepEqual(scores.map(s=>[s.forecast.currency,s.forecastDate,s.issuedAt,s.remainingDays,
+    s.forecast.amount,s.actual.amount,s.absoluteError.amount]),[
+    ['EUR','2024-02-23',issuedAt,7,'116','113','3'],
+    ['USD','2024-02-23',issuedAt,7,'87','83','4']
+  ]);
+  const previousReadFailure = forecastDb(db,undefined,params=>{
+    if (params[1]==='2024-02-01') throw new Error('previous receipts unavailable');
+  });
+  const current = await loadCloudflareCostForecast(previousReadFailure,new Date(now),'2024-03-01','2024-04-01','cf');
+  assert.equal(current.coverage.state,'waiting_for_period');
+  assert.equal(current.coverage.lastMonthBacktests,undefined);
+  cloudflareDay(db,'cf',29,[['EUR','1',undefined,false]],{account,at:now});
+  assert.deepEqual((await load(db,now,'cf')).cloudflareCoverage.lastMonthBacktests?.map(s=>s.actual.currency),['EUR']);
+  db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,billing_account_key,observed_at,charges)
+    VALUES ('cf','2024-03-01',?,'2024-03-02T07:00:00.000Z','[]')`).run('b'.repeat(64));
+  assert.equal((await load(db,'2024-03-02T08:00:00.000Z','cf')).cloudflareCoverage.lastMonthBacktests,undefined);
 });
 
 test('Cloudflare peer charge order leaves identical receipts comparable, but tied contrary receipts are withheld', async () => {

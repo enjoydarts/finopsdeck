@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import type { CollectionPage, CostRecord } from '../../../packages/plugin-sdk/src/index.ts';
+import { captureGitHubForecast } from '../src/lib/server/github-forecast-samples.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadDashboardForecast, loadMonthlyForecastWithContracts } from '../src/lib/server/fixed-cost-forecast.ts';
 import { loadCurrentForecasts, type ForecastOptions } from '../src/lib/server/forecasts.ts';
@@ -21,13 +23,17 @@ function fixture() {
   }
   sql.limits.sqlLength = 100_000;
   let reads = 0;
+  const hooks={beforeWrite:()=>{}};
   function prepare(query:string,args:SQLInputValue[] = []) {
     return {bind:(...args:SQLInputValue[]) => prepare(query,args),all:() => {
       reads++;
       return {results:sql.prepare(query).all(...args)};
-    }};
+    },first:()=>sql.prepare(query).get(...args),run:()=>sql.prepare(query).run(...args)};
   }
-  const db = {prepare} as unknown as D1Database;
+  const db = {prepare,batch:(statements:ReturnType<typeof prepare>[])=>{
+    hooks.beforeWrite();
+    return statements.map(statement=>statement.run());
+  }} as unknown as D1Database;
   const connect = (id:string) => sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
     VALUES (?,'github',?,'connected','2024-01-01',0)`).run(id,id);
   function receipt(id:string,date:string,amount:string|null,options:{
@@ -43,8 +49,24 @@ function fixture() {
       .run(id,JSON.stringify(key),amount===null ? absence : 'github/1',source,payer,start,end,amount,
         amount===null ? resource : null,metric,amount===null ? 'unknown' : 'complete',options.at ?? end);
   }
+  async function capture(id:string,date:string,amount:string,scope=personal,at=date+'T12:00:00.000Z',historyDate?:string,
+    clock:()=>string=()=>at) {
+    const end=date+'T00:00:00.000Z',start=new Date(Date.parse(end)-86_400_000).toISOString();
+    receipt(id,start.slice(0,10),amount,{...scope,at});
+    const resource=scope.resource;
+    const source=scope.source===githubPersonalSummaryUrl ? 'personal_usage_summary' : 'usage_summary';
+    const page:CollectionPage={observations:[],sources:[{id:source,status:'available'}],
+      completedDailyCostWindow:{start:start.slice(0,10),end:date,accountReceipt:{billingAccountId:resource,
+        observedAt:at,completeness:'complete'}}};
+    const record:CostRecord={sourceRecordKey:JSON.stringify([metric,resource,'USD',start,end]),connectionId:id,
+      sourceRevision:null,mappingVersion:'github/1',focusInputVersion:null,sourceType:'provider_api',sourceRef:scope.source,
+      billingAccountKey:scope.payer,billingCurrency:'USD',billingPeriodStart:null,billingPeriodEnd:null,chargePeriodStart:start,
+      chargePeriodEnd:end,reportedCost:amount,estimatedCost:null,manualCost:null,serviceName:null,resourceId:null,metricId:metric,
+      grain:'daily',scope:'account',completeness:'complete',observedAt:at,billedCost:null,effectiveCost:null,listCost:null,contractedCost:null};
+    await captureGitHubForecast(db,{connectionId:id,generation:0,observedAt:at,historyDate},page,[record],clock);
+  }
   const read = (at:string,options:ForecastOptions={}) => loadCurrentForecasts(db,{now:new Date(at),...options});
-  return {sql,db,connect,receipt,read,get reads(){return reads;},[Symbol.dispose]:()=>sql.close()};
+  return {sql,db,connect,receipt,capture,hooks,read,get reads(){return reads;},[Symbol.dispose]:()=>sql.close()};
 }
 
 test('GitHub uses exactly the closed UTC dates and projects signed, original USD for a leap month',async () => {
@@ -64,7 +86,7 @@ test('GitHub uses exactly the closed UTC dates and projects signed, original USD
   assert.equal(early.rows[0]?.forecast,null);
   const before=f.reads;
   const report=await f.read('2024-02-04T00:00:00.000Z');
-  assert.equal(f.reads-before,8);
+  assert.equal(f.reads-before,9);
   assert.deepEqual(report.githubCoverage,{state:'ready',connection:{id:'personal',label:'personal'},
     expectedThrough:'2024-02-04',unavailableCurrencies:[]});
   assert.deepEqual(report.rows,[{providerId:'github',connectionId:'personal',connectionLabel:'personal',currency:'USD',
@@ -89,7 +111,7 @@ test('the selected App projects its own receipts, keeps its contract separate an
     VALUES ('plan','Plan','connection',?,'monthly','2024-04-01','2024-04-01','15','USD','exempt')`).run(app);
   const at='2024-04-04T00:00:00.000Z', now=new Date(at);
   const dashboard=await loadDashboardForecast(f.db,{now});
-  assert.equal(f.reads,11);
+  assert.equal(f.reads,12);
   assert.equal(dashboard.githubCoverage.connection?.id,app);
   assert.deepEqual(dashboard.rows[0]?.forecast,money('60'));
   assert.equal(dashboard.rows[0]?.sourceRef,githubOrganizationSummaryUrl);
@@ -100,7 +122,7 @@ test('the selected App projects its own receipts, keeps its contract separate an
   assert.equal((await f.read(at)).githubCoverage.state,'ambiguous_scope');
   const before=f.reads;
   const full=await loadMonthlyForecastWithContracts(f.db,{now,connectionId:app.toUpperCase(),githubConnectionId:'personal'});
-  assert.equal(f.reads-before,9);
+  assert.equal(f.reads-before,10);
   assert.deepEqual(full.githubCoverage,dashboard.githubCoverage);
   assert.deepEqual(full.rows[0]?.forecast,money('60'));
   assert.equal(full.rows[0]?.fixedCosts,null);
@@ -149,17 +171,20 @@ test('confirmed GitHub scope with only absence receipts identifies unavailable U
   }
 });
 
-test('a late retained training receipt removes the backtest even when its amount is unchanged',async () => {
+test('later training revisions preserve issued predictions while the current projection follows the revised ledger',async () => {
   for (const scope of [personal,organization]) {
     using f=fixture();
     f.connect('selected');
-    for (const day of ['01','02','03','04','05']) f.receipt('selected','2024-02-'+day,'2',scope);
+    for (const day of ['01','02']) f.receipt('selected','2024-02-'+day,'2',scope);
+    await f.capture('selected','2024-02-04','2',scope);
+    await f.capture('selected','2024-02-05','2',scope);
+    f.receipt('selected','2024-02-05','2',scope);
     const read=() => f.read('2024-02-06T13:00:00.000Z');
     assert.deepEqual((await read()).rows[0]?.backtest,{scoredDays:2,meanAbsoluteError:money('0')});
     f.receipt('selected','2024-02-01','2',{...scope,at:'2024-02-05T00:00:00.000Z'});
     const revised=await read();
     assert.deepEqual(revised.rows[0]?.forecast,money('58'));
-    assert.equal(revised.rows[0]?.backtest,null);
+    assert.deepEqual(revised.rows[0]?.backtest,{scoredDays:2,meanAbsoluteError:money('0')});
     f.receipt('selected','2024-02-02','3',{...scope,at:'2024-02-06T12:00:00.000Z'});
     const latest=await read();
     assert.deepEqual(latest.rows[0]?.forecast,money('63.8'));
@@ -183,4 +208,98 @@ test('a GitHub series counts toward the shared forecast limit',async () => {
   const report=await f.read(at);
   assert.equal(report.truncated,true);
   assert.deepEqual(report.rows,[]);
+});
+
+test('a corrected personal peer and a disconnected App peer cannot issue yesterday’s prediction',async () => {
+  for (const scope of [personal,organization]) {
+    using f=fixture();
+    f.connect('selected'); f.connect('peer');
+    for (const day of ['01','02','03','04']) f.receipt('selected','2024-02-'+day,'2',scope);
+    f.receipt('peer','2024-02-01','9',{...scope,at:'2024-02-02T01:00:00.000Z'});
+    const read=(at:string) => f.read(at,{githubConnectionId:'selected'});
+    assert.equal((await read('2024-02-05T00:00:00.000Z')).rows[0]?.reason,'incomplete_history');
+    if (scope===personal) f.receipt('peer','2024-02-01','2',{...scope,at:'2024-02-05T01:00:00.000Z'});
+    else f.sql.prepare('DELETE FROM connections WHERE id=?').run('peer');
+    const report=await read('2024-02-05T02:00:00.000Z');
+    assert.deepEqual(report.rows[0]?.forecast,money('58'));
+    assert.equal(report.rows[0]?.backtest,null);
+  }
+});
+
+test('GitHub rechecks the entire training window, account identity and UTC day at first issue',async () => {
+  const date='2024-02-04',at=date+'T12:00:00.000Z';
+  for (const scope of [personal,organization]) {
+    for (const race of ['revision','withdrawal','contradiction','scope','payer','generation','pause','midnight']) {
+      using f=fixture();
+      f.connect('selected'); f.connect('peer');
+      f.receipt('selected','2024-02-01','-1.25',scope);
+      f.receipt('selected','2024-02-02','0',scope);
+      let attempted=false;
+      f.hooks.beforeWrite=()=>{
+        attempted=true;
+        if (race==='revision') f.receipt('selected','2024-02-01','-1.25',{...scope,at});
+        if (race==='withdrawal') f.receipt('peer','2024-02-01',null,{...scope,at});
+        if (race==='contradiction') f.receipt('peer','2024-02-01','9',{...scope,at});
+        if (race==='scope') f.receipt('selected','2024-01-15','7',scope===personal ? organization : personal);
+        if (race==='payer') f.receipt('selected','2024-02-02','0',{...scope,resource:scope.resource+'9',payer:'a'.repeat(64),at});
+        if (race==='generation') f.sql.exec('UPDATE connections SET generation=generation+1');
+        if (race==='pause') f.sql.exec("UPDATE connections SET status='paused'");
+      };
+      const clocks=[at,race==='midnight' ? '2024-02-05T00:00:00.000Z' : at];
+      await f.capture('selected',date,'-0.25',scope,at,undefined,()=>clocks.shift()!);
+      assert.equal(attempted,true,race);
+      assert.deepEqual(f.sql.prepare('SELECT forecast_date FROM utc_forecast_samples').all(),[],race);
+    }
+  }
+});
+
+test('only a regular eligible receipt issues a signed estimate, and its revised or withdrawn outcomes determine the score',async ()=>{
+  for (const scope of [personal,organization]) {
+    using f=fixture();
+    f.connect('selected'); f.connect('peer');
+    f.receipt('selected','2024-02-01','-3.000000000000000003',scope);
+    f.receipt('selected','2024-02-02','0',scope);
+    const at='2024-02-04T12:00:00.000Z';
+    const rows=()=>f.sql.prepare('SELECT captured_at,daily_amount,month_end_amount FROM utc_forecast_samples').all().map(Object.values);
+    await f.capture('selected','2024-02-04','0',scope,at,'2024-02-03');
+    const read=(instant:string)=>f.read(instant,{githubConnectionId:'selected'});
+    await read(at);
+    assert.deepEqual(rows(),[]);
+    await f.capture('selected','2024-02-04','0',scope,at);
+    const issued=[[at,'-1.000000000000000001','-29.000000000000000029']];
+    assert.deepEqual(rows(),issued);
+    await f.capture('selected','2024-02-04','7',scope,'2024-02-04T12:01:00.000Z');
+    f.receipt('selected','2024-02-04','-1.000000000000000002',scope);
+    assert.deepEqual((await read('2024-02-05T00:00:00.000Z')).rows[0]?.backtest,
+      {scoredDays:1,meanAbsoluteError:money('0.000000000000000001')});
+    f.receipt('peer','2024-02-04',null,{...scope,at:'2024-02-05T00:01:00.000Z'});
+    assert.equal((await read('2024-02-05T00:01:00.000Z')).rows[0]?.backtest,null);
+    f.receipt('selected','2024-02-04','0',{...scope,at:'2024-02-05T00:02:00.000Z'});
+    assert.deepEqual((await read('2024-02-05T00:02:00.000Z')).rows[0]?.backtest,
+      {scoredDays:1,meanAbsoluteError:money('1.000000000000000001')});
+    assert.deepEqual(rows(),issued);
+  }
+});
+
+test('the seven-day checkpoint scores a complete prior UTC month on its own payer and source',async ()=>{
+  for (const scope of [personal,organization]) {
+    using f=fixture();
+    f.connect('selected'); f.connect('peer');
+    for (let i=1;i<=29;i++) f.receipt('selected','2024-02-'+String(i).padStart(2,'0'),i===29 ? '-2' : '1',scope);
+    const issuedAt='2024-02-23T12:00:00.000Z';
+    await f.capture('selected','2024-02-23','1',scope,issuedAt);
+    const read=(at:string)=>f.read(at,{githubConnectionId:'selected'});
+    const first=await read('2024-03-01T00:00:00.000Z');
+    assert.equal(first.githubCoverage.state,'waiting_for_period');
+    assert.deepEqual(first.githubCoverage.lastMonthBacktests,[{
+      reportingPeriod:{timeZone:'UTC',periodStart:'2024-02-01',periodEnd:'2024-03-01'},
+      forecastDate:'2024-02-23',issuedAt,remainingDays:7,forecast:money('29'),actual:money('26'),absoluteError:money('3')
+    }]);
+    const changedResource=scope.resource+'4';
+    const changed={...scope,resource:changedResource,payer:await accountKey('github',scope===personal ? changedResource : '1234')};
+    f.receipt('selected','2024-03-01','1',changed);
+    assert.equal((await read('2024-03-02T00:00:00.000Z')).githubCoverage.lastMonthBacktests,undefined);
+    f.receipt('peer','2024-02-29',null,{...scope,at:'2024-03-01T00:01:00.000Z'});
+    assert.equal((await read('2024-03-01T00:01:00.000Z')).githubCoverage.lastMonthBacktests,undefined);
+  }
 });

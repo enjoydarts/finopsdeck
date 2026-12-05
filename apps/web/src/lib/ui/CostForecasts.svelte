@@ -3,6 +3,7 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
+  import UtcMonthForecastAccuracy from './UtcMonthForecastAccuracy.svelte';
   import VercelForecastCoverage from './VercelForecastCoverage.svelte';
 
   type ScopePicker = {
@@ -259,6 +260,9 @@
   {:else if !report.truncated && cloudflareScope.selected}
     <p class="panel-note" role="status">{t(locale, 'forecast.cloudflareConnectionMissing')}</p>
   {/if}
+  {#if !cloudflareScope.invalid}
+    <UtcMonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
+  {/if}
   {@render scopePicker('moonshotForecastConnection', 'forecast.moonshotConnection', moonshotScope)}
   {#if moonshotScope.invalid}
     <p class="panel-note" role="status">{t(locale, 'forecast.moonshotInvalidSelection')}</p>
@@ -317,6 +321,9 @@
             <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
           </p>
         {/if}
+      {/if}
+      {#if !githubScope.invalid}
+        <UtcMonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
       {/if}
     </div>
   {/if}

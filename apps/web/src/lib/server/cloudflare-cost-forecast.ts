@@ -1,9 +1,11 @@
 import { forecastCost } from '../../../../../packages/pricing/src/index.ts';
-import { cloudflareBillingSourceRef, loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
+import { cloudflareBillingSourceRef } from './cloudflare-cost-evidence.ts';
 import { cloudflareDailyBillingDate } from './cloudflare-daily-billing.ts';
-import type { Projection, ReportedForecastCoverage } from './forecasts.ts';
+import { cloudflareForecastOutcomes, loadCloudflareForecastEvidence } from './cloudflare-forecast-samples.ts';
+import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecast } from './utc-forecast-samples.ts';
+import type { Projection, UtcReportedForecastCoverage } from './forecasts.ts';
 
-export interface CloudflareForecastCoverage extends ReportedForecastCoverage {
+export interface CloudflareForecastCoverage extends UtcReportedForecastCoverage {
   misalignedCurrencies: string[];
 }
 
@@ -21,35 +23,48 @@ export async function loadCloudflareCostForecast(db: D1Database, now: Date, peri
   const due = cloudflareDailyBillingDate(now.getTime()) === null
     ? new Date(Date.parse(today) - 86_400_000).toISOString().slice(0,10)
     : today;
-  const anchor = `${periodStart}T00:00:00.000Z`;
-  const evidence = await loadCloudflareCostEvidence(db,{
-    start:periodStart,end:today,observedThrough,connectionId,rejectConflictingPeers:true,expectedBillingAnchor:anchor
-  });
+  const evidence = await loadCloudflareForecastEvidence(db,periodStart,today,observedThrough,connectionId);
   // An already captured report establishes the day's coverage even if it is empty or partial.
   const end = evidence.latestDate && evidence.latestDate >= due ? today : due;
   const expectedThrough = evidence.connection && end > periodStart ? end : null;
-  const coverage = {...empty,connection:evidence.connection,expectedThrough};
+  const coverage:CloudflareForecastCoverage = {...empty,connection:evidence.connection,expectedThrough};
   if (evidence.state !== 'ready') return {coverage:{...coverage,state:evidence.state}, rows:[]};
+  const saved = await loadUtcForecastSamples(db,evidence.connection.id,now);
+  const previous = saved.previous.filter(sample=>sample.source==='cloudflare_metered' &&
+    (!evidence.billingAccountKey || sample.billingAccountKey===evidence.billingAccountKey));
+  if (previous.length) {
+    const start = previous[0]!.date.slice(0,7)+'-01';
+    const prior = await loadCloudflareForecastEvidence(db,start,periodStart,observedThrough,evidence.connection.id)
+      .catch(()=>{console.warn('Cloudflare prior-month forecast evidence unavailable');return null;});
+    if (prior?.state==='ready' && prior.billingAccountKey) {
+      const outcomes = cloudflareForecastOutcomes(prior,start);
+      const scores = previous.filter(sample=>!prior.misalignedCurrencies.includes(sample.currency)).flatMap(sample=>
+        scoreUtcMonthEndForecast(sample,'cloudflare_metered',prior.billingAccountKey,outcomes) ?? [])
+        .sort((a,b)=>a.forecast.currency.localeCompare(b.forecast.currency));
+      if (scores.length) coverage.lastMonthBacktests = scores;
+    }
+  }
   if (expectedThrough === null) return {coverage:{...coverage,state:'waiting_for_period'},rows:[]};
   // Match the billing cycle to the UTC month being estimated. The provider exposes the
   // anchor but no end timestamp for a given charge, including when subscriptions differ.
-  const conflictingAnchors = new Set(evidence.misalignedCurrencies);
-  const comparable = evidence.rows.filter(row=>row.receiptState === 'comparable' && row.billingPeriodStart === anchor &&
-    !conflictingAnchors.has(row.currency) && row.amount.length <= 228);
-  const grouped = Map.groupBy(comparable,row=>row.currency);
-  const rows = [...grouped].sort(([a],[b])=>a.localeCompare(b)).map(([currency, samples]):Projection => {
+  const outcomes = cloudflareForecastOutcomes(evidence,periodStart);
+  const grouped = Map.groupBy(outcomes,row=>row.currency);
+  const rows = [...grouped].sort(([a],[b])=>a.localeCompare(b)).flatMap(([currency, currencyOutcomes]):Projection[] => {
+    const backtest = scoreUtcDailyForecasts(saved.daily,'cloudflare_metered',evidence.billingAccountKey,currency,currencyOutcomes);
+    const samples = evidence.misalignedCurrencies.includes(currency)
+      ? [] : currencyOutcomes.filter(row=>row.receiptState==='comparable');
+    if (!samples.length && !backtest) return [];
     const days = samples.map(({date,amount})=>({date,variable:{amount,currency}}));
     const model = forecastCost({periodStart,periodEnd,observedThrough:expectedThrough,days,fixed:{amount:'0',currency}});
-    // Score the existing backtest only if the earlier receipts were available before the
-    // tested day's bill closed. A backfill or late correction can remove that evidence.
-    const backtest = model.backtest && samples.every((sample,index) => index < 3 ||
-      samples.slice(0,index).every(previous=>previous.observedAt < sample.chargeEnd)) ? model.backtest : null;
-    const lastObservedAt = samples.reduce((latest,row)=>row.observedAt > latest ? row.observedAt : latest,samples[0]!.observedAt);
-    return {...model,backtest, connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
+    const observed = samples.length ? samples : currencyOutcomes;
+    const lastObservedAt = observed.reduce((latest,row)=>row.observedAt > latest ? row.observedAt : latest,observed[0]!.observedAt);
+    return [{...model,backtest, connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
       providerId:'cloudflare',metricId:'cloudflare.daily_billed_usage_cost',currency,sourceRef:cloudflareBillingSourceRef,
       resourceId:'account',coverage:'account',method:'utc_daily_metered_cost_run_rate',
-      observedThrough:samples.at(-1)!.chargeEnd.slice(0,10),lastObservedAt};
+      observedThrough:observed.at(-1)!.chargeEnd.slice(0,10),lastObservedAt}];
   });
+  const projectionCurrencies = new Set(rows.filter(row=>row.observedDays>0).map(row=>row.currency));
   return {coverage:{...coverage,state:rows.length ? 'ready' : 'unavailable',
-    misalignedCurrencies:evidence.misalignedCurrencies,unavailableCurrencies:evidence.currencies.filter(currency=>!grouped.has(currency))},rows};
+    misalignedCurrencies:evidence.misalignedCurrencies,
+    unavailableCurrencies:evidence.currencies.filter(currency=>!projectionCurrencies.has(currency))},rows};
 }

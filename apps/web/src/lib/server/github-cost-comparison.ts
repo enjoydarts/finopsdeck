@@ -6,7 +6,7 @@ import type { Connection } from './data.ts';
 import { canonicalGitHubLedgerAmount, githubPersonalAbsence, githubPersonalMarkerKey,
   githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { validGitHubCostAmount } from './github-cost-product-receipts.ts';
-import { githubOrganizationAccountEvidence, loadGitHubOrganizationCostEvidence } from './github-organization-cost-comparison.ts';
+import { type GitHubEvidenceReport, githubOrganizationAccountEvidence, loadGitHubOrganizationCostEvidence } from './github-organization-cost-comparison.ts';
 import { projectRulesAt } from './project-history.ts';
 
 const reportLimit = 512;
@@ -173,7 +173,7 @@ export function githubPersonalReceiptCtes(start:string,end:string,observedThroug
 }
 
 type EvidenceOptions = {
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean; includeForecastIdentity?:boolean;
   connectionId?:string; candidateDate?:string;
 };
 
@@ -181,12 +181,12 @@ export function loadGitHubPersonalCostEvidence(db:D1Database,options:EvidenceOpt
   return loadGitHubCostEvidence(db,options,false);
 }
 
-export function loadGitHubOverviewCostEvidence(db:D1Database,options:EvidenceOptions):Promise<DailyCostEvidenceReport> {
+export function loadGitHubOverviewCostEvidence(db:D1Database,options:EvidenceOptions):Promise<GitHubEvidenceReport> {
   return loadGitHubCostEvidence(db,options,true);
 }
 
 async function loadGitHubCostEvidence(db:D1Database,options:EvidenceOptions,includeOrganizations:boolean):
-Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
+Promise<GitHubEvidenceReport & {candidate?:GitHubCandidate}> {
   const {connectionId,observedThrough,includeProjects,start,end,exclude,candidateDate} = options;
   const rules = includeProjects ? projectRulesAt('r.connection_id',"strftime('%Y-%m-%dT%H:%M:%fZ',r.charge_period_end,'-0.001 seconds')",projectLimit+1) : "'[]'";
   // Only a sole personal account supplies scope.id to the personal receipt CTEs.
@@ -230,5 +230,7 @@ Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
     if (projects.length > projectLimit) return empty('too_many');
     rows.push({date,amount,currency:'USD',sourceRecordKey,chargeStart,chargeEnd,observedAt,projects});
   }
-  return {state:'ready',connection,rows,currencies:scope.total ? ['USD'] : [],candidate};
+  const report:GitHubEvidenceReport = {state:'ready',connection,rows,currencies:scope.total ? ['USD'] : []};
+  if (options.includeForecastIdentity) report.forecastIdentity = {kind:'personal',payer:scope.accountKey};
+  return {...report,candidate};
 }

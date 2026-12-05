@@ -13,8 +13,12 @@ export function githubOrganizationAccountEvidence(connection:string,observedThro
     AND (${verifiedGitHubOrganizationAmount('org')} OR ${githubOrganizationAbsence('org')}))`;
 }
 
+export type GitHubEvidenceReport = DailyCostEvidenceReport & {
+  forecastIdentity?:{kind:'personal'|'organization';payer:string|null};
+};
+
 type Window = {start:string;end:string};
-type Options = Window & {connectionId:string; observedThrough:string; exclude?:Window; includeProjects?:boolean; candidateDate?:string};
+type Options = Window & {connectionId:string; observedThrough:string; exclude?:Window; includeProjects?:boolean; includeForecastIdentity?:boolean; candidateDate?:string};
 
 type Candidate = {receiptState:'comparable'|'adjustment'|'missing'|'empty'|'partial'|'conflicting'|'unverified';observedAt:string|null};
 
@@ -95,7 +99,7 @@ export function githubOrganizationWindowReceiptsCtes(ranges:readonly Window[],ob
     )`;
 }
 
-export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:Options):Promise<DailyCostEvidenceReport & {candidate?:Candidate}> {
+export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:Options):Promise<GitHubEvidenceReport & {candidate?:Candidate}> {
   const {connectionId,observedThrough,includeProjects,candidateDate}=options;
   const windows=includedWindows(options);
   const candidateBind=candidateDate===undefined ? null : `?${3+2*windows.length}`;
@@ -145,7 +149,8 @@ export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:O
       row.projects=rules;
     }
   }
-  const report:DailyCostEvidenceReport={state:'ready',connection,rows,currencies:['USD']};
+  const report:GitHubEvidenceReport={state:'ready',connection,rows,currencies:['USD']};
+  if (options.includeForecastIdentity) report.forecastIdentity={kind:'organization',payer: [...payers][0] ?? null};
   if (candidateDate===undefined) return report;
   const eligible=rows.find(row=>row.date===candidateDate);
   if (eligible) {

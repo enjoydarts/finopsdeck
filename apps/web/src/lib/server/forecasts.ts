@@ -6,6 +6,7 @@ import { loadGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
 import { loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
+import type { UtcMonthEndBacktest } from './utc-forecast-samples.ts';
 
 interface Series {
   connectionId: string;
@@ -43,6 +44,10 @@ export interface ReportedForecastCoverage {
   connection: {id:string;label:string} | null;
   expectedThrough: string | null;
   unavailableCurrencies: string[];
+}
+
+export interface UtcReportedForecastCoverage extends ReportedForecastCoverage {
+  lastMonthBacktests?: UtcMonthEndBacktest[];
 }
 
 async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDailyReportedCostSources,
