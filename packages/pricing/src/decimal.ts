@@ -43,12 +43,16 @@ export function multiplyDecimal(left: string, right: string): string {
 export function divideDecimal(dividend: string, divisor: string, scale = 18): string {
   const a = parse(dividend);
   const b = parse(divisor);
-  if (b.coefficient === 0n || !Number.isInteger(scale) || scale < 0 || scale > 36) throw new RangeError('invalid_ratio');
-  const scaledNumerator = a.coefficient * power(b.scale + scale);
-  const scaledDenominator = b.coefficient * power(a.scale);
-  const negative = (scaledNumerator < 0n) !== (scaledDenominator < 0n);
+  return divideIntegerRatio(a.coefficient * power(b.scale),b.coefficient * power(a.scale),scale);
+}
+
+/** Round an exact integer ratio to the requested decimal scale, half to even. */
+export function divideIntegerRatio(dividend: bigint, divisor: bigint, scale: number): string {
+  if (divisor === 0n || !Number.isInteger(scale) || scale < 0 || scale > 36) throw new RangeError('invalid_ratio');
+  const scaledNumerator = dividend * power(scale);
+  const negative = (scaledNumerator < 0n) !== (divisor < 0n);
   const numerator = scaledNumerator < 0n ? -scaledNumerator : scaledNumerator;
-  const denominator = scaledDenominator < 0n ? -scaledDenominator : scaledDenominator;
+  const denominator = divisor < 0n ? -divisor : divisor;
   let result = numerator / denominator;
   const twiceRemainder = 2n * (numerator % denominator);
   if (twiceRemainder > denominator || (twiceRemainder === denominator && result % 2n !== 0n)) result++;

@@ -72,12 +72,18 @@
     return value === null || value === '0' || value.startsWith('-') ? formatted : '+' + formatted;
   }
 
-  function quantity(value: string, sourceUnit: string): string {
+  function quantityNumber(value: string): string {
     const maximumFractionDigits = Math.max(3, value.split('.')[1]?.length ?? 0);
-    const formatted = maximumFractionDigits > 100 ? value : formatNumber(locale, value, { maximumFractionDigits });
-    const unit = metricUnit(locale, { unit: lookup(quantityUnitAliases, sourceUnit) ?? sourceUnit, currency: null });
+    return maximumFractionDigits > 100 ? value : formatNumber(locale, value, { maximumFractionDigits });
+  }
+
+  function quantityUnit(sourceUnit: string): string {
+    return metricUnit(locale, { unit: lookup(quantityUnitAliases, sourceUnit) ?? sourceUnit, currency: null });
+  }
+
+  function quantity(value: string, sourceUnit: string): string {
     const scale = sourceUnit === '1000_tokens' ? ' × ' + formatNumber(locale, 1000) : '';
-    return formatted + scale + ' ' + unit;
+    return quantityNumber(value) + scale + ' ' + quantityUnit(sourceUnit);
   }
 
   function errorMessage(code: string): string {
@@ -224,6 +230,9 @@
         {#each comparison.series as series (series.currency)}
           {@const { currency } = series}
           {@const currencyHeading = 'openai-cost-comparison-' + currency}
+          {@const driverHeading = currencyHeading + '-drivers'}
+          {@const driverGroups = report.grouping === 'line_item' ? series.groups.flatMap(group =>
+            group.quantityDrivers ? [{ group, drivers: group.quantityDrivers }] : []) : []}
           <section class="report-currency" aria-labelledby={currencyHeading}
             data-openai-cost-comparison-currency={currency} data-openai-cost-comparison-detail={series.detailState}>
             <header class="currency-heading">
@@ -280,6 +289,58 @@
                   </tbody>
                 </table>
               </div>
+              {#if driverGroups.length}
+                <details class="disclosure line-item-drivers" data-openai-line-item-drivers="ready">
+                  <summary id={driverHeading}>{t(locale, 'openaiCost.drivers')}</summary>
+                  <p class="drivers-method">{t(locale, 'openaiCost.driversMethod')}</p>
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+                  <div class="table-scroll" role="region" aria-labelledby={driverHeading + ' ' + currencyHeading} tabindex="0">
+                    <table>
+                      <colgroup><col /></colgroup>
+                      <colgroup span="2"></colgroup>
+                      <colgroup span="2"></colgroup>
+                      <colgroup span="3"></colgroup>
+                      <thead>
+                        <tr>
+                          <th scope="col" rowspan="2">{t(locale, 'openaiCost.lineItem')}</th>
+                          <th scope="colgroup" colspan="2">{t(locale, 'openaiCost.quantity')}</th>
+                          <th scope="colgroup" colspan="2">{t(locale, 'openaiCost.driversAverage')}</th>
+                          <th scope="col" rowspan="2">{t(locale, 'openaiCost.driversQuantityEffect')}</th>
+                          <th scope="col" rowspan="2">{t(locale, 'openaiCost.driversAverageEffect')}</th>
+                          <th scope="col" rowspan="2">{t(locale, 'openaiCost.driversRoundingResidual')}</th>
+                        </tr>
+                        <tr>
+                          <th scope="col">{t(locale, 'costChanges.previous')}</th>
+                          <th scope="col">{t(locale, 'costChanges.current')}</th>
+                          <th scope="col">{t(locale, 'costChanges.previous')}</th>
+                          <th scope="col">{t(locale, 'costChanges.current')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {#each driverGroups as { group, drivers } (group)}
+                          <tr data-openai-line-item-driver={group.name}>
+                            <th scope="row" class="group-name">
+                              <bdi>{groupName(group.name)}</bdi>
+                              <span class="table-secondary">
+                                <bdi title={drivers.unit}>{drivers.unit === '1000_tokens' ? formatNumber(locale, 1000) + ' ' : ''}{quantityUnit(drivers.unit) || drivers.unit}</bdi>
+                              </span>
+                            </th>
+                            <td class="numeric-value">{quantityNumber(drivers.previousQuantity)}</td>
+                            <td class="numeric-value">{quantityNumber(drivers.currentQuantity)}</td>
+                            <td class="numeric-value">{money(drivers.previousAverage, currency)}</td>
+                            <td class="numeric-value">{money(drivers.currentAverage, currency)}</td>
+                            <td class="numeric-value">{change(drivers.quantityEffect, currency)}</td>
+                            <td class="numeric-value">{change(drivers.averageCostEffect, currency)}</td>
+                            <td class="numeric-value">{change(drivers.residual, currency)}</td>
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              {:else if report.grouping === 'line_item' && series.matched}
+                <p class="panel-note drivers-unavailable">{t(locale, 'openaiCost.driversUnavailable')}</p>
+              {/if}
             {/if}
           </section>
         {/each}
@@ -426,4 +487,9 @@
   .currency-heading span { color: var(--text-muted); }
   .data-facts dd, .group-name { overflow-wrap: anywhere; }
   .group-name { min-inline-size: 7rem; white-space: normal; }
+  .line-item-drivers { margin: .75rem 1.15rem 1.05rem; }
+  .line-item-drivers summary { min-block-size: 44px; cursor: pointer; }
+  .line-item-drivers thead th { white-space: normal; }
+  .drivers-method { margin: .65rem 0; color: var(--muted); font-size: .85rem; }
+  .drivers-unavailable { margin-block-start: .75rem; }
 </style>

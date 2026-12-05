@@ -7,6 +7,8 @@ import { compareOpenAiGroupedCosts } from '../src/lib/server/openai-grouped-cost
 type Charge = OpenAiCostDay['groups'][number];
 const item = (name: string | null, amount: string, metadata: Pick<Charge,'model'|'tokenType'> = {}):Charge =>
   ({name,amount,quantity:null,quantityUnit:null,...metadata});
+const measured = (amount:string,quantity:string|null,quantityUnit:string|null = 'tokens'): Charge =>
+  ({...item('Metered',amount,{model:'m1',tokenType:'input'}),quantity,quantityUnit});
 const day = (n:number) => new Date(Date.UTC(2026,10,n)).toISOString().slice(0,10);
 const currency = (code:string,total:string|null,groups:Charge[],status:OpenAiCostDay['status']='matched'):OpenAiCostDay => ({
   currency:code,total,groups,groupedTotal:groups.length ? groups.reduce((sum,g)=>addDecimal(sum,g.amount),'0') : null,
@@ -85,4 +87,81 @@ test('returns explicit empty and bounded states for short or unusually multi-cur
   const totals=codes.map(code=>currency(code,'0',[item('Explicit zero','0')]));
   const overflow=compareOpenAiGroupedCosts(report([totals.slice(0,16),totals.slice(16)]),1);
   assert.deepEqual([overflow.state,overflow.series],['too_many',[]]);
+});
+
+test('explains a matched line item with fractional reported quantities and separates the cost drivers',()=>{
+  const source = report([
+    [currency('USD','4',[measured('4','2.5','duration_hours')]),currency('EUR','0',[measured('0','2.5')])],
+    [currency('USD','9',[measured('9','5','duration_hours')]),currency('EUR','0',[measured('0','3')])]
+  ]);
+  const [eur,usd] = compareOpenAiGroupedCosts(source,1).series;
+  const detail = usd!.groups[0]!;
+  assert.deepEqual(detail.quantityDrivers,{
+    unit:'duration_hours',previousQuantity:'2.5',currentQuantity:'5',previousAverage:'1.6',currentAverage:'1.8',
+    quantityEffect:'4',averageCostEffect:'1',residual:'0'
+  });
+  assert.deepEqual(eur!.groups[0]!.quantityDrivers,{
+    unit:'tokens',previousQuantity:'2.5',currentQuantity:'3',previousAverage:'0',currentAverage:'0',
+    quantityEffect:'0',averageCostEffect:'0',residual:'0'
+  });
+  assert.equal(addDecimal(addDecimal(detail.quantityDrivers!.quantityEffect,detail.quantityDrivers!.averageCostEffect),
+    detail.quantityDrivers!.residual),detail.delta);
+  source.grouping = 'project_id';
+  assert.equal(compareOpenAiGroupedCosts(source,1).series[1]!.groups[0]!.quantityDrivers,undefined);
+});
+
+test('uses the ratio of the period sums across all 14 days and keeps a signed high-precision residual',()=>{
+  const rows = Array.from({length:28},(_,i)=>{
+    const prior = i < 14;
+    const amount = i % 14 === 0 ? (prior ? '4.0000000000000000000000000000000000000003' : '9.0000000000000000000000000000000000000005') : '0';
+    const quantity = i % 14 === 0 ? (prior ? '2' : '3') : '1';
+    return [currency('USD',amount,[measured(amount,quantity)])];
+  });
+  const line = compareOpenAiGroupedCosts(report(rows),14).series[0]!.groups[0]!;
+  const drivers = line.quantityDrivers!;
+  assert.deepEqual(drivers,{
+    unit:'tokens',previousQuantity:'15',currentQuantity:'16',
+    previousAverage:'0.266666666666666666666666666666666667',currentAverage:'0.5625',
+    quantityEffect:'0.266666666666666666666666666666666667',averageCostEffect:'4.733333333333333333333333333333333333',
+    residual:'0.0000000000000000000000000000000000000002'
+  });
+  assert.equal(addDecimal(addDecimal(drivers.quantityEffect,drivers.averageCostEffect),drivers.residual),line.delta);
+});
+
+test('withholds quantity attribution on a missing or nonpositive day, unit change or credit while preserving the cost difference',()=>{
+  const cases = [
+    measured('1',null),measured('1','1',null),measured('1','0'),measured('1','-1'),
+    measured('1','1','1000_tokens'),measured('-1','1')
+  ];
+  for (const invalid of cases) {
+    const days = Array.from({length:14},(_,i)=>{
+      const row = i === 4 ? invalid : measured('2','1');
+      return [currency('USD',row.amount,[row])];
+    });
+    const line = compareOpenAiGroupedCosts(report(days),7).series[0]!.groups[0]!;
+    assert.equal(line.delta,invalid.amount === '-1' ? '3' : '1');
+    assert.equal(line.quantityDrivers,undefined);
+  }
+});
+
+test('preserves large exact amounts when an extreme quantity ratio cannot be represented in the report',()=>{
+  const amount = '1'+'0'.repeat(220);
+  const small = '0.'+'0'.repeat(220)+'1';
+  const line = compareOpenAiGroupedCosts(report([
+    [currency('USD',amount,[measured(amount,small)])],
+    [currency('USD',amount,[measured(amount,amount)])]
+  ]),1).series[0]!.groups[0]!;
+  assert.deepEqual(line,{name:'Metered',previous:amount,current:amount,delta:'0'});
+});
+
+test('preserves a small nonzero average at 36 places and withholds averages below the display precision',()=>{
+  const amount = '2';
+  const before = currency('USD','1',[measured('1','10000000000000000000')]);
+  const result = (quantity:string) => compareOpenAiGroupedCosts(report([
+    [before],[currency('USD',amount,[measured(amount,quantity)])]
+  ]),1).series[0]!.groups[0]!.quantityDrivers;
+  assert.deepEqual(result('20000000000000000000'),{unit:'tokens',previousQuantity:'10000000000000000000',
+    currentQuantity:'20000000000000000000',previousAverage:'0.0000000000000000001',currentAverage:'0.0000000000000000001',
+    quantityEffect:'1',averageCostEffect:'0',residual:'0'});
+  assert.equal(result('1'+'0'.repeat(40)),undefined);
 });

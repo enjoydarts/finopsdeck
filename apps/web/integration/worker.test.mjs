@@ -17,7 +17,7 @@ import { providerCatalog, providerText } from '../../../packages/providers/src/p
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
-import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
+import { addDecimal, multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatAnomalyThresholds } from '../src/lib/alert-values.ts';
 import { digestToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 
@@ -724,6 +724,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual(usd.groups.map(({name,previous,current,delta})=>[name,previous,current,delta]),[
       ['gpt-6.2-astra, input_tokens','1.250000000000000001','2.250000000000000003','1.000000000000000002']
     ]);
+    const {quantityDrivers,delta:inputDelta} = usd.groups[0];
+    assert.ok(quantityDrivers);
+    const {unit,previousQuantity,currentQuantity,previousAverage,currentAverage,
+      quantityEffect,averageCostEffect,residual} = quantityDrivers;
+    assert.deepEqual([unit,previousQuantity,currentQuantity],['tokens','3210','4123']);
+    for (const amount of [previousAverage,currentAverage,quantityEffect,averageCostEffect,residual]) {
+      assert.equal(typeof amount,'string');
+    }
+    assert.equal([quantityEffect,averageCostEffect,residual].reduce(addDecimal,'0'),inputDelta);
     assert.equal(usd.other,null);
     assert.equal(usd.residual,'0.5');
     const eur = comparison.series.find(row=>row.currency === 'EUR');
@@ -740,14 +749,19 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       ['2.250000000000000003','4123','tokens','gpt-6.2-astra','input']);
 
     const comparisonHtml = await (await readOpenAiComparison()).text();
+    const lineItemDriversMarker = /\sdata-openai-line-item-drivers(?=[\s=>])/;
     assert.match(comparisonHtml,/data-openai-cost-comparison="ready"/);
     for (const [currency,detail] of [['USD','matched'],['EUR','unreconciled'],['JPY','incomplete_totals']]) {
       const section = comparisonHtml.match(new RegExp(`data-openai-cost-comparison-currency="${currency}"[\\s\\S]*?</section>`))?.[0];
       assert.ok(section?.includes(`data-openai-cost-comparison-detail="${detail}"`));
       if (currency === 'USD') {
         assert.ok(section.includes('gpt-6.2-astra, input_tokens'));
+        assert.match(section,lineItemDriversMarker);
+        assert.match(section,/data-openai-line-item-driver="gpt-6\.2-astra, input_tokens"/);
         assert.ok(section.includes('+'+formatAlertValue('ja','0.5','USD','money')));
         assert.doesNotMatch(section,/Previous synthetic output|Current synthetic cached input|Synthetic attribution change/);
+      } else {
+        assert.doesNotMatch(section,lineItemDriversMarker);
       }
     }
     const openaiLedger = await request('/api/v1/costs?connectionId='+openaiCostConnection);
@@ -768,10 +782,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const sourceUsd = sourceReport.comparison.series.find(row=>row.currency==='USD');
     assert.deepEqual([sourceUsd.delta,sourceUsd.detailState,sourceUsd.residual],['1.500000000000000002','matched','0']);
     assert.deepEqual(sourceUsd.groups.map(({name,delta})=>[name,delta]),[['agents_api','1.000000000000000002'],['unlabeled','0.5']]);
+    assert.ok(sourceUsd.groups.every(group=>!Object.hasOwn(group,'quantityDrivers')));
     const sourceMarkup=await (await readOpenAiSources()).text();
     assert.match(sourceMarkup,/<bdi>Agents API<\/bdi>/);
     assert.match(sourceMarkup,/<bdi>API ソースの帰属情報なし<\/bdi>/);
     assert.match(sourceMarkup,/Agents API · USD/);
+    assert.doesNotMatch(sourceMarkup,lineItemDriversMarker);
     const savedOpenAiCost = (day,currency,amount) => DB.prepare(`
       INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
         charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
