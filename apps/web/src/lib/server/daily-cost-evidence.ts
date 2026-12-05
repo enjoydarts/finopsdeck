@@ -66,10 +66,13 @@ type DailyCostProvider = 'oci' | 'anthropic' | 'openai' | 'openrouter';
 // Both the account review and the scheduled write guard must rank all native currencies before
 // deciding which receipt is comparable. The caller supplies scope(count,id) and SQL expressions.
 export function dailyCostLedgerCtes(provider:DailyCostProvider,
-  {metric,start,through,end,mapping,ref,exclude=''}: {
-    metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string
+  {metric,start,through,end,mapping,ref,exclude='',canonicalObservedAt}: {
+    metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string;canonicalObservedAt?:true
   }) {
   const oci = provider === 'oci', openai = provider === 'openai', openrouter = provider === 'openrouter';
+  // Lexical as-of comparisons and revision ranks require the persisted UTC representation.
+  const canonicalTime = (alias:'m'|'absent') => canonicalObservedAt
+    ? `AND ${alias}.observed_at = strftime('%Y-%m-%dT%H:%M:%fZ',${alias}.observed_at,'+0 days')` : '';
   const reportGate = oci
     ? `m.billing_account_key IS NOT NULL
       AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
@@ -81,7 +84,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
       AND COUNT(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) = 1
       AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
         WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
-          AND absent.observed_at BETWEEN m.observed_at AND ${through})`
+          AND absent.observed_at BETWEEN m.observed_at AND ${through} ${canonicalTime('absent')})`
     : openrouter ? `m.billing_account_key IS NULL
       AND m.source_record_key=json_array('${openRouterActivityMetric}','account','USD',m.charge_period_start,m.charge_period_end)
       AND ${activeOpenRouterLedgerDay(through)}` : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
@@ -98,6 +101,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
         ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
         AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
         AND m.observed_at BETWEEN ${start} AND ${through}
+        ${canonicalTime('m')}
         AND m.charge_period_start >= ${start} AND m.charge_period_start < ${end}
         ${exclude}
         AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
@@ -116,6 +120,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
 
 export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
+  canonicalObservedAt?: true; limitReportedAmount?: true;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId} = options;
@@ -125,6 +130,9 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const empty = (state: UnavailableState, connection: Connection | null = null) =>
     ({state,connection,rows:[],currencies:[]});
   const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : openrouter ? openRouterActivitySourceRef : anthropicAnalyticsCostRef;
+  // Apply the size check to the winning amount so an oversized revision cannot revive an older receipt.
+  const amount = options.limitReportedAmount
+    ? "CASE WHEN typeof(r.amount)='text' AND length(CAST(r.amount AS BLOB))<=228 THEN r.amount END" : 'r.amount';
   const projectParameter = connectionId === undefined ? '?10' : '?11';
   const rules = projectId !== undefined
     ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',2,projectParameter)} ELSE '[]' END`
@@ -139,11 +147,11 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
-      exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
+      canonicalObservedAt:options.canonicalObservedAt,exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
       ${openai ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
       r.source_record_key AS sourceRecordKey,
-      substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,r.amount,r.observed_at AS observedAt,
+      substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,${amount} AS amount,r.observed_at AS observedAt,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,
       ${rules} AS rules
     FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1

@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+import { encryptCredentials } from '../../../packages/core/src/security.ts';
+import { accountKey, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+
+const built = new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url);
+const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+const setupAt = '2026-03-02T12:00:00.000Z';
+const boundary = '2026-03-09T07:00:00.000Z';
+const deliveryAt = '2026-03-09T07:05:00.000Z';
+const openRouterSource = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint';
+const vercelSource = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
+const vercelScope = 'team/team_scheduled_fixture';
+const connections = {
+  openai: 'c0110000-0000-4000-8000-000000000001',
+  openrouter: 'c0110000-0000-4000-8000-000000000002',
+  vercel: 'c0110000-0000-4000-8000-000000000003'
+};
+const webhooks = {
+  slack: 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/synthetic-slack-test-token',
+  discord: 'https://discord.com/api/webhooks/10000000000000001/synthetic-discord-test-token'
+};
+const dayMs = 86_400_000;
+const token = () => randomBytes(32).toString('base64url');
+const privateLabel = provider => `Synthetic private ${provider} account`;
+const privateKey = provider => `synthetic-${provider}-private-key`;
+
+function offlineWorker(entrypoint) {
+  return `
+    import worker from ${JSON.stringify('./' + basename(entrypoint))};
+    import { AsyncLocalStorage } from 'node:async_hooks';
+    const context = new AsyncLocalStorage();
+    const ActualDate = Date;
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+      static now() { return context.getStore()?.now ?? ActualDate.now(); }
+    };
+    const clocked = handler => (event, env, ctx) => context.run({
+      DB: env.DB,
+      now: handler === 'scheduled' ? event.scheduledTime : ActualDate.parse(${JSON.stringify(setupAt)})
+    }, () => worker[handler](event, handler === 'scheduled' ? {
+      ...env, COLLECT_QUEUE: { async send() {
+        await env.DB.prepare('INSERT INTO fixture_failed_enqueues DEFAULT VALUES').run();
+        throw new Error('Synthetic queue enqueue failure');
+      } }
+    } : env, ctx));
+    export default { ...worker, fetch: clocked('fetch'), scheduled: clocked('scheduled'), queue: clocked('queue') };
+
+    const destinations = new Map(${JSON.stringify([[webhooks.slack, 'slack'], [webhooks.discord + '?wait=true', 'discord']])});
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { DB } = context.getStore();
+      const kind = destinations.get(request.url);
+      if (!kind || request.method !== 'POST' || request.redirect !== 'manual' || request.headers.has('authorization') ||
+          request.headers.get('content-type') !== 'application/json') {
+        await DB.prepare('INSERT INTO fixture_unexpected_fetches DEFAULT VALUES').run();
+        throw new Error('Unexpected outbound request in offline report fixture');
+      }
+      await DB.prepare('INSERT INTO fixture_deliveries (channel, payload) VALUES (?, ?)')
+        .bind(kind, await request.text()).run();
+      return kind === 'slack' ? new Response('ok') : Response.json({ id: '10000000000000002' });
+    };
+  `;
+}
+
+function utcBounds(date) {
+  const start = date + 'T00:00:00.000Z';
+  return [start, new Date(Date.parse(start) + dayMs).toISOString()];
+}
+
+async function seedCostEvidence(db, encryptionKey) {
+  const payer = await accountKey('vercel', vercelScope);
+  const connectionRows = [];
+  for (const [provider, id] of Object.entries(connections)) {
+    connectionRows.push(
+      db.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+        VALUES (?,?,?,'connected',?,?)`).bind(id, provider, privateLabel(provider), setupAt, Date.parse('2026-04-01')),
+      db.prepare('INSERT INTO credentials (connection_id,encrypted) VALUES (?,?)')
+        .bind(id, await encryptCredentials(encryptionKey, id, { apiKey: privateKey(provider) }))
+    );
+  }
+
+  const openaiDay = (date, amount, observedAt) => db.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,
+     charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'openai/1','provider_api',?,'EUR',?,?,?,'openai.daily_cost','daily','account','complete',?)`)
+    .bind(connections.openai, JSON.stringify([date, observedAt]), openaiOrganizationCostRef, ...utcBounds(date), amount, observedAt);
+  const openRouterDay = (date, amount, receiptAmount) => {
+    const metric = 'openrouter.daily_inference_cost';
+    const bounds = utcBounds(date);
+    const observedAt = '2026-03-08T08:00:00.000Z';
+    return [
+      db.prepare(`INSERT INTO cost_records
+        (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,
+         charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES (?,?,'openrouter/2','provider_api',?,'USD',?,?,?,?,'daily','account','complete',?)`)
+        .bind(connections.openrouter, JSON.stringify([metric, 'account', 'USD', ...bounds]), openRouterSource,
+          ...bounds, amount, metric, observedAt),
+      db.prepare('INSERT INTO openrouter_activity_receipts (connection_id,charge_date,observed_at,credit_amount,breakdowns) VALUES (?,?,?,?,?)')
+        .bind(connections.openrouter, date, observedAt, receiptAmount, JSON.stringify([[['Private inference provider', receiptAmount]], null]))
+    ];
+  };
+  const vercelDay = (date, start, end, amount, observedAt) => db.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,focus_input_version,billing_account_key,
+     billing_currency,reported_date,charge_period_start,charge_period_end,billed_cost,effective_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,'88.125','vercel.daily_billed_cost','daily','account','complete',?)`)
+    .bind(connections.vercel, JSON.stringify(['vercel.daily_billed_cost', vercelScope, 'USD', start, end]),
+      vercelSource, payer, date, start, end, amount, observedAt);
+  // A Phoenix week contains 7 UTC closes and 8 Pacific closes at the spring DST transition.
+  await db.batch([
+    ...connectionRows,
+    openaiDay('2026-03-01', '900', '2026-03-04T00:00:00.000Z'),
+    openaiDay('2026-03-02', '12.500000000000000003', '2026-03-04T00:00:00.000Z'),
+    openaiDay('2026-03-03', '-2.25', '2026-03-05T00:00:00.000Z'),
+    // Waiting to deliver cannot make a receipt taken only one hour after close eligible.
+    openaiDay('2026-03-05', '600', '2026-03-06T01:00:00.000Z'),
+    openaiDay('2026-03-06', '700', '2026-03-08T00:00:00.000Z'),
+    db.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)')
+      .bind(connections.openai, '2026-03-06', '2026-03-08T01:00:00.000Z'),
+    ...openRouterDay('2026-03-02', '4.125000000000000009', '4.125000000000000009'),
+    ...openRouterDay('2026-03-03', '0', '0'),
+    ...openRouterDay('2026-03-04', '900', '901'),
+    vercelDay('2026-03-01', '2026-03-01T08:00:00.000Z', '2026-03-02T08:00:00.000Z',
+      '2.125000000000000007', '2026-03-02T09:00:00.000Z'),
+    vercelDay('2026-03-08', '2026-03-08T08:00:00.000Z', boundary, '-2.125000000000000007', boundary)
+  ]);
+  return { payer, replaceOpenAIDay: () => openaiDay('2026-03-02', '22.5', '2026-03-09T07:01:00.000Z').run() };
+}
+
+test('weekly reports queue and deliver immutable native cost coverage to Slack and Discord', { timeout: 45_000 }, async t => {
+  const config = JSON.parse(await readFile(built, 'utf8'));
+  const builtDir = dirname(fileURLToPath(built));
+  config.assets.directory = resolve(builtDir, config.assets.directory);
+  const root = await mkdtemp(join(tmpdir(), 'finopsdeck-scheduled-report-cost-'));
+  const bundle = join(root, 'worker');
+  const fixture = join(bundle, 'scheduled-report-fixture.mjs');
+  const configPath = join(root, 'wrangler.json');
+  await cp(builtDir, bundle, { recursive: true, filter: path => !basename(path).startsWith('.dev.vars') });
+  await writeFile(fixture, offlineWorker(config.main));
+  config.main = fixture;
+  await writeFile(configPath, JSON.stringify(config));
+  const setupToken = token();
+  const encryptionKey = token();
+  const server = createTestHarness({ root, workers: [{ configPath, secrets: {
+    SETUP_TOKEN: setupToken, DATA_ENCRYPTION_KEY_V1: encryptionKey
+  } }] });
+  try {
+    const base = (await server.listen()).url.origin;
+    const worker = server.getWorker();
+    const { DB } = await worker.getEnv();
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(file, migrations), 'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
+    }
+    await DB.batch([
+      DB.prepare('CREATE TABLE fixture_deliveries (channel TEXT NOT NULL, payload TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_unexpected_fetches (id INTEGER PRIMARY KEY)'),
+      DB.prepare('CREATE TABLE fixture_failed_enqueues (id INTEGER PRIMARY KEY)')
+    ]);
+    const submit = (path, fields, cookie) => server.fetch(base + path, { method: 'POST', redirect: 'manual',
+      headers: { origin: base, ...(cookie ? { cookie, accept: 'application/json', 'x-sveltekit-action': 'true' } : { accept: 'text/html' }) },
+      body: new URLSearchParams(fields) });
+    const setup = await submit('/setup', {
+      setupToken, password: token(), locale: 'en', timeZone: 'America/Phoenix', displayCurrency: 'JPY'
+    });
+    assert.equal(setup.status, 303);
+    const cookie = setup.headers.getSetCookie().map(line => line.split(';', 1)[0]).join('; ');
+    assert.match(cookie, /finopsdeck_session=/);
+    const action = async (name, fields) => {
+      const response = await submit('/alerts/channels?/' + name, fields, cookie);
+      const result = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(result));
+      assert.equal(result.type, 'success');
+    };
+    for (const [kind, endpoint] of Object.entries(webhooks)) {
+      await action('save', { kind, revision: '', endpoint, enabled: 'on' });
+    }
+    await action('saveScheduledReport', {
+      cadence: 'weekly', revision: '', mode: 'active', severity: 'critical', timeZone: 'America/Phoenix'
+    });
+    const schedule = () => DB.prepare(`SELECT next_run_at AS nextRunAt,last_period_end AS lastPeriodEnd
+      FROM scheduled_report_settings WHERE cadence='weekly'`).first();
+    assert.deepEqual(await schedule(), { nextRunAt: Date.parse(boundary), lastPeriodEnd: null });
+    const { payer, replaceOpenAIDay } = await seedCostEvidence(DB, encryptionKey);
+    const rows = () => DB.prepare(`SELECT id,channel,state,attempts,scheduled_report_payload AS payload,
+      scheduled_report_period_end AS periodEnd FROM notification_outbox WHERE scheduled_report_cadence='weekly'
+      ORDER BY channel`).all().then(({ results }) => results);
+    const deliveries = () => DB.prepare('SELECT channel,payload FROM fixture_deliveries ORDER BY channel').all()
+      .then(({ results }) => results.map(row => [row.channel, JSON.parse(row.payload)]));
+    const runCron = async at => {
+      const result = await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: new Date(at) });
+      assert.equal(result.outcome, 'ok');
+    };
+
+    await t.test('a busy collection cycle leaves the due digest unchanged', async () => {
+      await DB.prepare(`WITH RECURSIVE due(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM due WHERE n<8)
+        INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+        SELECT 'digest-busy-' || n,'fixture','Synthetic due collection','connected',?,? FROM due`)
+        .bind(setupAt,Date.parse(boundary)).run();
+      await runCron(boundary);
+      assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_failed_enqueues').first('count'),8);
+      assert.deepEqual(await rows(),[]);
+      assert.deepEqual(await schedule(),{nextRunAt:Date.parse(boundary),lastPeriodEnd:null});
+      await DB.prepare("DELETE FROM connections WHERE id GLOB 'digest-busy-*'").run();
+    });
+    await runCron(boundary);
+    assert.deepEqual(await deliveries(), []);
+    const queued = await rows();
+    assert.deepEqual(queued.map(({ channel, state, attempts, periodEnd }) => [channel, state, attempts, periodEnd]), [
+      ['discord', 'pending', 0, '2026-03-09'], ['slack', 'pending', 0, '2026-03-09']
+    ]);
+    assert.equal(queued[0].payload, queued[1].payload);
+    const snapshot = JSON.parse(queued[0].payload);
+    const utc = { startDate: '2026-03-02', endDate: '2026-03-09', timeZone: 'UTC', days: 7 };
+    const pacific = { startDate: '2026-03-01', endDate: '2026-03-09', timeZone: 'America/Los_Angeles', days: 8 };
+    const expected = [
+      { provider: 'openai', currency: 'EUR', amount: '10.250000000000000003', observedDays: 2, window: utc, status: 'partial' },
+      { provider: 'openrouter', currency: 'USD', amount: '4.125000000000000009', observedDays: 2, window: utc, status: 'partial' },
+      { provider: 'vercel', currency: 'USD', amount: '0', observedDays: 2, window: pacific, status: 'partial' }
+    ];
+    assert.deepEqual(snapshot.additionalCosts ?? [], expected);
+    assert.ok(snapshot.costs.every(row => row.provider === 'anthropic' || row.provider === 'oci'));
+    assert.ok(Buffer.byteLength(queued[0].payload) <= 8192);
+    assert.deepEqual(await schedule(), { nextRunAt: Date.parse('2026-03-16T07:00:00.000Z'), lastPeriodEnd: '2026-03-09' });
+
+    assert.equal((await replaceOpenAIDay()).meta.changes, 1);
+    await runCron(deliveryAt);
+    const sent = queued.map(row => ({ ...row, state: 'sent', attempts: 1 }));
+    assert.deepEqual(await rows(), sent);
+    const messages = await deliveries();
+    assert.deepEqual(messages.map(([channel]) => channel), ['discord', 'slack']);
+    const message = messages[0][1].content;
+    assert.deepEqual(messages, [
+      ['discord', { content: message, allowed_mentions: { parse: [] }, flags: 4 }],
+      ['slack', { text: message, unfurl_links: false, unfurl_media: false }]
+    ]);
+    assert.ok(message.length <= 1999);
+    const lines = message.split('\n');
+    const sourceLine = source => lines.find(line => line.includes(source)) ?? '';
+    const openai = sourceLine('OpenAI Costs API');
+    const openRouter = sourceLine('OpenRouter USD credit usage');
+    const vercel = sourceLine('Vercel FOCUS BilledCost');
+    for (const line of [openai, openRouter]) {
+      assert.match(line, /Mar(?:ch)? 2\b.*Mar(?:ch)? 8\b.*UTC/u);
+      assert.match(line, /2\s*(?:\/|of)\s*7/u);
+      assert.match(line, /partial/iu);
+    }
+    assert.match(openai, /EUR\s+10\.250000000000000003(?![\d.])/u);
+    assert.match(openRouter, /USD\s+4\.125000000000000009(?![\d.])/u);
+    assert.match(vercel, /Mar(?:ch)? 1\b.*Mar(?:ch)? 8\b.*America\/Los_Angeles/u);
+    assert.match(vercel, /2\s*(?:\/|of)\s*8/u);
+    assert.match(vercel, /USD\s+0(?:\.0+)?(?![\d.])/u);
+    assert.match(vercel, /partial/iu);
+    for (const secret of [payer, vercelScope, setupToken, encryptionKey, 'Private inference provider',
+      ...Object.values(webhooks).map(endpoint => endpoint.split('/').at(-1)),
+      ...Object.entries(connections).flatMap(([provider, id]) => [id, privateLabel(provider), privateKey(provider)])]) {
+      assert.ok(!message.includes(secret) && !queued[0].payload.includes(secret), 'private source data appears in report');
+    }
+
+    await runCron(deliveryAt);
+    assert.deepEqual(await rows(), sent);
+    assert.deepEqual(await deliveries(), messages);
+
+    await t.test('a pre-expansion outbox snapshot remains deliverable', async () => {
+      await action('saveScheduledReport', { cadence: 'daily', revision: '', mode: 'active', severity: 'critical', timeZone: 'UTC' });
+      const legacy = JSON.stringify({
+        startDate: '2026-03-07', endDate: '2026-03-08', costStartDate: '2026-03-07', costEndDate: '2026-03-08',
+        costDays: 1, costs: [{ provider: 'oci', currency: 'USD', amount: '3.25', observedDays: 1 }],
+        moreCosts: false, counts: { failures: { count: 1, atLeast: false } }
+      });
+      await DB.prepare(`INSERT INTO notification_outbox (channel,scheduled_report_cadence,scheduled_report_period_end,
+        scheduled_report_payload,locale,time_zone,due_at) VALUES ('slack','daily','2026-03-08',?,'en','UTC',?)`)
+        .bind(legacy, Date.parse('2026-03-08')).run();
+      await runCron(deliveryAt);
+      const restored = await DB.prepare(`SELECT state,attempts,scheduled_report_payload AS payload
+        FROM notification_outbox WHERE scheduled_report_cadence='daily'`).first();
+      assert.deepEqual(restored, { state: 'sent', attempts: 1, payload: legacy });
+      const { results } = await DB.prepare(`SELECT payload FROM fixture_deliveries WHERE channel='slack' ORDER BY rowid`).all();
+      assert.equal(results.length, 2);
+      assert.match(JSON.parse(results[1].payload).text, /OCI.*USD\s+3\.25/u);
+    });
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_unexpected_fetches').first('count'), 0);
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

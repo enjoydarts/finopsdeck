@@ -5,6 +5,7 @@ import { formatDecimal, parseDecimal, type Decimal } from '../../../../../packag
 import { formatAlertValue } from '../alert-values.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import { loadDailyCostEvidence, type DailyCostEvidenceReport } from './daily-cost-evidence.ts';
+import { loadAdditionalScheduledCostEvidence, type AdditionalScheduledCostEvidence } from './scheduled-report-cost-evidence.ts';
 import type { ReportCadence, ReportSeverity, ScheduledReportWindow } from './scheduled-reports.ts';
 
 const dayMs = 86_400_000;
@@ -14,11 +15,21 @@ const snapshotLimit = 8192;
 const messageLimit = 1999;
 const providers = {anthropic:'Anthropic',oci:'OCI'} as const;
 type Provider = keyof typeof providers;
+const additionalCostSourceKeys = {
+  openai:'scheduledReports.costSourceOpenAi',
+  openrouter:'scheduledReports.costSourceOpenRouter',
+  vercel:'scheduledReports.costSourceVercel'
+} as const;
 const eventCategories = ['anomalies','budgets','allowances','balances','failures'] as const;
 type EventCategory = typeof eventCategories[number];
 type ReportCategory = EventCategory | 'renewals';
 type ReportCount = {count: number; atLeast: boolean};
-type ReportCost = {provider: Provider; currency: string | null; amount: string | null; observedDays: number};
+type ReportAmount = {currency: string | null; amount: string | null; observedDays: number};
+type AdditionalReportCost = ReportAmount & Pick<AdditionalScheduledCostEvidence,'provider'|'window'> & {
+  status: 'complete' | 'partial' | 'unavailable' | 'ambiguous_scope' | 'no_closed_days';
+};
+type LegacyReportCost = ReportAmount & {provider: Provider};
+type ReportCost = LegacyReportCost | AdditionalReportCost;
 
 export interface ReportSnapshot {
   // End labels are exclusive. Date-only labels are formatted without a timezone conversion.
@@ -27,7 +38,9 @@ export interface ReportSnapshot {
   costStartDate: string;
   costEndDate: string;
   costDays: number;
-  costs: ReportCost[];
+  costs: LegacyReportCost[];
+  // Keep the original array readable by workers that predate extended cost coverage.
+  additionalCosts?: AdditionalReportCost[];
   moreCosts: boolean;
   renewalStartDate?: string;
   renewalEndDate?: string;
@@ -106,17 +119,60 @@ function amountFromEvidence(reading: {amount: string}): Decimal | null {
   catch (error) { if (error instanceof RangeError) return null; throw error; }
 }
 
-function reportCosts(provider: Provider, evidence: DailyCostEvidenceReport): ReportCost[] {
-  const byCurrency = Map.groupBy(evidence.rows,row => row.currency);
-  const costs = evidence.currencies.flatMap(currency => {
-    try { checkedCurrency(currency); }
+function reportAmounts(evidence: DailyCostEvidenceReport | null): ReportAmount[] {
+  const byCurrency = Map.groupBy(evidence?.rows ?? [],row => row.currency);
+  const costs = (evidence?.currencies ?? []).flatMap(sourceCurrency => {
+    let currency: string;
+    try { currency = checkedCurrency(sourceCurrency); }
     catch { return []; }
-    const amounts = (byCurrency.get(currency) ?? []).flatMap(reading => amountFromEvidence(reading) ?? []);
+    const amounts = (byCurrency.get(sourceCurrency) ?? []).flatMap(reading => amountFromEvidence(reading) ?? []);
     const scale = Math.max(0,...amounts.map(amount => amount.scale));
     const total = amounts.reduce((sum,{coefficient,scale: digits}) => sum + coefficient * 10n ** BigInt(scale - digits),0n);
-    return [{provider,currency,amount:amounts.length ? formatDecimal(total,scale) : null,observedDays:amounts.length}];
+    return [{currency,amount:amounts.length ? formatDecimal(total,scale) : null,observedDays:amounts.length}];
   });
-  return costs.length ? costs : [{provider,currency:null,amount:null,observedDays:0}];
+  return costs.length ? costs : [{currency:null,amount:null,observedDays:0}];
+}
+
+function additionalReportCosts({provider,window,evidence}: AdditionalScheduledCostEvidence): AdditionalReportCost[] {
+  if (!window.days || evidence?.state === 'ambiguous_scope') {
+    return [{provider,currency:null,amount:null,observedDays:0,window,status:window.days ? 'ambiguous_scope' : 'no_closed_days'}];
+  }
+  return reportAmounts(evidence).map(amount => ({
+    provider,...amount,window,
+    status: !amount.observedDays ? 'unavailable' : amount.observedDays === window.days ? 'complete' : 'partial'
+  }));
+}
+
+function prioritizeProviders(costs: ReportCost[]): ReportCost[] {
+  // Give each provider a row before allocating space to further currencies.
+  const first: ReportCost[] = [];
+  const rest: ReportCost[] = [];
+  const seen = new Set<ReportCost['provider']>();
+  for (const cost of costs) {
+    (seen.has(cost.provider) ? rest : first).push(cost);
+    seen.add(cost.provider);
+  }
+  return [...first,...rest];
+}
+
+function fitSnapshotCosts(snapshot: ReportSnapshot, costs: ReportCost[]): ReportSnapshot {
+  // The snapshot contains only ASCII date labels, enumerated labels/currency codes, and exact numbers.
+  let remaining = snapshotLimit - JSON.stringify(snapshot).length;
+  for (const cost of costs) {
+    const additional = 'window' in cost;
+    let overhead = Number(snapshot.costs.length > 0);
+    if (additional) overhead = snapshot.additionalCosts ? 1 : ',"additionalCosts":[]'.length;
+    const size = JSON.stringify(cost).length + overhead;
+    if (size > remaining) {
+      if (!snapshot.moreCosts) remaining += 1; // JSON encodes true with one fewer byte than false.
+      snapshot.moreCosts = true;
+      continue;
+    }
+    if (additional) (snapshot.additionalCosts ??= []).push(cost);
+    else snapshot.costs.push(cost);
+    remaining -= size;
+  }
+  return snapshot;
 }
 
 export async function loadScheduledReport(db: D1Database, window: ScheduledReportWindow,
@@ -129,31 +185,23 @@ export async function loadScheduledReport(db: D1Database, window: ScheduledRepor
   const start = utcDate(costStart), end = utcDate(costEnd);
   const observedThrough = new Date(now).toISOString();
   const renewalStartDate = utcDate(now), renewalEndDate = utcDate(utcMidnight(now) + 7 * dayMs);
-  const [counts,renewals,costs] = await Promise.all([
+  const [counts,renewals,costs,additionalEvidence] = await Promise.all([
     loadEventCounts(db,window,severity),
     severity === 'all' ? loadRenewalCount(db,renewalStartDate,renewalEndDate) : null,
     Promise.all((Object.keys(providers) as Provider[]).map(async provider => costDays
-      ? reportCosts(provider,await loadDailyCostEvidence(db,{provider,start,end,observedThrough}))
-      : []))
+      ? reportAmounts(await loadDailyCostEvidence(db,{provider,start,end,observedThrough})).map(amount => ({provider,...amount}))
+      : [])),
+    loadAdditionalScheduledCostEvidence(db,window,observedThrough).catch(() => null)
   ]);
 
   const snapshot: ReportSnapshot = {
     startDate:window.startDate,endDate:window.endDate,costStartDate:start,costEndDate:end,costDays,
-    costs:[],moreCosts:false,counts:renewals ? {...counts,renewals} : counts,
+    costs:[],moreCosts:additionalEvidence === null,counts:renewals ? {...counts,renewals} : counts,
     ...(renewals && {renewalStartDate,renewalEndDate})
   };
-  // The snapshot contains only ASCII date labels, enumerated labels/currency codes, and exact numbers.
-  let remaining = snapshotLimit - JSON.stringify(snapshot).length;
-  for (const cost of costs.flat()) {
-    const length = JSON.stringify(cost).length + Number(snapshot.costs.length > 0);
-    if (length > remaining) {
-      snapshot.moreCosts = true;
-      continue;
-    }
-    snapshot.costs.push(cost);
-    remaining -= length;
-  }
-  return snapshot;
+  const additional = additionalEvidence?.flatMap(additionalReportCosts) ?? [];
+  const allCosts = [...additional,...costs.flat()];
+  return fitSnapshotCosts(snapshot,additional.length ? prioritizeProviders(allCosts) : allCosts);
 }
 
 function costValue(locale: Locale, amount: string | null, currency: string | null) {
@@ -177,12 +225,15 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
     if (atLeast) number = count === 0 ? t(locale,'common.unknown') : t(locale,'scheduledReports.atLeast',{count:number});
     return `${t(locale,`scheduledReports.${category}`)} · ${number}`;
   };
+  const additionalCosts = snapshot.additionalCosts ?? [];
+  const expanded = additionalCosts.length > 0;
   const fixedStart = [
     t(locale,'scheduledReports.messageTitle',{cadence:t(locale,`scheduledReports.${cadence}`)}),
-    t(locale,'scheduledReports.period',{...dateRange(snapshot.startDate,snapshot.endDate),timeZone}),
-    snapshot.costDays ? t(locale,'scheduledReports.costPeriod',dateRange(snapshot.costStartDate,snapshot.costEndDate))
-      : t(locale,'scheduledReports.noCostDays')
+    t(locale,'scheduledReports.period',{...dateRange(snapshot.startDate,snapshot.endDate),timeZone})
   ];
+  if (!expanded) fixedStart.push(snapshot.costDays
+    ? t(locale,'scheduledReports.costPeriod',dateRange(snapshot.costStartDate,snapshot.costEndDate))
+    : t(locale,'scheduledReports.noCostDays'));
   const fixedEnd = eventCategories.flatMap(category => {
     const value = snapshot.counts[category];
     return value ? [countLine(category,value)] : [];
@@ -197,14 +248,38 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
     if (renewals) fixedEnd.push(canonical.origin + '/costs/contracts');
   }
 
+  const legacyWindow = {startDate:snapshot.costStartDate,endDate:snapshot.costEndDate,timeZone:'UTC',days:snapshot.costDays};
+  const allCostLines = expanded ? prioritizeProviders([...additionalCosts,...snapshot.costs]).map(cost => {
+    const additional = 'window' in cost;
+    const window = additional ? cost.window : legacyWindow;
+    const basis = additional ? t(locale,additionalCostSourceKeys[cost.provider]) : providers[cost.provider];
+    const {currency,amount,observedDays} = cost;
+    if (additional && cost.status === 'no_closed_days') {
+      return t(locale,'scheduledReports.costSourceNoDays',{basis,timeZone:window.timeZone});
+    }
+    const period = t(locale,'scheduledReports.costSourcePeriod',{
+      ...dateRange(window.startDate,window.endDate),timeZone:window.timeZone
+    });
+    const partial = additional ? cost.status === 'partial' : observedDays > 0 && observedDays < window.days;
+    const coverage = t(locale,partial ? 'scheduledReports.costSourcePartialCoverage' : 'scheduledReports.costSourceCoverage',{
+      observed:formatNumber(locale,observedDays),days:formatNumber(locale,window.days)
+    });
+    const value = additional && cost.status === 'ambiguous_scope' ? t(locale,'scheduledReports.costSourceAmbiguous')
+      : costValue(locale,amount,currency);
+    return t(locale,'scheduledReports.costSourceLine',{basis,period,amount:value,coverage});
+  }) : snapshot.costs.map(({provider,currency,amount,observedDays}) => t(locale,'scheduledReports.costLine',{
+    provider:providers[provider], amount:costValue(locale,amount,currency),
+    observed:formatNumber(locale,observedDays),days:formatNumber(locale,snapshot.costDays)
+  }));
+
+  if (expanded && !snapshot.moreCosts) {
+    const fullMessage = [...fixedStart,...allCostLines,...fixedEnd].join('\n');
+    if (fullMessage.length <= messageLimit) return fullMessage;
+  }
   const omission = t(locale,'scheduledReports.moreCosts');
   let remaining = messageLimit - [...fixedStart,...fixedEnd,omission].join('\n').length;
   let moreCosts = snapshot.moreCosts;
-  const costLines = snapshot.costs.flatMap(({provider,currency,amount,observedDays}) => {
-    const line = t(locale,'scheduledReports.costLine',{
-      provider:providers[provider], amount:costValue(locale,amount,currency),
-      observed:formatNumber(locale,observedDays),days:formatNumber(locale,snapshot.costDays)
-    });
+  const costLines = allCostLines.flatMap(line => {
     if (line.length + 1 > remaining) {
       moreCosts = true;
       return [];

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { formatCalendarDate, locales, t } from '../../../packages/i18n/src/index.ts';
 import { linkContractCharge, listEligibleCharges, saveContract } from '../src/lib/server/contracts.ts';
+import type { ReportSnapshot } from '../src/lib/server/scheduled-report-data.ts';
 
 const window = {
   startDate:'2026-11-30', endDate:'2026-12-07', startAt:'2026-11-29T15:00:00.000Z', endAt:'2026-12-06T15:00:00.000Z',
@@ -86,6 +87,143 @@ test('uses held evidence for UTC days ending within the local window and preserv
   f.connect('second-oci','oci');
   assert.deepEqual((await loadScheduledReport(f.db,window,'all',now)).costs.filter(row => row.provider === 'oci'),
     [{provider:'oci',currency:null,amount:null,observedDays:0}]);
+});
+
+test('snapshots supplemental cost coverage, exact native amounts, and ambiguous scope without exposing connections', async () => {
+  const {loadScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  using f = fixture();
+  f.connect('private-openai-id','openai');
+  f.connect('private-router-id','openrouter');
+  f.connect('second-private-router-id','openrouter');
+  f.connect('private-vercel-id','vercel');
+  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('private-openai-id','private-receipt','openai/1','provider_api',?,'EUR',?,?,'-0.00101',
+      'openai.daily_cost','daily','account','complete',?)`).run(openaiOrganizationCostRef,
+        '2026-12-01T00:00:00.000Z','2026-12-02T00:00:00.000Z','2026-12-07T12:00:00.000Z');
+  const report = await loadScheduledReport(f.db,window,'critical',now);
+  const utc = {startDate:'2026-11-29',endDate:'2026-12-06',timeZone:'UTC',days:7};
+  assert.deepEqual(report.additionalCosts?.find(row => row.provider === 'openai'),
+    {provider:'openai',currency:'EUR',amount:'-0.00101',observedDays:1,window:utc,status:'partial'});
+  assert.deepEqual(report.additionalCosts?.find(row => row.provider === 'openrouter'),
+    {provider:'openrouter',currency:null,amount:null,observedDays:0,window:utc,status:'ambiguous_scope'});
+  assert.deepEqual(report.additionalCosts?.find(row => row.provider === 'vercel'),
+    {provider:'vercel',currency:'USD',amount:null,observedDays:0,window:{...utc,timeZone:'America/Los_Angeles'},status:'unavailable'});
+  assert.ok(report.costs.every(row => row.provider === 'anthropic' || row.provider === 'oci'));
+  assert.doesNotMatch(JSON.stringify(report),/private|https:\/\//i);
+});
+
+test('reports that cost lines were omitted when reading the supplemental inventory reaches its limit', async () => {
+  const {loadScheduledReport,formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  using f = fixture();
+  f.connect('oci');
+  f.reading('oci','2026-11-29','1');
+  f.sql.exec(`WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<201)
+    INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    SELECT CAST(n AS TEXT),'openai','private name','connected','2026-01-01',0 FROM numbers`);
+  const report = await loadScheduledReport(f.db,window,'critical',now);
+  assert.ok(report.moreCosts);
+  assert.deepEqual(report.costs.find(row => row.provider === 'oci'),
+    {provider:'oci',currency:'USD',amount:'1',observedDays:1});
+  assert.ok(formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',report)
+    .includes(t('en','scheduledReports.moreCosts')));
+});
+
+const queuedReport: ReportSnapshot = JSON.parse(`{
+  "startDate":"2026-11-30","endDate":"2026-12-07","costStartDate":"2026-11-29","costEndDate":"2026-12-06",
+  "costDays":7,"costs":[{"provider":"oci","currency":"EUR","amount":"1.2","observedDays":7}],
+  "moreCosts":false,"counts":{"failures":{"count":1,"atLeast":false}}
+}`);
+
+test('replays the saved legacy payload in its original message format', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  assert.equal(formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',queuedReport),[
+    'FinOpsDeck scheduled report · Weekly',
+    'Report period · Nov 30, 2026 – Dec 6, 2026 (Asia/Tokyo)',
+    'Reported costs · Nov 29, 2026 – Dec 5, 2026 (UTC)',
+    'OCI · Reported amount EUR 1.20 · 7/7 days covered',
+    'Connection failures · 1',
+    'https://example.invalid/alerts',
+    'https://example.invalid/costs'
+  ].join('\n'));
+});
+
+test('labels supplemental native amounts, partial zero, unavailable and no closed days in the delivery', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  const utc = {startDate:'2026-11-29',endDate:'2026-12-06',timeZone:'UTC',days:7} as const;
+  const pacific = {startDate:'2026-11-28',endDate:'2026-12-05',timeZone:'America/Los_Angeles',days:7} as const;
+  const report: ReportSnapshot = {...queuedReport,additionalCosts:[
+    {provider:'openai',currency:'EUR',amount:'-0.1234',observedDays:7,window:utc,status:'complete'},
+    {provider:'openrouter',currency:'USD',amount:'0',observedDays:2,window:utc,status:'partial'},
+    {provider:'vercel',currency:null,amount:null,observedDays:0,window:pacific,status:'unavailable'}]};
+  const message = formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',report);
+  assert.ok(message.includes('OpenAI Costs API · Nov 29, 2026 – Dec 5, 2026 (UTC) · -EUR 0.1234 · 7/7 days covered'));
+  assert.ok(message.includes('OpenRouter USD credit usage · Nov 29, 2026 – Dec 5, 2026 (UTC) · USD 0.00 · Partial coverage (2/7 days)'));
+  assert.ok(message.includes('Vercel FOCUS BilledCost · Nov 28, 2026 – Dec 4, 2026 (America/Los_Angeles) · Unavailable · 0/7 days covered'));
+  assert.ok(message.includes('OCI · Nov 29, 2026 – Dec 5, 2026 (UTC) · EUR 1.20 · 7/7 days covered'));
+  assert.doesNotMatch(message,/Reported costs/);
+
+  const noPacificDays: ReportSnapshot = {...queuedReport,additionalCosts:[
+    {provider:'vercel',currency:null,amount:null,observedDays:0,
+      window:{...pacific,endDate:pacific.startDate,days:0},status:'no_closed_days'}]};
+  assert.ok(formatScheduledReport('en','https://example.invalid','daily','Asia/Tokyo',noPacificDays)
+    .includes('Vercel FOCUS BilledCost · No days closed in this period (America/Los_Angeles)'));
+});
+
+test('includes every mixed-source line at 1999 UTF-16 code units and marks a one-unit overflow', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  const report = (digits: number): ReportSnapshot => ({
+    ...queuedReport,
+    costs:[{provider:'oci',currency:'EUR',amount:'9'.repeat(digits),observedDays:7}],
+    additionalCosts:[
+      {provider:'vercel',currency:'USD',amount:'2',observedDays:7,status:'complete',
+        window:{startDate:'2026-11-28',endDate:'2026-12-05',timeZone:'America/Los_Angeles',days:7}}
+    ]
+  });
+  const format = (digits: number) => formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',report(digits));
+  const base = format(309);
+  assert.ok(base.includes('9'.repeat(309)));
+  const exactDigits = 309 + 1999 - base.length;
+  const exact = format(exactDigits);
+  assert.equal(exact.length,1999);
+  assert.ok(exact.includes('9'.repeat(exactDigits)));
+  assert.doesNotMatch(exact,/omitted/i);
+  const over = format(exactDigits + 1);
+  assert.ok(over.length <= 1999);
+  assert.ok(over.includes('Vercel FOCUS BilledCost'));
+  assert.ok(over.includes('Additional cost lines omitted.'));
+  assert.equal(over.includes('9'.repeat(exactDigits)),false);
+});
+
+test('accounts for both cost arrays at exactly 8 KiB and drops a row on a one-byte overflow', async () => {
+  const {loadScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  using f = fixture();
+  for (const provider of ['oci','openai','openrouter','vercel']) f.connect(provider);
+  for (const currency of ['AUD','CAD','EUR','GBP','JPY','USD']) {
+    f.reading('oci','2026-11-29','9'.repeat(511),{key:currency,currency});
+    f.reading('oci','2026-11-30','0.'+'9'.repeat(510),{key:currency+'-second',currency});
+  }
+  f.reading('oci','2026-11-29','9'.repeat(511),{key:'adjustable-integer',currency:'ZAR'});
+  f.reading('oci','2026-11-30','0.1',{key:'adjustable-fraction',currency:'ZAR'});
+  const snapshot = () => loadScheduledReport(f.db,window,'critical',now);
+  const baseline = await snapshot();
+  assert.equal(baseline.moreCosts,false);
+  const decimals = 1 + 8192 - Buffer.byteLength(JSON.stringify(baseline));
+  assert.ok(decimals > 1 && decimals < 510);
+  const update = (digits: number) => f.sql.prepare("UPDATE cost_records SET reported_cost=? WHERE source_record_key='adjustable-fraction'")
+    .run('0.'+'1'.repeat(digits));
+  update(decimals);
+  const exact = await snapshot();
+  assert.equal(Buffer.byteLength(JSON.stringify(exact)),8192);
+  assert.equal(exact.moreCosts,false);
+  assert.ok(exact.costs.some(row => row.currency === 'ZAR'));
+
+  update(decimals + 1);
+  const over = await snapshot();
+  assert.ok(Buffer.byteLength(JSON.stringify(over)) <= 8192);
+  assert.ok(over.moreCosts);
+  assert.equal(over.costs.some(row => row.currency === 'ZAR'),false);
+  assert.deepEqual(over.additionalCosts,exact.additionalCosts);
 });
 
 test('counts created and opened events within the local window, excluding fixtures and omitting warnings in critical mode', async () => {
@@ -193,6 +331,7 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
   const {loadScheduledReport,formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
   using f = fixture();
   f.connect('oci');
+  for (const provider of ['openai','openrouter','vercel']) f.connect(provider);
   for (const currency of ['USD','EUR','JPY','GBP','AUD','CAD','CHF','CNY','DKK','INR','KRW','MXN','NOK','NZD','PLN','SEK','SGD','ZAR']) {
     f.reading('oci','2026-11-29','9'.repeat(511),{key:currency,currency});
     f.reading('oci','2026-11-30','0.'+'9'.repeat(510),{key:currency+'-second',currency});
@@ -200,6 +339,7 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
   const report = await loadScheduledReport(f.db,window,'all',now);
   assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 8192);
   assert.ok(report.moreCosts);
+  for (const provider of ['openai','openrouter','vercel']) assert.ok(report.additionalCosts?.some(row => row.provider === provider));
   assert.ok(report.costs.some(row => row.amount === '9'.repeat(511) + '.' + '9'.repeat(510)));
   const origin = 'https://' + ['a'.repeat(63),'b'.repeat(63),'c'.repeat(63),'d'.repeat(61)].join('.') + ':65535';
   for (const locale of locales) {
@@ -208,10 +348,11 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
     assert.ok(message.includes(t(locale,'scheduledReports.moreCosts')));
     assert.ok(message.includes('Asia/Tokyo'));
     for (const path of ['/alerts','/costs','/costs/contracts']) assert.ok(message.split('\n').includes(origin + path));
-    assert.ok(message.includes(t(locale,'scheduledReports.costPeriod',{
-      start:formatCalendarDate(locale,'2026-11-29'),end:formatCalendarDate(locale,'2026-12-05')
+    assert.ok(message.includes(t(locale,'scheduledReports.costSourcePeriod',{
+      start:formatCalendarDate(locale,'2026-11-29'),end:formatCalendarDate(locale,'2026-12-05'),timeZone:'UTC'
     })));
-    assert.doesNotMatch(message,/\{(?:start|end|provider|amount|observed|days|cadence|timeZone)\}/);
+    assert.ok(message.includes('America/Los_Angeles'));
+    assert.doesNotMatch(message,/\{(?:start|end|provider|amount|observed|days|cadence|timeZone|basis|period|coverage)\}/);
   }
 });
 

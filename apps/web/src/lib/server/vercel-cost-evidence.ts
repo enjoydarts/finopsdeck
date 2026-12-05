@@ -11,9 +11,11 @@ interface Receipt {
   payer:string|null; sourceKey:string|null; resource:string|null; amount:string|null; active:number;
 }
 
-function chargeDays(windows:CostChangeWindows) {
+type EvidenceWindow = CostChangeWindows | CostChangeWindows['current'];
+
+function chargeDays(windows:EvidenceWindow) {
   const days=[];
-  for (const {start,end} of [windows.previous,windows.current]) {
+  for (const {start,end} of 'current' in windows ? [windows.previous,windows.current] : [windows]) {
     for (let time=Date.parse(start);time<Date.parse(end);time+=86_400_000) {
       days.push(pacificDay(new Date(time).toISOString().slice(0,10)));
     }
@@ -50,7 +52,7 @@ function markerPayer(order:'ASC'|'DESC') {
     ORDER BY absent.billing_account_key ${order},absent.observed_at ${order} LIMIT 1)`;
 }
 
-export async function loadVercelCostEvidence(db:D1Database,windows:CostChangeWindows,observedThrough:string,
+export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindow,observedThrough:string,
   connectionId?:string):Promise<DailyCostEvidenceReport> {
   // Join the indexed charge starts to both true Pacific midnights, including 23/25-hour days.
   // Only the selected connection supplies money. Same-payer peers can contradict a local receipt.
