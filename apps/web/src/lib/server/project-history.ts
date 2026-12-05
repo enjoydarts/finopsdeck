@@ -46,6 +46,18 @@ export function projectRulesAt(connection: string, cutoff: string, limit?: numbe
       ORDER BY project_name, project_id ${limit === undefined ? '' : 'LIMIT ' + limit}))`;
 }
 
+// An AI/ML API charge day can be collected through more than one key for the same payer.
+export function uniqueAimlapiProjectCharge(connection:string, start:string, end:string, sourceKey?:string) {
+  return `NOT EXISTS (
+    SELECT 1 FROM cost_records own JOIN cost_records duplicate
+      ON duplicate.source_record_key = own.source_record_key AND duplicate.connection_id <> own.connection_id
+      AND duplicate.metric_id = '${aimlapiWalletCharge}' AND duplicate.mapping_version = 'aimlapi/2'
+    WHERE own.connection_id = ${connection} AND own.metric_id = '${aimlapiWalletCharge}'
+      AND own.charge_period_start = ${start} AND own.charge_period_end = ${end}
+      ${sourceKey === undefined ? '' : 'AND own.source_record_key = ' + sourceKey}
+  )`;
+}
+
 function attribute({ rules, ...point }: SnapshotWithRules) {
   const weights: (Weight & { projectName: string })[] = JSON.parse(rules);
   const { projects, unallocated } = allocateMoney({ amount: point.value, currency: point.currency }, weights);
@@ -137,13 +149,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubCostDay()}
         AND ${activeVercelTeamObservation()} AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
-        AND (m.metric_id <> '${aimlapiWalletCharge}' OR NOT EXISTS (
-          SELECT 1 FROM cost_records own JOIN cost_records duplicate
-            ON duplicate.source_record_key = own.source_record_key AND duplicate.connection_id <> own.connection_id
-            AND duplicate.metric_id = own.metric_id AND duplicate.mapping_version = 'aimlapi/2'
-          WHERE own.connection_id = m.connection_id AND own.metric_id = m.metric_id
-            AND own.charge_period_start = m.period_start AND own.charge_period_end = m.period_end
-        ))
+        AND (m.metric_id <> '${aimlapiWalletCharge}' OR ${uniqueAimlapiProjectCharge('m.connection_id','m.period_start','m.period_end')})
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection}
           OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
         -- A verified team day can have different project allocations on overlapping connections.

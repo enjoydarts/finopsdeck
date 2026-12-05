@@ -1,15 +1,45 @@
-import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { combineDecimals, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { accountKey, aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiWalletDebitSource, aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
 
 type Job = {connectionId:string; generation:number; leaseToken:string; observedAt:string; historyDate?:string};
 const day = 86_400_000;
 const dollars = /^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
+const modelChargeMetric = 'aimlapi.daily_model_charge_amount';
+const modelName = /^[A-Za-z0-9][A-Za-z0-9_.:@+-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:@+-]*)*$/;
 
 function instant(value:unknown):value is string {
   if (typeof value!=='string' || value.length!==24) return false;
   const ms=Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString()===value;
+}
+
+function canonicalModel(resource:string):boolean {
+  if (!resource.startsWith('model/') || resource.length>606) return false;
+  const encoded=resource.slice(6);
+  try {
+    const model=decodeURIComponent(encoded);
+    return model.length<=200 && modelName.exec(model)?.[0]===model && !/^(?:sk[-_]|bearer|api[-_]?key)/i.test(model) &&
+      encodeURIComponent(model)===encoded;
+  } catch { return false; }
+}
+
+function modelCharges(page:CollectionPage,amount:string,date:string,start:string,end:string,observedAt:string) {
+  const charges=page.observations.filter(p=>p.metricId===modelChargeMetric);
+  if (charges.length>128) return null;
+  const groups=new Map<string,string>();
+  let sum='0';
+  for (const p of charges) {
+    if (!canonicalModel(p.resourceId) || groups.has(p.resourceId) || p.currency!=='USD' || p.kind!=='gauge' || p.unit!=='money' ||
+      p.source!=='api' || p.quality!=='actual' || p.coverage!=='resource' || p.completeness!=='complete' ||
+      p.periodStart!==start || p.periodEnd!==end || p.reportedDate!==date || p.observedAt!==observedAt ||
+      p.value.length>228 || dollars.exec(p.value)?.[0]!==p.value) return null;
+    groups.set(p.resourceId,p.value);
+    sum=combineDecimals(sum,p.value,'add');
+  }
+  if (combineDecimals(amount,sum,'subtract').startsWith('-')) return null;
+  const json=JSON.stringify(Array.from(groups).sort(([a],[b])=>a<b ? -1 : 1));
+  return json.length<=16_384 ? json : null;
 }
 
 const lease = `c.id=?1 AND c.provider_id='aimlapi' AND c.generation=?2 AND c.lease_token=?3 AND c.status<>'paused'
@@ -49,13 +79,13 @@ export async function aimlapiModelCostDayWrites(db:D1Database,job:Job,page:Colle
 
   const args=[job.connectionId,job.generation,job.leaseToken,job.historyDate??null,job.observedAt] as const;
   const monthFloor="date(?5,'start of month','-1 month')";
-  // Comparing yesterday with its 28 prior days can reach January 31 after a 28-day February.
-  const dayFloor=`min(${monthFloor},date(?5,'-29 days'))`;
+  // Cost changes can compare both complete preceding UTC months.
+  const dayFloor="date(?5,'start of month','-2 months')";
   const prune=(table:string,column:string,floor:string)=>db.prepare(`DELETE FROM ${table} WHERE connection_id=?1 AND ${column}<${floor}
     AND EXISTS (SELECT 1 FROM connections c WHERE ${lease})`).bind(...args);
   // A tied but different complete response cannot replace the cost record. Mark that day's proof unknown.
-  const write=db.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
-    SELECT c.id,c.generation,?6,?7,?8,CASE WHEN m.reported_cost=?9 THEN ?9 END
+  const write=db.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount,model_charges)
+    SELECT c.id,c.generation,?6,?7,?8,CASE WHEN m.reported_cost=?9 THEN ?9 END,CASE WHEN m.reported_cost=?9 THEN ?13 END
     FROM connections c LEFT JOIN cost_records m ON m.connection_id=c.id AND m.source_record_key=?10
     WHERE ${lease} AND ?7>=${dayFloor}
       AND ((?9 IS NULL AND (m.observed_at IS NULL OR m.observed_at<=?8)) OR
@@ -69,9 +99,13 @@ export async function aimlapiModelCostDayWrites(db:D1Database,job:Job,page:Colle
     ON CONFLICT(connection_id,billing_account_key,posting_date) DO UPDATE SET generation=excluded.generation,
       amount=CASE WHEN excluded.generation=aimlapi_model_cost_days.generation AND excluded.observed_at=aimlapi_model_cost_days.observed_at
         AND excluded.amount IS NOT aimlapi_model_cost_days.amount THEN NULL ELSE excluded.amount END,
+      model_charges=CASE WHEN excluded.generation=aimlapi_model_cost_days.generation AND excluded.observed_at=aimlapi_model_cost_days.observed_at
+        AND (excluded.amount IS NOT aimlapi_model_cost_days.amount OR excluded.model_charges IS NOT aimlapi_model_cost_days.model_charges)
+        THEN NULL ELSE excluded.model_charges END,
       observed_at=excluded.observed_at
     WHERE excluded.generation>aimlapi_model_cost_days.generation OR
       (excluded.generation=aimlapi_model_cost_days.generation AND excluded.observed_at>=aimlapi_model_cost_days.observed_at)`)
-    .bind(...args,payer,postingDate,observedAt,amount,key,start,end);
+    .bind(...args,payer,postingDate,observedAt,amount,key,start,end,
+      amount===null ? null : modelCharges(page,amount,postingDate,start,end,observedAt));
   return [prune('aimlapi_model_cost_days','posting_date',dayFloor),prune('aimlapi_month_end_forecasts','forecast_date',monthFloor),write];
 }

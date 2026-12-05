@@ -1,0 +1,106 @@
+import type { CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
+import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { modelId } from '../../../../../packages/providers/aimlapi/data.ts';
+import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiChargeLedger, aimlapiEvidenceCtes } from './aimlapi-cost-forecast.ts';
+import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+
+type ModelCoverage='complete'|'unavailable'|'too_many';
+export type AimlapiCostEvidence = DailyCostEvidenceReport & {modelCoverage?:ModelCoverage};
+
+const maximumModelBytes=64*1024;
+const maximumModelTuples=1024;
+const dollars=/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
+const validAmount=(value:unknown):value is string=>typeof value==='string' && value.length<=228 && dollars.exec(value)?.[0]===value;
+
+function comparisonDates(windows:CostChangeWindows) {
+  const dates:string[]=[];
+  for (const {start,end} of [windows.previous,windows.current]) {
+    const until=Date.parse(end);
+    for (let time=Date.parse(start);time<until;time+=86_400_000) {
+      if (dates.length===62) throw new RangeError('Invalid cost comparison windows');
+      dates.push(new Date(time).toISOString().slice(0,10));
+    }
+  }
+  return dates;
+}
+
+function modelResources(text:string,amount:string):DailyCostReading['resources'] {
+  try {
+    const entries:unknown=JSON.parse(text);
+    if (!Array.isArray(entries) || entries.length>128) return;
+    const resources=[];
+    let previous='',sum='0';
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length!==2) return;
+      const [id,charge]=entry;
+      if (typeof id!=='string' || !id.startsWith('model/') || id.length>606 || id<=previous || !validAmount(charge)) return;
+      const label=decodeURIComponent(id.slice(6));
+      if (/[\r\n\u2028\u2029]/u.test(label) || 'model/'+modelId(label)!==id) return;
+      resources.push({id,label,amount:charge});
+      previous=id;
+      sum=addDecimal(sum,charge);
+    }
+    if (!subtractDecimal(amount,sum).startsWith('-')) return resources;
+  } catch { /* An invalid stored ID or breakdown leaves the account amount usable. */ }
+}
+
+// The day receipt owns the optional breakdown. A peer can contradict it only if
+// its own receipt and ledger confirm the same payer, day, time and account amount.
+const verifiedModelCharges=`CASE WHEN typeof(p.model_charges)='text' AND length(CAST(p.model_charges AS BLOB))<=16384
+  AND json_valid(p.model_charges) AND NOT EXISTS (
+    SELECT 1 FROM aimlapi_model_cost_days q JOIN connections owner ON owner.id=q.connection_id AND owner.generation=q.generation
+      AND owner.provider_id='aimlapi'
+    JOIN cost_records peer ON peer.connection_id=q.connection_id AND peer.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
+      AND peer.billing_account_key=w.payer AND peer.reported_date=d.date AND peer.observed_at=q.observed_at AND peer.reported_cost=q.amount
+    WHERE q.billing_account_key=w.payer AND q.posting_date=d.date AND q.connection_id<>w.id
+      AND q.observed_at BETWEEN p.observed_at AND ?3 AND q.amount=p.amount AND q.model_charges<>p.model_charges
+      AND ${aimlapiChargeLedger('peer')})
+  THEN p.model_charges END`;
+
+// Window aggregates keep the entire detail budget local to the same D1 snapshot.
+const modelResult=`,CASE WHEN count(e.charges) OVER ()<>json_array_length(?2) THEN NULL
+  WHEN sum(length(CAST(e.charges AS BLOB))) OVER ()>${maximumModelBytes}
+    OR sum(json_array_length(e.charges)) OVER ()>${maximumModelTuples} THEN 'too_many'
+  ELSE e.charges END AS charges`;
+
+interface EvidenceRow {
+  accounts:number; id:string|null; label:string|null; payer:string|null;
+  date:string|null; amount:string|null; observedAt:string|null; chargeEnd:string|null;
+  charges?:string|null;
+}
+
+export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,
+  connectionId?:string,includeModels=false):Promise<AimlapiCostEvidence> {
+  const dates=comparisonDates(windows);
+  const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges : undefined});
+  const {results}=await db.prepare(`WITH ${ctes}
+    SELECT scope.n AS accounts,c.id,c.label,w.payer,e.date,e.observedAt,e.amount,d.chargeEnd
+      ${includeModels ? modelResult : ''}
+    FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
+    LEFT JOIN evidence e ON 1 LEFT JOIN days d ON d.date=e.date
+    ORDER BY e.date`).bind(connectionId??null,JSON.stringify(dates),asOf).all<EvidenceRow>();
+  const scope=results[0]!;
+  if (scope.accounts!==1 || scope.id===null || scope.label===null) {
+    return {state:scope.accounts>1 ? 'ambiguous_scope' : 'no_connection',connection:null,rows:[],currencies:[],
+      ...(includeModels && {modelCoverage:'unavailable'})};
+  }
+  let modelCoverage:ModelCoverage|undefined=includeModels ? (scope.charges==='too_many' ? 'too_many' : 'complete') : undefined;
+  const rows:DailyCostReading[]=[];
+  const resources:NonNullable<DailyCostReading['resources']>[]=[];
+  for (const {date,chargeEnd,observedAt,amount,charges} of results) {
+    if (!date || !chargeEnd || !observedAt || !validAmount(amount)) continue;
+    rows.push({date,currency:'USD',amount,observedAt,chargeEnd,chargeStart:date+'T00:00:00.000Z',
+      sourceRecordKey:JSON.stringify([aimlapiWalletCharge,scope.payer,date]),projects:[]});
+    if (modelCoverage==='complete') {
+      const parts=charges ? modelResources(charges,amount) : undefined;
+      if (parts) resources.push(parts);
+      else modelCoverage='unavailable';
+    }
+  }
+  if (modelCoverage==='complete') {
+    if (rows.length===dates.length) rows.forEach((row,i)=>{row.resources=resources[i]!;});
+    else modelCoverage='unavailable';
+  }
+  return {state:'ready',connection:{id:scope.id,label:scope.label},currencies:['USD'],rows,...(modelCoverage && {modelCoverage})};
+}

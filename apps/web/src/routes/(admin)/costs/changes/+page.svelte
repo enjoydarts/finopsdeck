@@ -15,7 +15,8 @@
   let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
   let moonshot = $derived(report.provider === 'moonshot');
   let vercel = $derived(report.provider === 'vercel');
-  let selectedConnectionId = $derived(data.connectionId ?? (moonshot || vercel ? report.connection?.id : undefined));
+  let aimlapi = $derived(report.provider === 'aimlapi');
+  let selectedConnectionId = $derived(data.connectionId ?? (moonshot || vercel || aimlapi ? report.connection?.id : undefined));
   let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
     provider: report.provider, period: report.period, ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {})
   }));
@@ -27,9 +28,10 @@
   let openRouter = $derived(report.provider === 'openrouter');
   let productBreakdown = $derived(cloudflare || github);
   const spendLabel = $derived(openRouter ? 'costChanges.openRouterReportedSpend' : cloudflare ? 'costChanges.cloudflareMetered'
-    : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported' : null);
+    : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported'
+      : aimlapi ? 'forecast.aimlapiMonthAccuracyActual' : null);
   let reportingTimeZone = $derived(report.reportingTimeZone ?? 'UTC');
-  let requireConnection = $derived(github || openRouter || moonshot || vercel);
+  let requireConnection = $derived(github || openRouter || moonshot || vercel || aimlapi);
   let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === selectedConnectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
     (requireConnection && data.connections.length === 1 && (data.invalidConnection || (data.connectionId !== null && !hasSelectedConnection))));
@@ -38,6 +40,8 @@
     : report.comparisons.some(comparison =>
       (!comparison.services.items.length && (openRouterCoverage(comparison, 'services') ?? 'unavailable') === 'unavailable') ||
       (!comparison.resources.items.length && (openRouterCoverage(comparison, 'resources') ?? 'unavailable') === 'unavailable'))));
+  let missingAimlapiModels = $derived(aimlapi && !data.focus &&
+    report.comparisons.some(comparison => aimlapiModelStatus(comparison) === 'unavailable'));
   let historyLink = $derived(report.connection &&
     data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')
     ? '/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title' : null);
@@ -51,7 +55,8 @@
         query.set('to', inclusiveEnd(report.windows.current));
       }
     }
-    if (moonshot || vercel) query.set('section', 'billing');
+    if (moonshot || vercel || aimlapi) query.set('section', 'billing');
+    if (aimlapi) query.set('currency', 'USD');
     return '/dashboards/' + encodeURIComponent(report.provider) + '?' + query;
   });
 
@@ -76,7 +81,10 @@
     if (openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')) {
       return 'costChanges.openRouterChooseConnection';
     }
-    if ((github || moonshot || vercel) && data.invalidConnection) return 'error.invalidForm';
+    if ((github || moonshot || vercel || aimlapi) && data.invalidConnection) return 'error.invalidForm';
+    if (aimlapi && report.state === 'ambiguous_scope' && chooseConnection && !hasSelectedConnection) {
+      return 'anomaly.aimlapiChooseConnection';
+    }
     if (moonshot && (report.state === 'no_connection' || report.state === 'unavailable' && report.windows && !report.gaps.length)) {
       return 'costChanges.moonshotNoBilling';
     }
@@ -86,9 +94,9 @@
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
     services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
       openRouter ? 'costChanges.openRouterProvider' : productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
-    resources: [openRouter ? 'costChanges.openRouterModels' : cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
-      openRouter ? 'costChanges.openRouterModel' : cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
-      cloudflare ? 'costChanges.cloudflareZoneUnattributed' : 'costChanges.residual']
+    resources: [openRouter || aimlapi ? 'costChanges.openRouterModels' : cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
+      openRouter || aimlapi ? 'costChanges.openRouterModel' : cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
+      cloudflare ? 'costChanges.cloudflareZoneUnattributed' : aimlapi ? 'costChanges.aimlapiModelResidual' : 'costChanges.residual']
   } as const);
 
   const dayMilliseconds = 86_400_000;
@@ -104,6 +112,9 @@
   function openRouterCoverage(comparison: Comparison, dimension: 'services' | 'resources') {
     if (dimension === 'services' && 'openRouterProviderCoverage' in comparison) return comparison.openRouterProviderCoverage;
     if (dimension === 'resources' && 'openRouterModelCoverage' in comparison) return comparison.openRouterModelCoverage;
+  }
+  function aimlapiModelStatus(comparison: Comparison) {
+    return ('aimlapiModelCoverage' in comparison ? comparison.aimlapiModelCoverage : undefined) ?? 'unavailable';
   }
 </script>
 
@@ -174,6 +185,8 @@
     <h3 id={headingId}>{t(locale, heading)}</h3>
     {#if noTaggedZones}
       <p class="panel-note">{t(locale, 'costChanges.cloudflareZonesUntagged')}</p>
+    {:else if aimlapi && dimension === 'projects'}
+      <p class="panel-note">{t(locale, 'costChanges.aimlapiProjectHelp')}</p>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
@@ -196,7 +209,7 @@
               <td class="numeric-value">{amount(item.delta, currency)}</td>
             </tr>
           {/each}
-          {#if dimension === 'projects' || noTaggedZones || openRouter && !group.items.length ||
+          {#if dimension === 'projects' || noTaggedZones || (openRouter || aimlapi) && !group.items.length ||
             group.residual.current !== '0' || group.residual.previous !== '0'}
             <tr>
               <th scope="row">{t(locale, remainder)}</th>
@@ -211,18 +224,15 @@
   </section>
 {/snippet}
 
-{#snippet unavailableOpenRouterBreakdown(currency: string, dimension: 'projects' | 'services' | 'resources',
-  coverage: ReturnType<typeof openRouterCoverage>)}
+{#snippet unavailableBreakdown(currency: string, dimension: keyof typeof breakdownKeys, message: PlainMessageKey)}
   {@const headingId = 'cost-change-' + currency + '-' + dimension}
   <section class="comparison-breakdown" aria-labelledby={headingId}>
     <h3 id={headingId}>{t(locale, breakdownKeys[dimension][0])}</h3>
-    <p class="panel-note" role="status">
-      {t(locale, coverage === 'too_many' ? 'costChanges.tooMany' : 'costChanges.openRouterBreakdownsUnavailable')}
-    </p>
+    <p class="panel-note" role="status">{t(locale, message)}</p>
   </section>
 {/snippet}
 
-<section class="panel panel-detail" aria-labelledby="cost-change-periods">
+<section class="panel panel-detail" aria-labelledby="cost-change-periods" data-aimlapi-cost-comparison={aimlapi ? '' : undefined}>
   <header class="panel-heading">
     <div>
       <h2 id="cost-change-periods">{providerName}</h2>
@@ -233,9 +243,13 @@
       {#if openRouter}<p>{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
       {#if moonshot}<p>{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
       {#if vercel}<p>{t(locale, 'costChanges.vercelReporting')}</p>{/if}
+      {#if aimlapi}
+        <p>{t(locale, 'providers.verificationExperimental')} · {t(locale, 'costChanges.aimlapiReporting')}</p>
+      {/if}
     </div>
     {#if sourceLink}
-      <a href={sourceLink} data-vercel-comparison-source={vercel ? '' : undefined}>{t(locale, 'costChanges.source')}</a>
+      <a href={sourceLink} data-vercel-comparison-source={vercel ? '' : undefined}
+        data-aimlapi-comparison-source={aimlapi ? '' : undefined}>{t(locale, 'costChanges.source')}</a>
     {/if}
   </header>
   {#if report.windows}
@@ -260,7 +274,7 @@
       {:else if vercel && report.state === 'unavailable' && historyLink}
         <a class="button button-secondary mt-3" href={historyLink}>{t(locale, 'history.title')}</a>
       {:else if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection) &&
-        (!(moonshot || vercel) || !data.connections.length)}
+        (!(moonshot || vercel || aimlapi) || !data.connections.length)}
         <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
           {t(locale, 'connections.add')}
         </a>
@@ -274,6 +288,12 @@
       {#if historyLink}
         <a href={historyLink}>{t(locale, 'history.title')}</a>
       {/if}
+    </p>
+  {/if}
+  {#if aimlapi && historyLink && (report.state === 'unavailable' || report.gaps.length || missingAimlapiModels)}
+    <p class="panel-note">
+      {t(locale, 'costChanges.aimlapiHistoryHint')}
+      <a href={historyLink}>{t(locale, 'history.title')}</a>
     </p>
   {/if}
 </section>
@@ -326,7 +346,11 @@
   {@const providerCoverage = openRouterCoverage(comparison, 'services')}
   {@const modelCoverage = openRouterCoverage(comparison, 'resources')}
   {@const projectCoverage = 'openRouterProjectCoverage' in comparison ? comparison.openRouterProjectCoverage : undefined}
-  <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}>
+  {@const aimlapiModelCoverage = aimlapi && !data.focus ? aimlapiModelStatus(comparison) : undefined}
+  {@const aimlapiProjectCoverage = aimlapi && !data.focus
+    ? ('aimlapiProjectCoverage' in comparison ? comparison.aimlapiProjectCoverage : undefined) ?? 'unavailable' : undefined}
+  <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}
+    data-aimlapi-model-coverage={aimlapiModelCoverage} data-aimlapi-project-coverage={aimlapiProjectCoverage}>
     <header class="panel-heading">
       <h2 id={headingId}>{spendLabel ? t(locale, spendLabel) + ' · ' + currency : currency}</h2>
     </header>
@@ -418,17 +442,22 @@
       </section>
     {/if}
     {#if openRouter && !data.focus && projectCoverage !== 'complete'}
-      {@render unavailableOpenRouterBreakdown(currency, 'projects', projectCoverage)}
+      {@render unavailableBreakdown(currency, 'projects', projectCoverage === 'too_many'
+        ? 'costChanges.tooMany' : 'costChanges.openRouterBreakdownsUnavailable')}
+    {:else if aimlapiProjectCoverage && aimlapiProjectCoverage !== 'complete'}
+      {@render unavailableBreakdown(currency, 'projects', aimlapiProjectCoverage === 'too_many'
+        ? 'costChanges.tooMany' : 'costChanges.aimlapiProjectUnavailable')}
     {:else if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
     {#if vercel && !data.focus}
       <p class="panel-note">{t(locale, 'costChanges.vercelBreakdownsUnavailable')}</p>
-    {:else if (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
+    {:else if !aimlapi && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
       (comparison.services.items.length || openRouter && (providerCoverage === 'complete' || data.focus))}
       {@render breakdown(comparison.services, currency, 'services')}
     {:else if openRouter && !data.focus}
-      {@render unavailableOpenRouterBreakdown(currency, 'services', providerCoverage)}
+      {@render unavailableBreakdown(currency, 'services', providerCoverage === 'too_many'
+        ? 'costChanges.tooMany' : 'costChanges.openRouterBreakdownsUnavailable')}
     {:else if productBreakdown && !data.focus}
       <section class="comparison-breakdown">
         <h3>{t(locale, 'providerDashboard.billingProducts')}</h3>
@@ -443,11 +472,15 @@
       </section>
     {/if}
     {#if !data.focus && !vercel}
-      {#if cloudflare ? zoneCoverage === 'complete'
+      {#if cloudflare ? zoneCoverage === 'complete' : aimlapi ? aimlapiModelCoverage === 'complete'
         : comparison.resources.items.length || openRouter && modelCoverage === 'complete'}
         {@render breakdown(comparison.resources, currency, 'resources')}
       {:else if openRouter}
-        {@render unavailableOpenRouterBreakdown(currency, 'resources', modelCoverage)}
+        {@render unavailableBreakdown(currency, 'resources', modelCoverage === 'too_many'
+          ? 'costChanges.tooMany' : 'costChanges.openRouterBreakdownsUnavailable')}
+      {:else if aimlapi}
+        {@render unavailableBreakdown(currency, 'resources', aimlapiModelCoverage === 'too_many'
+          ? 'costChanges.tooMany' : 'costChanges.aimlapiModelUnavailable')}
       {:else if cloudflare}
         {@const zoneHeadingId = headingId + '-resources'}
         <section class="comparison-breakdown" aria-labelledby={zoneHeadingId}>
@@ -480,7 +513,8 @@
       {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : cloudflare && data.focus.dimension === 'services'
         ? 'costChanges.cloudflareProductsUnavailable' : github && data.focus.dimension === 'services'
           ? 'costChanges.githubProductsUnavailable' : openRouter && data.focus.dimension === 'services'
-            ? 'costChanges.openRouterBreakdownsUnavailable' : 'dashboard.breakdownUnavailable')}
+            ? 'costChanges.openRouterBreakdownsUnavailable' : aimlapi && data.focus.dimension === 'projects'
+              ? 'costChanges.aimlapiProjectUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
   </section>
 {/if}

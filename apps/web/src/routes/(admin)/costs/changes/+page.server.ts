@@ -41,7 +41,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openRouter = provider === 'openrouter';
   const moonshot = provider === 'moonshot';
   const vercel = provider === 'vercel';
-  const validateOwnedConnection = openRouter || moonshot || vercel;
+  const aimlapi = provider === 'aimlapi';
+  const validateOwnedConnection = openRouter || moonshot || vercel || aimlapi;
   const invalidConnectionParameter = (provider === 'github' || validateOwnedConnection) && requestedConnections.length > 0 &&
     (requestedConnections.length !== 1 || !requestedConnection.success);
   const selectableConnection = costChangeConnectionProviders.has(provider);
@@ -49,7 +50,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ? requestedConnection.data.toLowerCase() : null;
   const now = new Date();
   const accounts = provider === 'github' ? githubCostComparisonConnections(locals.env.DB,now.toISOString()).then(result=>result.accounts)
-    : selectableConnection ? providerConnections(locals.env.DB,provider) : Promise.resolve([]);
+    : selectableConnection ? providerConnections(locals.env.DB,provider)
+      .then(connections => aimlapi ? connections.filter(connection => connection.status !== 'paused') : connections) : Promise.resolve([]);
   const invalidConnection = invalidConnectionParameter ||
     (validateOwnedConnection && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
   const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods,
@@ -57,7 +59,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   if (invalidConnection) {
     const connections = await accounts;
     const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined,
-      reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : vercel ? 'America/Los_Angeles' as const : undefined };
+      reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : vercel ? 'America/Los_Angeles' as const : aimlapi ? 'UTC' as const : undefined };
     return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions:null };
   }
   if (openAiArchiveId === undefined && period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&

@@ -3,6 +3,7 @@ import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.
 import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
   type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { loadAimlapiCostEvidence, type AimlapiCostEvidence } from './aimlapi-cost-evidence.ts';
 import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
@@ -15,8 +16,8 @@ import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
 import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
-export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot','vercel'] as const;
-export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot','vercel']);
+export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi'] as const;
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
@@ -33,6 +34,8 @@ const reportFits = (report: unknown) => reportBytes(report) <= comparisonBytesLi
 
 type DetailCoverage = 'complete'|'unavailable'|'too_many';
 type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number] & {
+  aimlapiModelCoverage?:DetailCoverage;
+  aimlapiProjectCoverage?:DetailCoverage;
   cloudflareZoneCoverage?:DetailCoverage;
   githubSpendDrivers?:GitHubSpendDrivers;
   openRouterProviderCoverage?:DetailCoverage;
@@ -66,7 +69,7 @@ export interface DashboardCostComparisonReport {
   provider: Provider;
   connection: DailyCostEvidenceReport['connection'];
   windows: CostChangeWindows | null;
-  reportingTimeZone?: typeof moonshotTimeZone | typeof vercelTimeZone;
+  reportingTimeZone?: typeof moonshotTimeZone | typeof vercelTimeZone | 'UTC';
   state: State | 'waiting_for_period';
   comparisons: NativeSummary['comparisons'];
   gaps: CoverageGap[];
@@ -76,6 +79,7 @@ export interface DashboardCostComparisonReport {
 
 function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date):
   Pick<DashboardCostComparisonReport, 'windows' | 'reportingTimeZone'> {
+  if (provider === 'aimlapi') return {windows:getCostChangeWindows(period,now),reportingTimeZone:'UTC'};
   if (provider === 'vercel') {
     if (!Number.isFinite(now.getTime())) return {windows:null,reportingTimeZone:vercelTimeZone};
     const {date} = previousPacificDay(now.toISOString());
@@ -97,10 +101,11 @@ function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date
 
 async function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
   options: {includeProjects?:boolean;includeServices?:boolean;includeResources?:boolean;connectionId?:string;manualGitHubScope?:boolean} = {}):
-  Promise<DailyCostEvidenceReport> {
+  Promise<DailyCostEvidenceReport & Pick<AimlapiCostEvidence,'modelCoverage'>> {
   const {includeProjects,includeServices,includeResources,connectionId,manualGitHubScope} = options;
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
+  if (provider === 'aimlapi') return loadAimlapiCostEvidence(db,windows,range.observedThrough,connectionId,includeResources);
   if (provider === 'github') {
     const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubOverviewCostEvidence;
     return loadGitHub(db,{...range,includeProjects,connectionId});
@@ -198,11 +203,11 @@ function previewDimension({items,residual}: Dimension): DashboardCostDimension {
 }
 
 async function projectDimensions(db: D1Database, connectionId: string, windows: CostChangeWindows,
-  groups: DailyCostReading[][]): Promise<LoadedDimension[]> {
-  const rules = await loadDailyProjectRules(db,connectionId,groups.flat()).catch(() => null);
+  groups: DailyCostReading[][], rejectDuplicateAimlapiDays = false): Promise<LoadedDimension[]> {
+  const rules = await loadDailyProjectRules(db,connectionId,groups.flat(),rejectDuplicateAimlapiDays).catch(() => null);
   let remainingShares = dashboardProjectShareLimit;
   return groups.map(receipts => {
-    if (!rules) return {state:'unavailable'};
+    if (!rules || receipts.some(row => !rules.has(row.chargeEnd))) return {state:'unavailable'};
     if (receipts.some(row => rules.get(row.chargeEnd) === null)) return {state:'too_many'};
     try {
       const readings = receipts.map(row => ({...row,projects:rules.get(row.chargeEnd)!}));
@@ -263,7 +268,7 @@ async function addDashboardBreakdowns(db: D1Database, report: DashboardCostCompa
   const byCurrency = Map.groupBy(readings,row => row.currency);
   const groups = report.comparisons.map(({currency}) => byCurrency.get(currency)!);
   const [projects,services] = await Promise.all([
-    projectDimensions(db,connectionId,windows,groups),
+    projectDimensions(db,connectionId,windows,groups,report.provider === 'aimlapi'),
     Promise.all(groups.map(receipts => loadServiceDimension(db,report.provider,connectionId,windows,receipts,observedThrough)))
   ]);
   const preview = (result: LoadedDimension): DashboardCostDimension => {
@@ -327,7 +332,7 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
   report.comparisons = comparisons;
   if (!reportFits(report)) return empty('too_many',evidence.connection);
   const detail = dimension === 'projects'
-    ? (await projectDimensions(db,evidence.connection.id,windows,[receipts]))[0]!
+    ? (await projectDimensions(db,evidence.connection.id,windows,[receipts],provider === 'aimlapi'))[0]!
     : await loadServiceDimension(db,provider,evidence.connection.id,windows,receipts,now.toISOString());
   if (detail.state === 'ready') {
     const comparison = {...comparisons[0]!,[dimension]:detail.dimension};
@@ -358,12 +363,13 @@ export async function loadCostChanges(db: D1Database, options: {
 
   const cloudflare = provider === 'cloudflare';
   const openrouter = provider === 'openrouter';
+  const aimlapi = provider === 'aimlapi';
   const evidence = await loadComparisonEvidence(db,provider,windows,now,{
-    connectionId,includeProjects:!openrouter,includeServices:true,includeResources:cloudflare,manualGitHubScope:true
+    connectionId,includeProjects:!openrouter && !aimlapi,includeServices:true,includeResources:cloudflare || aimlapi,manualGitHubScope:true
   });
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const {rows,connection} = evidence;
-  const {comparisons,gaps} = compareCostChanges(windows,cloudflare ? rows.map(row=>({...row,services:undefined,resources:undefined})) : rows);
+  const {comparisons,gaps} = compareCostChanges(windows,cloudflare || aimlapi ? rows.map(row=>({...row,services:undefined,resources:undefined})) : rows);
   const nativeComparisons:NativeComparison[] = comparisons;
   let report = {
     provider,period,...scope,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
@@ -398,9 +404,29 @@ export async function loadCostChanges(db: D1Database, options: {
     if (reportFits(exceeded)) {
       const inDisplayCurrency = {...report,fx:{...requestedFx,
         comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,
-          {now,refreshRates:provider !== 'moonshot' && provider !== 'vercel'})
+          {now,refreshRates:provider !== 'moonshot' && provider !== 'vercel' && !aimlapi})
       }};
       report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+    }
+  }
+  if (aimlapi && report.comparisons[0]) {
+    const modelCoverage = evidence.modelCoverage ?? 'unavailable';
+    const [projects] = await projectDimensions(db,connection.id,windows,[rows],true);
+    const base:NativeComparison = {...report.comparisons[0],
+      aimlapiModelCoverage:modelCoverage === 'complete' ? 'too_many' : modelCoverage,
+      aimlapiProjectCoverage:projects?.state === 'ready' || projects?.state === 'too_many' ? 'too_many' : 'unavailable'};
+    if (reportFits({...report,comparisons:[base]})) {
+      let comparison = base;
+      if (modelCoverage === 'complete') {
+        const {resources} = compareCostChanges(windows,rows).comparisons[0]!;
+        const detail:NativeComparison = {...comparison,resources,aimlapiModelCoverage:'complete'};
+        if (reportFits({...report,comparisons:[detail]})) comparison = detail;
+      }
+      if (projects?.state === 'ready') {
+        const detail:NativeComparison = {...comparison,projects:projects.dimension,aimlapiProjectCoverage:'complete'};
+        if (reportFits({...report,comparisons:[detail]})) comparison = detail;
+      }
+      report.comparisons[0] = comparison;
     }
   }
   if (provider === 'github' && byCurrency) {

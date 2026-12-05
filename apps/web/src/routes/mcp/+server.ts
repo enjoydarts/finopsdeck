@@ -101,7 +101,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       period: z.enum(costChangePeriods).default('day'),
       displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional(),
       connectionId: z.uuid().optional().describe(
-        'Saved Cloudflare, OpenAI, GitHub, OpenRouter, Moonshot, or Vercel connection. Select one when several are eligible.'
+        'Saved AI/ML API, Cloudflare, OpenAI, GitHub, OpenRouter, Moonshot, or Vercel connection. Select one when several are eligible.'
       ),
       openAiArchiveId: z.uuidv4().optional().describe(
         'Saved OpenAI cost archive for both windows, or the current window when paired with openAiPreviousArchiveId. Requires provider openai, an explicit connectionId, and a workspace admin or owner session.'

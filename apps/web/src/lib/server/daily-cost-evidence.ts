@@ -1,7 +1,7 @@
 import { minimumBaselineDays } from '../../../../../packages/pricing/src/anomalies.ts';
 import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { projectRulesAt } from './project-history.ts';
+import { projectRulesAt, uniqueAimlapiProjectCharge } from './project-history.ts';
 import { activeOpenRouterLedgerDay, isOpenRouterLedgerAmount, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
 export const dailyCostReportLimit = 512;
@@ -40,13 +40,21 @@ export interface DailyCostReading extends CostChangeReading {
 
 // Each complete native currency uses the same pair of UTC windows. Read a day's
 // rules once even when several currencies reference that cutoff.
-export async function loadDailyProjectRules(db: D1Database, connectionId: string, receipts: readonly DailyCostReading[]) {
+export async function loadDailyProjectRules(db: D1Database, connectionId: string, receipts: readonly DailyCostReading[],
+  rejectDuplicateAimlapiDays = false) {
   const ends = [...new Set(receipts.map(row => row.chargeEnd))];
+  const dateInputs = rejectDuplicateAimlapiDays
+    ? [...new Map(receipts.map(row=>[row.chargeEnd,[row.chargeStart,row.chargeEnd,row.sourceRecordKey]])).values()]
+    : ends;
+  const chargeEnd = rejectDuplicateAimlapiDays ? "value->>'$[1]'" : 'value';
+  const chargeIdentity = rejectDuplicateAimlapiDays ? ",value->>'$[0]' AS chargeStart,value->>'$[2]' AS sourceKey" : '';
+  const uniqueCharge = rejectDuplicateAimlapiDays
+    ? `WHERE ${uniqueAimlapiProjectCharge('?2','cutoffs.chargeStart','cutoffs.chargeEnd','cutoffs.sourceKey')}` : '';
   const {results} = await db.prepare(`
-    WITH cutoffs AS (SELECT value AS chargeEnd,strftime('%Y-%m-%dT%H:%M:%fZ',value,'-0.001 seconds') AS cutoff
+    WITH cutoffs AS (SELECT ${chargeEnd} AS chargeEnd,strftime('%Y-%m-%dT%H:%M:%fZ',${chargeEnd},'-0.001 seconds') AS cutoff${chargeIdentity}
       FROM json_each(?1))
-    SELECT chargeEnd,${projectRulesAt('?2','cutoffs.cutoff',projectRulesLimit + 1)} AS rules FROM cutoffs
-  `).bind(JSON.stringify(ends),connectionId).all<{chargeEnd:string;rules:string}>();
+    SELECT chargeEnd,${projectRulesAt('?2','cutoffs.cutoff',projectRulesLimit + 1)} AS rules FROM cutoffs ${uniqueCharge}
+  `).bind(JSON.stringify(dateInputs),connectionId).all<{chargeEnd:string;rules:string}>();
   return new Map(results.map(({chargeEnd,rules}) => {
     const projects: DailyCostReading['projects'] = JSON.parse(rules);
     return [chargeEnd,projects.length > projectRulesLimit ? null : projects];

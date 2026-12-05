@@ -559,7 +559,7 @@ const costChangeComparisonFields = {
     description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete.'
   }, resources: {
     ...ref('CostChangeBreakdown'),
-    description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete.'
+    description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete. AI/ML API lists model charges as model/<encodeURIComponent(model name)> for complete saved model detail. Its signed residual then covers charges without a verified model.'
   }
 };
 const driverQuantity = {type:'string',pattern:'^(?:0|[1-9]\\d*)$'};
@@ -580,6 +580,14 @@ const githubSkuSpendDrivers = object({
 });
 const costChangeComparison = object({
   ...costChangeComparisonFields,
+  aimlapiModelCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Optional for AI/ML API. Complete means verified model detail for every compared UTC day, which may contain no named models. Unavailable means daily detail is missing or unverified. Too many means a report limit withheld detail. When coverage is unavailable or too many, resources has no items and its residual carries the account totals because model attribution could not be reported.'
+  },
+  aimlapiProjectCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Optional for AI/ML API. Complete means the saved project allocations in effect at the close of each UTC posting day were evaluated. Unavailable means allocation detail could not be verified. Too many means a report limit withheld detail. Project residuals represent unassigned cost only when coverage is complete.'
+  },
   cloudflareZoneCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),
     description: 'Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail.'
@@ -669,8 +677,8 @@ const costChangeReportFields = {
 };
 const costChangeReport = object({
   ...costChangeReportFields,
-  reportingTimeZone: { ...choices('Asia/Shanghai', 'America/Los_Angeles'),
-    description: 'Moonshot uses Asia/Shanghai. Vercel uses America/Los_Angeles. When omitted, reporting dates use UTC.' },
+  reportingTimeZone: { ...choices('Asia/Shanghai', 'America/Los_Angeles', 'UTC'),
+    description: 'Moonshot uses Asia/Shanghai. Vercel uses America/Los_Angeles. AI/ML API explicitly returns UTC. When omitted, reporting dates use UTC.' },
   fx: costChangeExchange,
   openAiArchive: costChangeOpenAiArchive
 }, Object.keys(costChangeReportFields));
@@ -810,7 +818,7 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Vercel compares saved FOCUS 1.3 BilledCost in USD for one organization or directly billed team, using closed America/Los_Angeles days. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting either OpenAI archive parameter requires an administrator or owner session cookie. Read tokens can access the native comparison by omitting both archive parameters. With a pair, each archive supplies its corresponding window, up to 31 days per archive in one D1 query. A missing day stays missing even when the other archive contains it. The month period supports the last two fully reported calendar months. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot and Vercel use saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Vercel compares saved FOCUS 1.3 BilledCost in USD for one organization or directly billed team, using closed America/Los_Angeles days. The Experimental AI/ML API comparison uses verified model charges in USD for one payer and connection across closed UTC posting days. Explicit zero qualifies. It can include saved model detail and project allocations independently. Wallet movements other than model charges and invoice totals are outside its scope. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. Selecting either OpenAI archive parameter requires an administrator or owner session cookie. Read tokens can access the native comparison by omitting both archive parameters. With a pair, each archive supplies its corresponding window, up to 31 days per archive in one D1 query. A missing day stays missing even when the other archive contains it. The month period supports the last two fully reported calendar months. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot, Vercel, and AI/ML API use saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'),
         parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
@@ -922,7 +930,7 @@ const document = {
       },
       CostChangeConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Provide the UUID of one saved Cloudflare, OpenAI, or OpenRouter connection, one GitHub connection with verified personal or GitHub App organization billing evidence, one Moonshot connection with organization billing evidence, or one Vercel organization or directly billed team connection. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope. A UUID matching no eligible connection for this provider yields no_connection.'
+        description: 'Provide the UUID of one saved Cloudflare, OpenAI, or OpenRouter connection, one GitHub connection with verified personal or GitHub App organization billing evidence, one Moonshot connection with organization billing evidence, one Vercel organization or directly billed team connection, or one active AI/ML API connection. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope. A UUID matching no eligible connection for this provider yields no_connection.'
       },
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },

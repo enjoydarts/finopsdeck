@@ -51,7 +51,54 @@ test('day proof requires exact scoped points, normalized cost, durable ledger an
   await f.write(p,{...job,historyDate:date});
   assert.deepEqual(f.read(),[]);
   await run(p);
-  assert.deepEqual(f.read(),[{connection_id:'c',generation:1,billing_account_key:await accountKey('aimlapi',id),posting_date:date,observed_at:received,amount:'0'}]);
+  assert.deepEqual(f.read(),[{connection_id:'c',generation:1,billing_account_key:await accountKey('aimlapi',id),posting_date:date,observed_at:received,amount:'0',model_charges:'[]'}]);
+});
+
+function withModels(p:CollectionPage,charges:readonly [string,string][]):CollectionPage {
+  const base=p.observations[0]!;
+  const observations:ProviderObservation[]=charges.map(([resourceId,value])=>({
+    metricId:'aimlapi.daily_model_charge_amount',resourceId,value,kind:'gauge',unit:'money',currency:'USD',coverage:'resource',
+    completeness:'complete',quality:'actual',source:'api',periodStart:base.periodStart,periodEnd:base.periodEnd,
+    reportedDate:base.reportedDate,observedAt:base.observedAt
+  }));
+  return {...p,observations:[...p.observations,...observations]};
+}
+
+test('binds exact same-receipt model amounts to a verified total and rejects a tied contradiction',async()=>{
+  using f=fixture();
+  const a='model/vendor%2FA',b='model/vendor%2FB',total='12.000000000000000003';
+  const first=withModels(page(total),[[b,'7'],[a,'4.000000000000000002']]);
+  const read=()=>[f.read()[0]?.amount,f.read()[0]?.model_charges];
+  const expected=JSON.stringify([[a,'4.000000000000000002'],[b,'7']]);
+  await f.write(first);
+  assert.deepEqual(read(),[total,expected]);
+  await f.write(withModels(page(total),[[a,'4.000000000000000002'],[b,'7']]));
+  assert.deepEqual(read(),[total,expected]);
+  await f.write(withModels(page(total),[[a,'7'],[b,'4.000000000000000002']]));
+  assert.deepEqual(read(),[total,null]);
+  await f.write(first);
+  assert.deepEqual(read(),[total,null]);
+  await f.write(withModels(page(total,later),[[b,'7'],[a,'4.000000000000000002']]));
+  assert.deepEqual(read(),[total,expected]);
+  await f.write(page(null,later));
+  assert.deepEqual(read(),[null,null]);
+});
+
+test('withholds malformed model splits without withholding the verified account amount',async()=>{
+  const p=page('12');
+  const a='model/vendor%2FA';
+  const wrongObservation=withModels(p,[[a,'4']]);
+  const cases:CollectionPage[]=[
+    withModels(p,[[a,'12.000000000000000001']]),withModels(p,[[a,'4'],[a,'6']]),withModels(p,[['account','4']]),
+    withModels(p,[['model/vendor%2fA','4']]),withModels(p,[[a,'-1']]),withModels(p,[[a,'1.00']]),
+    withModels(p,Array.from({length:129},(_,i)=>['model/a'+String(i),'0'])),
+    {...wrongObservation,observations:[p.observations[0]!,{...wrongObservation.observations[1]!,observedAt:later}]}
+  ];
+  for(const input of cases){
+    using f=fixture();
+    await f.write(input);
+    assert.deepEqual([f.read()[0]?.amount,f.read()[0]?.model_charges],['12',null]);
+  }
 });
 
 test('a newer invalid or tied contradictory receipt masks the day until a later complete read',async()=>{
@@ -75,7 +122,7 @@ test('a newer invalid or tied contradictory receipt masks the day until a later 
   assert.deepEqual([f.read()[0]?.amount,f.read()[0]?.observed_at],[null,later]);
 });
 
-test('history must still be pending for its authenticated date and December retains November proofs',async()=>{
+test('history must be pending for its authenticated date and December retains both preceding months',async()=>{
   using f=fixture();
   const october='2026-10-01',september='2026-09-30';
   f.sql.prepare("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c',?,?,'pending')").run(october,october);
@@ -84,19 +131,19 @@ test('history must still be pending for its authenticated date and December reta
   assert.deepEqual(f.read(),[]);
   await f.write(page('17',received,october),{...job,historyDate:october});
   assert.deepEqual(f.read().map(row=>row.amount),['17']);
+  const december='2026-12-01T00:00:00.000Z';
   f.sql.prepare('UPDATE connection_backfills SET next_date=?,end_date=?').run(september,september);
-  await f.write(page('5',received,september),{...job,historyDate:september});
+  await f.write(page('5',december,september),{...job,observedAt:december,historyDate:september});
   assert.deepEqual(f.read().map(row=>row.posting_date),[october]);
   f.sql.prepare('INSERT INTO aimlapi_month_end_forecasts VALUES (?,?,?,?,?,?,?,?)').run('c',1,await accountKey('aimlapi',id),'2026-10-25','2026-10-25T10:00:00.000Z',24,'1','31');
-  const december='2026-12-01T00:00:00.000Z';
   await f.write(page('2',december,'2026-11-30'),{...job,observedAt:december});
-  assert.deepEqual(f.read().map(row=>row.posting_date),['2026-11-30']);
+  assert.deepEqual(f.read().map(row=>row.posting_date),[october,'2026-11-30']);
   assert.equal(f.sql.prepare('SELECT * FROM aimlapi_month_end_forecasts').get(),undefined);
 });
 
 for (const [year,lastFebruaryDay,oldest] of [
-  ['2025','2025-02-28','2025-01-31'],
-  ['2024','2024-02-29','2024-02-01']
+  ['2025','2025-02-28','2025-01-01'],
+  ['2024','2024-02-29','2024-01-01']
 ] as const) {
   test(`March 1 retains model-cost proof from ${oldest} and issued forecasts from February 1`,async()=>{
     using f=fixture();

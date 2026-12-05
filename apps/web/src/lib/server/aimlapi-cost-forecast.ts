@@ -49,8 +49,8 @@ export const aimlapiWalletMetricMatch=`b.connection_id=c.id AND b.metric_id='${a
 // ?4 is the latest permissible positive source receipt. A correction may veto the
 // training data through the write itself, even if it arrived after the snapshot.
 export function aimlapiEvidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string,
-  {connection='?1',start='?2',end='?3',asOf='?4',positiveThrough=asOf}:
-    {connection?:string;start?:string;end?:string;asOf?:string;positiveThrough?:string}={}) {
+  {connection='?1',start='?2',end='?3',asOf='?4',positiveThrough=asOf,dateList,modelCharges}:
+    {connection?:string;start?:string;end?:string;asOf?:string;positiveThrough?:string;dateList?:string;modelCharges?:string}={}) {
   const completed=`c.status IN ('connected','partial') AND c.last_collected_at>=r.collected_at AND c.last_collected_at<=${asOf}
     AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))`;
   const committedPage=`r.collected_at=${asOf} AND c.lease_token IS NULL AND ${aimlapiSourceAvailable(aimlapiWalletDebitSource)}
@@ -59,6 +59,8 @@ export function aimlapiEvidenceCtes(selected:boolean,capture:boolean,conflictsTh
     AND ((${completed}) OR (c.status='pending' AND c.collection_started_at<=r.observed_at
       AND c.collection_cursor GLOB 'aiml:'||r.posting_date||':*:0:s'
       AND c.last_attempt_at<=round(unixepoch(r.collected_at,'subsec')*1000)))`;
+  const dates=dateList ? `SELECT value FROM json_each(${dateList}) LIMIT 62`
+    : `SELECT ${start} WHERE ${start}<${end} UNION ALL SELECT date(date,'+1 day') FROM dates WHERE date(date,'+1 day')<${end} LIMIT 31`;
   return `accounts AS MATERIALIZED (
       SELECT id,label,generation,status,collection_sources,collection_cursor,collection_started_at,lease_token,last_attempt_at,last_collected_at
       FROM connections WHERE provider_id='aimlapi' AND status<>'paused' AND ${selected ? `id=${connection}` : `${connection} IS NULL`} LIMIT 2
@@ -69,10 +71,10 @@ export function aimlapiEvidenceCtes(selected:boolean,capture:boolean,conflictsTh
       WHERE scope.n=1 AND r.observed_at<=r.collected_at AND r.collected_at<=${asOf}
         AND r.observed_at=strftime(${isoFormat},r.observed_at,'+0 days') AND r.collected_at=strftime(${isoFormat},r.collected_at,'+0 days')
         AND ${aimlapiSourceAvailable(aimlapiWalletBalanceSource)} AND (${capture ? committedPage : completed})
-    ), dates(date) AS (SELECT ${start} WHERE ${start}<${end} UNION ALL SELECT date(date,'+1 day') FROM dates WHERE date(date,'+1 day')<${end} LIMIT 31),
+    ), dates(date) AS (${dates}),
     days AS (SELECT date,date(date,'+1 day')||'T00:00:00.000Z' AS chargeEnd FROM dates),
     evidence AS MATERIALIZED (
-      SELECT d.date,p.observed_at AS observedAt,p.amount
+      SELECT d.date,p.observed_at AS observedAt,p.amount${modelCharges ? ', ' + modelCharges + ' AS charges' : ''}
       FROM wallet w CROSS JOIN days d CROSS JOIN aimlapi_model_cost_days p
         ON p.connection_id=w.id AND p.billing_account_key=w.payer AND p.posting_date=d.date AND p.generation=w.generation
       CROSS JOIN cost_records m ON m.connection_id=w.id AND m.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)

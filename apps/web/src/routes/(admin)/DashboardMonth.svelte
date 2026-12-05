@@ -140,7 +140,7 @@
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
     if (report.connection && (report.provider === 'cloudflare' || report.provider === 'openai' ||
       report.provider === 'github' || report.provider === 'openrouter' || report.provider === 'moonshot' ||
-      report.provider === 'vercel')) {
+      report.provider === 'vercel' || report.provider === 'aimlapi')) {
       query.set('connectionId', report.connection.id);
     }
     return '/costs/changes?' + query;
@@ -331,9 +331,11 @@
         {@const name = providerName(locale, report.provider)}
         {@const moonshot = report.provider === 'moonshot'}
         {@const vercel = report.provider === 'vercel'}
+        {@const aimlapi = report.provider === 'aimlapi'}
         {@const spendLabel = report.provider === 'openrouter' ? 'costChanges.openRouterReportedSpend'
           : report.provider === 'cloudflare' ? 'costChanges.cloudflareMetered'
-          : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported' : null}
+          : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported'
+            : aimlapi ? 'forecast.aimlapiMonthAccuracyActual' : null}
         <div class="month-group" data-comparison-provider={report.provider} data-comparison-state={report.state}>
           <div class="group-heading">
             <div>
@@ -344,6 +346,9 @@
               {#if report.provider === 'openrouter'}<p class="secondary">{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
               {#if moonshot}<p class="secondary">{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
               {#if vercel}<p class="secondary">{t(locale, 'costChanges.vercelReporting')}</p>{/if}
+              {#if aimlapi}
+                <p class="secondary">{t(locale, 'providers.verificationExperimental')} · {t(locale, 'costChanges.aimlapiReporting')}</p>
+              {/if}
               {#if report.connection}
                 <a class="secondary" href={report.provider === 'openai' || report.provider === 'moonshot' || report.provider === 'vercel'
                   ? providerSourceHref(report.provider, report.connection.id, report.windows?.previous.start, report.windows?.current.end)
@@ -399,7 +404,7 @@
                   {/if}
                   {#if breakdownRequested}
                     {#each breakdownDimensions as dimension (dimension)}
-                      {#if !(moonshot || vercel) || dimension === 'projects'}
+                      {#if !(moonshot || vercel || aimlapi) || dimension === 'projects'}
                         {@render breakdown(report, row.currency, dimension)}
                       {/if}
                     {/each}

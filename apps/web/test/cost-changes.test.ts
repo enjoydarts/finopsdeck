@@ -3,11 +3,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
-import { accountKey, anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, aimlapiWalletCharge, anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 import { loadDashboardProjectCosts } from '../src/lib/server/dashboard-project-costs.ts';
 import { loadDashboardFilterState } from '../src/lib/server/dashboard-filters.ts';
+import { uniqueAimlapiProjectCharge } from '../src/lib/server/project-history.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
 const ociRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm';
@@ -16,7 +17,7 @@ const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISO
 
 const openaiRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs';
 
-function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moonshot'|'vercel') {
+function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moonshot'|'vercel'|'aimlapi') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -61,6 +62,121 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moo
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+const aimlapiRef = 'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions';
+const aimlapiAsOf = new Date('2026-12-03T00:01:00.000Z');
+const aimlapiSelection = {provider:'aimlapi',period:'monthToDate',now:aimlapiAsOf,connectionId:'one'} as const;
+const aimlapiPayer = '3'.repeat(64);
+
+function aimlapiWallet(f:ReturnType<typeof fixture>,id:string,payer=aimlapiPayer) {
+  const at=aimlapiAsOf.toISOString();
+  f.connect(id);
+  f.sql.prepare(`UPDATE connections SET last_collected_at=?,last_attempt_at=?,collection_sources=? WHERE id=?`)
+    .run(at,Date.parse(at),JSON.stringify([{id:'aimlapi-wallet',status:'available'}]),id);
+  f.sql.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,collected_at,
+    posting_date,debit_observed_at) VALUES (?,0,?,?,?,'2026-12-02',?)`).run(id,payer,at,at,at);
+  f.sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+    VALUES (?,'account','aimlapi.wallet_balance','balance','5','money','USD','api','actual','account','complete',?)`).run(id,at);
+}
+
+function aimlapiCharge(f:ReturnType<typeof fixture>,date:string,amount:string,models:readonly (readonly [string,string])[]|null,
+  id='one',payer=aimlapiPayer) {
+  const at=aimlapiAsOf.toISOString();
+  const key=JSON.stringify([aimlapiWalletCharge,payer,date]);
+  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+    billing_account_key,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'aimlapi/2','provider_api',?,'USD',?,?,?,?,?,?,'daily','account','complete',?)`)
+    .run(id,key,aimlapiRef,payer,date,midnight(date),tomorrow(date),amount,aimlapiWalletCharge,at);
+  f.sql.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount,model_charges)
+    VALUES (?,0,?,?,?,?,?)`).run(id,payer,date,at,amount,models===null ? null : JSON.stringify(models));
+}
+
+function aimlapiWindows(f:ReturnType<typeof fixture>) {
+  aimlapiWallet(f,'one');
+  aimlapiCharge(f,'2026-11-01','2',[['model/vendor%2Fa','1']]);
+  aimlapiCharge(f,'2026-11-02','0',[]);
+  aimlapiCharge(f,'2026-12-01','7.000000000000000003',[['model/vendor%2Fa','4.000000000000000002'],['model/vendor%2Fb','2']]);
+  aimlapiCharge(f,'2026-12-02','3',[['model/vendor%2Fa','1']]);
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('one','p','Before',5000,'2026-11-01T00:00:00.000Z','2026-12-02T00:00:00.000Z'),
+    ('one','p','After',10000,'2026-12-02T00:00:00.000Z',NULL)`);
+}
+
+test('AI/ML API compares one wallet in UTC with exact named models, residual, effective projects and saved FX', async t => {
+  using f=fixture('aimlapi');
+  aimlapiWindows(f);
+  const fetch = t.mock.method(globalThis,'fetch',()=>{throw new Error('cost comparison unexpectedly refreshed FX');});
+  const report=await loadCostChanges(f.db,{...aimlapiSelection,displayCurrency:'JPY'});
+  assert.equal(report.reportingTimeZone,'UTC');
+  assert.equal(report.state,'ready');
+  assert.deepEqual(report.windows,{current:{start:'2026-12-01',end:'2026-12-03'},previous:{start:'2026-11-01',end:'2026-11-03'}});
+  const comparison=report.comparisons[0]!;
+  assert.equal(comparison.currency,'USD');
+  assert.equal(comparison.delta,'8.000000000000000003');
+  assert.equal(comparison.aimlapiModelCoverage,'complete');
+  assert.deepEqual(comparison.resources,{items:[
+    {id:'model/vendor%2Fa',label:'vendor/a',current:'5.000000000000000002',previous:'1',delta:'4.000000000000000002'},
+    {id:'model/vendor%2Fb',label:'vendor/b',current:'2',previous:'0',delta:'2'}
+  ],residual:{current:'3.000000000000000001',previous:'1',delta:'2.000000000000000001'}});
+  assert.equal(comparison.aimlapiProjectCoverage,'complete');
+  assert.deepEqual(comparison.projects.items,[{id:'p',label:'After',current:'6.5000000000000000015',previous:'1',delta:'5.5000000000000000015'}]);
+  assert.equal(report.fx?.comparisons[0]?.state,'missing_rate');
+  assert.equal(fetch.mock.callCount(),0);
+  assert.ok(f.queries.every(query=>!query.includes('fx_ecb_refresh')));
+
+  const before=f.queries.length;
+  const [summary]=await loadDashboardCostComparison(f.db,{now:aimlapiAsOf,connections:[{providerId:'aimlapi'}]});
+  assert.equal(summary?.reportingTimeZone,'UTC');
+  assert.equal(summary?.comparisons[0]?.delta,comparison.delta);
+  assert.equal(f.queries.length,before+1);
+  assert.doesNotMatch(f.queries[before]!,/model_charges|project_allocation_history/);
+});
+
+test('AI/ML API preserves verified account totals when model evidence is missing and suppresses duplicated project charges', async () => {
+  using f=fixture('aimlapi');
+  aimlapiWindows(f);
+  f.sql.exec("UPDATE aimlapi_model_cost_days SET model_charges=NULL WHERE posting_date='2026-12-02'");
+  const [ordinary]= (await loadCostChanges(f.db,aimlapiSelection)).comparisons;
+  assert.equal(ordinary?.aimlapiModelCoverage,'unavailable');
+  assert.deepEqual(ordinary.resources.items,[]);
+  assert.equal(ordinary?.aimlapiProjectCoverage,'complete');
+  aimlapiWallet(f,'peer');
+  aimlapiCharge(f,'2026-12-01','7.000000000000000003',null,'peer');
+  const [duplicate]=(await loadCostChanges(f.db,aimlapiSelection)).comparisons;
+  assert.equal(duplicate?.delta,ordinary?.delta);
+  assert.equal(duplicate?.aimlapiProjectCoverage,'unavailable');
+  assert.deepEqual(duplicate.projects.items,[]);
+  const focus=await loadFocusedCostChanges(f.db,{...aimlapiSelection,dimension:'projects',currency:'USD'});
+  assert.equal(focus.detailState,'unavailable');
+  assert.deepEqual(focus.comparisons[0]?.projects.items,[]);
+  assert.equal((await loadCostChanges(f.db,{...aimlapiSelection,connectionId:undefined})).state,'ambiguous_scope');
+});
+
+test('AI/ML API duplicate project checks use a source-key index instead of scanning unrelated ledger rows', () => {
+  using f=fixture('aimlapi');
+  const unique=uniqueAimlapiProjectCharge("'one'","'2026-12-01T00:00:00.000Z'","'2026-12-02T00:00:00.000Z'","'receipt'");
+  const plan=f.sql.prepare('EXPLAIN QUERY PLAN SELECT '+unique).all().map(row=>String(row.detail));
+  assert.ok(plan.some(row=>/SEARCH duplicate USING (?:COVERING )?INDEX aimlapi_project_duplicate_source .*source_record_key=/.test(row)),plan.join('\n'));
+});
+
+test('AI/ML API keeps totals and project rules when model details exceed the final response budget', async () => {
+  using f=fixture('aimlapi');
+  aimlapiWallet(f,'one');
+  for (let i=0;i<14;i++) {
+    const date=new Date(aimlapiAsOf.getTime()-(i+1)*86_400_000).toISOString().slice(0,10);
+    const models=Array.from({length:64},(_,n)=>[
+      'model/'+date+'-'+String(n).padStart(2,'0')+'-model-variant-synthetic','0'
+    ] as const);
+    aimlapiCharge(f,date,'1',models);
+  }
+  const report=await loadCostChanges(f.db,{...aimlapiSelection,period:'week'});
+  const [comparison]=report.comparisons;
+  assert.equal(report.state,'ready');
+  assert.equal(comparison?.delta,'0');
+  assert.equal(comparison.aimlapiModelCoverage,'too_many');
+  assert.deepEqual(comparison.resources,{items:[],residual:{current:'7',previous:'7',delta:'0'}});
+  assert.equal(comparison.aimlapiProjectCoverage,'complete');
+});
 
 const vercelMetric = 'vercel.daily_billed_cost';
 const vercelRef = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
