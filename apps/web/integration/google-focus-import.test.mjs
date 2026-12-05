@@ -29,9 +29,9 @@ const free = {...line,BillingCurrency:'JPY',BilledCost:0,EffectiveCost:0,Contrac
 const content = rows => '\uFEFF' + rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
 const original = content([line,correction,free]);
 
-function upload(data,at,count) {
+function upload(data,at,count,invoiceMonth='2026-10') {
   const form = new FormData();
-  for (const [name,value] of Object.entries({accountId:account,invoiceMonth:'2026-10',expectedRows:String(count),capturedAt:at,complete:'on'})) {
+  for (const [name,value] of Object.entries({accountId:account,invoiceMonth,expectedRows:String(count),capturedAt:at,complete:'on'})) {
     form.append(name,value);
   }
   form.append('files',new File([data],filename,{type:'application/x-ndjson'}));
@@ -140,6 +140,42 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
     assert.equal((await request(download(first))).status,200);
     const restored = await request(focus+'?batch='+first);
     assert.match(await restored.text(),/data-gcp-focus-batch-state="active"/);
+
+    const saveStandard = async (invoiceMonth,rows) => {
+      const body=content(rows.map(([cost_type,currency,cost,credit])=>({billing_account_id:account,
+        invoice:{month:invoiceMonth.replace('-','')},cost_type,currency,cost,credits:credit?[{amount:credit}]:[],
+        usage_start_time:'2026-09-30T22:00:00Z',usage_end_time:'2026-09-30T23:00:00Z',export_time:'2026-11-02T00:00:00Z'})));
+      const preview=await post(standard+'?/preview',upload(body,instant,rows.length,invoiceMonth));
+      assert.equal(preview.status,200);
+      const confirmation=(await preview.text()).match(/name="preview"\s+value="([^"]+)"/)?.[1];
+      assert.ok(confirmation);
+      const confirmed=await post(standard+'?/confirm',new URLSearchParams({preview:confirmation}));
+      assert.equal(confirmed.status,303);
+      return new URL(confirmed.headers.get('location'),base).searchParams.get('batch');
+    };
+    const olderId=await saveStandard('2026-09',[['regular','USD','6','-2'],['tax','USD','0.5']]);
+    const newerId=await saveStandard('2026-10',[['regular','USD','10','-1'],['tax','USD','1.5'],['regular','JPY','0']]);
+    const compare=standard+'?batch='+newerId+'&compare=1';
+    assert.equal((await request(compare,{})).status,303);
+    const ordinary=await request(standard+'?batch='+newerId);
+    assert.equal(ordinary.status,200);
+    assert.doesNotMatch(await ordinary.text(),/data-gcp-billing-month-comparison(?:[\s=>])/);
+    const compared=await request(compare);
+    assert.equal(compared.status,200);
+    const comparedHtml=await compared.text();
+    assert.match(comparedHtml,/data-gcp-billing-month-comparison(?:[\s=>])/);
+    assert.match(comparedHtml,/data-gcp-billing-month-comparison-currency="USD"/);
+    assert.doesNotMatch(comparedHtml,/data-gcp-billing-month-comparison-currency="JPY"/);
+    assert.match(comparedHtml,/USD\s+10\.50/);
+    assert.match(comparedHtml,/USD\s+4\.50/);
+    assert.match(comparedHtml,/USD\s+6\.00/);
+    assert.match(comparedHtml,new RegExp(olderId));
+    assert.doesNotMatch(await (await request(focus+'?batch='+first+'&compare=1')).text(),/data-gcp-billing-month-comparison/);
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_billing_batches').first('n'),2);
+    assert.equal((await post(standard+'?/undo',new URLSearchParams({batchId:olderId}))).status,303);
+    const withoutEarlier=await request(compare);
+    assert.equal(withoutEarlier.status,200);
+    assert.doesNotMatch(await withoutEarlier.text(),/data-gcp-billing-month-comparison-currency="USD"/);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

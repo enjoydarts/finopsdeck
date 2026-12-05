@@ -7,6 +7,7 @@ import {
   confirmGcpBillingImport,createGcpBillingPreview,gcpBillingPreviewFormLimit,listGcpBillingImports,
   loadGcpBillingImport,loadGcpBillingSource,undoGcpBillingImport,gcpFocusArchive
 } from '../src/lib/server/gcp-billing-imports.ts';
+import { loadGcpBillingMonthComparison } from '../src/lib/server/gcp-billing-month-comparison.ts';
 
 const now = '2026-12-02T12:00:00.000Z';
 const origin = 'https://admin.example';
@@ -275,4 +276,64 @@ test('the final detail page reads its own row from SQLite without transferring t
   await undoGcpBillingImport(f.db,id,now);
   const undone = await loadGcpBillingImport(f.db,id,3);
   assert.deepEqual([undone?.page,undone?.totalPages,undone?.rows,undone?.totals,undone?.parts],[1,1,[],[],[]]);
+});
+
+function comparisonSnapshot(n:number,month:string,charges:readonly [type:string,currency:string,cost:string,credit?:string][],payer=account) {
+  const input=snapshot(n,undefined,month);
+  const original=JSON.parse(input.parts[0]!.text.trim());
+  return {...input,accountId:payer,expectedRows:charges.length,parts:[{name:'compare.jsonl',text:charges.map(([type,currency,cost,credit])=>
+    JSON.stringify({...original,billing_account_id:payer,cost_type:type,currency,cost,credits:credit?[{amount:credit}]:[]})).join('\n')}]};
+}
+
+test('Google Cloud compares active adjacent invoice months for one payer and preserves exact credits, adjustments and currency gaps',async()=>{
+  using f=fixture();
+  const december=await f.save(comparisonSnapshot(1,'202512',[
+    ['regular','USD','5','-2'],['tax','USD','0.5'],['adjustment','USD','-1'],['regular','EUR','0']
+  ]));
+  await f.save(comparisonSnapshot(2,'202512',[['regular','USD','999']],'AAAAAA-BBBBBB-CCCCCC'));
+  const january=await f.save(comparisonSnapshot(3,'202601',[
+    ['regular','USD','9','-3'],['tax','USD','1.5'],['rounding_error','USD','-0.000000001'],['regular','JPY','0']
+  ]));
+  const read=()=>loadGcpBillingMonthComparison(f.db,january);
+  const initial=await read();
+  assert.ok(initial);
+  assert.deepEqual([initial.accountId,initial.current.id,initial.previous?.id,initial.previousMonth],[account,january,december,'202512']);
+  assert.deepEqual(initial.gaps,[{currency:'EUR',missing:'current'},{currency:'JPY',missing:'previous'}]);
+  assert.deepEqual(initial.comparisons.map(({currency,gross,credits,net})=>({currency,gross,credits,net})),[{
+    currency:'USD',gross:{current:'10.499999999',previous:'4.5',delta:'5.999999999'},
+    credits:{current:'-3',previous:'-2',delta:'-1'},net:{current:'7.499999999',previous:'2.5',delta:'4.999999999'}
+  }]);
+  assert.deepEqual(initial.comparisons[0]!.costTypes.map(row=>[row.costType,row.net.delta]),[
+    ['regular','3'],['tax','1'],['adjustment','1'],['rounding_error','-0.000000001']
+  ]);
+  const revised=await f.save(comparisonSnapshot(4,'202512',[['regular','USD','7','-2']]));
+  assert.equal((await read())?.previous?.id,revised);
+  assert.equal(await loadGcpBillingMonthComparison(f.db,december),null);
+  assert.equal(await undoGcpBillingImport(f.db,revised,now),true);
+  assert.equal((await read())?.previous?.id,december);
+  assert.deepEqual((await read())?.comparisons,initial.comparisons);
+});
+
+test('Google Cloud identifies a missing adjacent month in its original currency without treating it as zero',async()=>{
+  using f=fixture();
+  const current=await f.save(comparisonSnapshot(1,'202601',[['regular','USD','0']]));
+  await f.save(comparisonSnapshot(2,'202511',[['regular','USD','42']]));
+  const result=await loadGcpBillingMonthComparison(f.db,current);
+  assert.ok(result);
+  assert.deepEqual([result.previous,result.previousMonth,result.comparisons,result.gaps],
+    [null,'202512',[],[{currency:'USD',missing:'previous'}]]);
+});
+
+test('Google Cloud loads only bounded monetary fields from two large active archived exports',async()=>{
+  let bytes=0,reads=0;
+  using f=fixture(result=>{bytes+=Buffer.byteLength(JSON.stringify(result));reads++;});
+  const largeGroup=[Array(240).fill('Large service description '.repeat(40))];
+  await f.save(snapshot(1,largeGroup,'202510'));
+  const id=await f.save(snapshot(2,largeGroup,'202511'));
+  bytes=0;
+  reads=0;
+  const result=await loadGcpBillingMonthComparison(f.db,id);
+  assert.equal(result?.comparisons[0]?.net.delta,'0');
+  assert.equal(reads,1);
+  assert.ok(bytes<32*1024,`two months returned ${bytes} bytes of monetary data`);
 });

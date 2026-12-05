@@ -37,6 +37,12 @@ with Path('billing.ndjson').open('x', encoding='utf-8', newline='\n') as output:
 - Confirm within 15 minutes. The confirmed batch has an ID, a paged row view, and downloads of the original files. An identical result at the same capture leaves the existing batch in place. A newer capture for the same account and invoice month replaces the active snapshot. Each saved revision has separate totals.
 - Undo removes the saved originals and report while retaining the batch ID. Undoing the active revision reveals the preceding confirmed snapshot if one exists. Billing exports can contain sensitive project names and labels. Downloads and imports require the FinOpsDeck administrator session.
 
+## Compare two invoice months
+
+Open the active batch for a billing account and use the invoice-month comparison. FinOpsDeck compares it with the active batch for the immediately previous invoice month. It shows both capture dates and keeps each currency separate. If the prior month or a currency is missing, the comparison leaves that amount unavailable. Explicit zero amounts participate in the comparison.
+
+Review the change in costs before credits, signed credits, and net costs. The cost-type breakdown reconciles regular cost, tax, adjustments and rounding against the saved net difference. Google assigns a billing line to its invoice month, which can follow the month when the usage occurred. The comparison reads the two Standard exports and uses their saved totals and validated monetary rows. It makes no requests to BigQuery. [Google Cloud invoice-month examples](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage#query-examples)
+
 ## Amounts and verification
 
 Each net amount adds `cost` and every signed `credits[].amount` on that row. An explicit empty credit list contributes zero. Tax, regular cost, adjustments, and rounding are visible at row level. FinOpsDeck preserves the uploaded decimal values, with no intermediate binary rounding in the sum. Google's invoice comparison example converts each amount to integer micros before summing, so totals can differ at that precision. Charge timestamps can precede the invoice month when late usage or corrections appear. [Google invoice and correction semantics](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage#differences-between-exported-data-and-invoices) · [Invoice query examples](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage#query-examples)

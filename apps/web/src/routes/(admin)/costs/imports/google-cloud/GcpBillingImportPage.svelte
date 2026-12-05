@@ -1,18 +1,19 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { formatAlertValue } from '$lib/alert-values';
   import { formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
   import type { PageProps as StandardPageProps } from './$types';
   import type { PageProps as FocusPageProps } from './focus/$types';
 
   type Props =
-    | (Pick<StandardPageProps, 'data' | 'form'> & { variant: 'standard' })
-    | (Pick<FocusPageProps, 'data' | 'form'> & { variant: 'focus' });
+    | (Pick<StandardPageProps, 'data' | 'form'> & { variant: 'standard'; batchComparison: Snippet; comparisonOpen: boolean })
+    | (Pick<FocusPageProps, 'data' | 'form'> & { variant: 'focus'; batchComparison?: never; comparisonOpen?: never });
   type Detail = NonNullable<Props['data']['batch']>;
   type Batch = Detail['batch'];
   type Preview = NonNullable<NonNullable<Props['form']>['preview']>;
   type Amounts = Preview['totals'][number];
 
-  let { data, form, variant }: Props = $props();
+  let { data, form, variant, batchComparison, comparisonOpen }: Props = $props();
 
   const importsPath = '/costs/imports';
   const googleCloudPath = importsPath + '/google-cloud';
@@ -135,6 +136,7 @@
 
   function selectionHref(batch: string | null, before: string | null, section: string, page = 1) {
     const query = selectionQuery(batch, before, page);
+    if (comparisonOpen && batch === selectedId) query.set('compare', '1');
     return format.path + (query.size ? '?' + query : '') + '#' + section;
   }
 
@@ -343,6 +345,9 @@
         date: formatDateTime(locale, reportingTimeZone, batch.undoneAt) + ' ' + reportingTimeZone
       })}</p>
     {:else}
+      {#if batch.active}
+        {@render batchComparison?.()}
+      {/if}
       {@render detailRows(detail, batchHeading)}
       {#if detail.totalPages > 1}
         <nav class="action-row panel-actions" aria-labelledby={rowPagesId}>
