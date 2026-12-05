@@ -19,6 +19,7 @@ interface LedgerRow {
   connectionLabel: string | null;
   billingAccountKey: string | null;
   sourceRecordKey: string | null;
+  sourceRevision: string | null;
   date: string | null;
   currency: string | null;
   amount: string | null;
@@ -26,6 +27,7 @@ interface LedgerRow {
   chargeStart: string | null;
   chargeEnd: string | null;
   rules: string;
+  forecastGeneration: number | null;
 }
 
 export interface DailyCostReading extends CostChangeReading {
@@ -33,6 +35,7 @@ export interface DailyCostReading extends CostChangeReading {
   observedAt: string;
   chargeStart: string;
   chargeEnd: string;
+  forecastEligible?: true;
 }
 
 // Each complete native currency uses the same pair of UTC windows. Read a day's
@@ -56,6 +59,7 @@ type UnavailableState = 'no_connection' | 'ambiguous_scope' | 'too_many';
 export type DailyCostEvidenceReport = {
   rows: DailyCostReading[];
   currencies: string[];
+  reportedForecastIdentity?: { generation:number; billingAccountKey:string|null };
 } & (
   {state: 'ready'; connection: Connection} |
   {state: UnavailableState; connection: Connection | null}
@@ -66,8 +70,9 @@ type DailyCostProvider = 'oci' | 'anthropic' | 'openai' | 'openrouter';
 // Both the account review and the scheduled write guard must rank all native currencies before
 // deciding which receipt is comparable. The caller supplies scope(count,id) and SQL expressions.
 export function dailyCostLedgerCtes(provider:DailyCostProvider,
-  {metric,start,through,end,mapping,ref,exclude='',canonicalObservedAt}: {
-    metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string;canonicalObservedAt?:true
+  {metric,start,through,end,mapping,ref,exclude='',canonicalObservedAt,boundedForecast}: {
+    metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string;canonicalObservedAt?:true;
+    boundedForecast?:true
   }) {
   const oci = provider === 'oci', openai = provider === 'openai', openrouter = provider === 'openrouter';
   // Lexical as-of comparisons and revision ranks require the persisted UTC representation.
@@ -90,15 +95,17 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
       AND ${activeOpenRouterLedgerDay(through)}` : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
   const revisionOrder = provider === 'anthropic'
     ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
-  const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
+  const boundedOci = oci && boundedForecast;
+  const index = openai ? 'cost_records_openai_charge_days' : boundedOci ? 'oci_cost_anomaly_scope_by_day' : 'cost_records_scope';
 
-  return `inputs AS ${openai ? 'MATERIALIZED' : ''} (
+  return `inputs AS ${openai || boundedOci ? 'MATERIALIZED' : ''} (
       SELECT m.rowid AS receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.metric_id,
         m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
       FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
       WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
         AND m.metric_id = ${metric} AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
         ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
+        ${boundedOci ? "AND m.metric_id = 'oci.daily_cost'" : ''}
         AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
         AND m.observed_at BETWEEN ${start} AND ${through}
         ${canonicalTime('m')}
@@ -107,9 +114,10 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
         AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
         AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
         AND m.charge_period_end <= m.observed_at
-      ${openai ? `LIMIT ${dailyCostReportLimit + 1}` : ''}
+      ${openai || boundedOci ? `LIMIT ${dailyCostReportLimit + 1}` : ''}
     ), ranked AS (
       SELECT m.receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
+        m.source_revision,
         strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
         CASE WHEN m.mapping_version = ${mapping} AND m.source_ref = ${ref} AND m.completeness = 'complete'
           AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
@@ -122,8 +130,9 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
   canonicalObservedAt?: true; limitReportedAmount?: true;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
+  includeReportedForecastIdentity?: true;
 }): Promise<DailyCostEvidenceReport> {
-  const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId} = options;
+  const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId,includeReportedForecastIdentity} = options;
   const oci = provider === 'oci';
   const openai = provider === 'openai';
   const openrouter = provider === 'openrouter';
@@ -143,14 +152,16 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   // Rank before checking the report's eligibility. A newer unavailable
   // revision must not revive an older eligible amount for the same date.
   const {results} = await db.prepare(`
-    WITH accounts AS (SELECT id,label FROM connections WHERE provider_id = ?1
+    WITH accounts AS (SELECT id,label,generation FROM connections WHERE provider_id = ?1
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
-      canonicalObservedAt:options.canonicalObservedAt,exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
+      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:includeReportedForecastIdentity,
+      exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
-      ${openai ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
-      r.source_record_key AS sourceRecordKey,
+      ${openai || oci && includeReportedForecastIdentity ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
+      r.source_record_key AS sourceRecordKey,r.source_revision AS sourceRevision,
+      ${includeReportedForecastIdentity ? 'a.generation' : 'NULL'} AS forecastGeneration,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,${amount} AS amount,r.observed_at AS observedAt,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,
       ${rules} AS rules
@@ -163,7 +174,8 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
 
   const account = results[0]!;
   if (account.accountCount === 0) return empty('no_connection');
-  if (account.accountCount !== 1 || oci && new Set(results.flatMap(row => row.billingAccountKey ? [row.billingAccountKey] : [])).size > 1) {
+  const payers = oci ? new Set(results.flatMap(row=>row.billingAccountKey ? [row.billingAccountKey] : [])) : null;
+  if (account.accountCount !== 1 || (payers?.size ?? 0)>1) {
     return empty('ambiguous_scope');
   }
   const connection = {id:account.connectionId!,label:account.connectionLabel!};
@@ -173,11 +185,17 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ||
     openrouter && !isOpenRouterLedgerAmount(row.amount,row.observedAt) ? [] : [{
     date:row.date!,currency:row.currency!,amount:row.amount,projects:JSON.parse(row.rules),sourceRecordKey:row.sourceRecordKey!,
-    chargeStart:row.chargeStart!,chargeEnd:row.chargeEnd!,observedAt:row.observedAt!
+    chargeStart:row.chargeStart!,chargeEnd:row.chargeEnd!,observedAt:row.observedAt!,
+    ...(includeReportedForecastIdentity && row.sourceRevision===null && row.chargeStart===midnight(row.date!) &&
+      Number.isFinite(Date.parse(row.observedAt!)) && new Date(row.observedAt!).toISOString()===row.observedAt &&
+      row.sourceRecordKey===JSON.stringify([provider+'.daily_cost','account',row.currency,row.chargeStart,row.chargeEnd]) &&
+      (oci ? /^[a-f0-9]{64}$/.test(row.billingAccountKey ?? '') : openai && row.billingAccountKey===null) &&
+      {forecastEligible:true as const})
   }]);
   if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
   const currencies = [...new Set(results.flatMap(row => row.currency ? [row.currency] : []))].sort();
-  return {state:'ready',connection,rows,currencies};
+  return {state:'ready',connection,rows,currencies,...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
+    {reportedForecastIdentity:{generation:account.forecastGeneration,billingAccountKey:payers?.values().next().value ?? null}})};
 }
 
 export interface OciCostDetail {

@@ -465,6 +465,7 @@
             <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
           </p>
         {/if}
+        <UtcMonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && openaiCoverage.state !== 'no_connection'}
           {#if openaiCoverage.state !== 'ready'}
             <p class="secondary" role="status">{t(locale, openaiForecastStates[openaiCoverage.state])}</p>
@@ -490,6 +491,7 @@
             </p>
           {/if}
         {/if}
+        <UtcMonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && cloudflareCoverage.state !== 'no_connection'}
           {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
             (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}

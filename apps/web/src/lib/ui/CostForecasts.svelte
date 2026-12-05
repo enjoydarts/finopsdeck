@@ -190,6 +190,9 @@
       <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
     </p>
   {/if}
+  {#if !invalidSelection}
+    <UtcMonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
+  {/if}
   {@render scopePicker('openaiForecastConnection', 'forecast.openaiConnection', openaiScope)}
   {#if openaiScope.invalid}
     <p class="panel-note" role="status">{t(locale, 'forecast.openaiInvalidSelection')}</p>
@@ -219,6 +222,9 @@
     {/if}
   {:else if !report.truncated && openaiScope.selected}
     <p class="panel-note" role="status">{t(locale, openaiStates.no_connection)}</p>
+  {/if}
+  {#if !openaiScope.invalid}
+    <UtcMonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
   {/if}
   {@render scopePicker('cloudflareForecastConnection', 'forecast.cloudflareConnection', cloudflareScope)}
   {#if cloudflareScope.invalid}

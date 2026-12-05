@@ -7,9 +7,10 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
 import {getCostChangeWindows} from '../../../packages/pricing/src/cost-changes.ts';
-import {openaiOrganizationCostRef} from '../../../packages/providers/src/cost-mapping.ts';
+import {ociCostAnalysisRef,openaiOrganizationCostRef} from '../../../packages/providers/src/cost-mapping.ts';
 import {formatAlertValue} from '../src/lib/alert-values.ts';
 import {digestToken} from '../../../packages/core/src/security.ts';
+import {openAIForecastScopeKey} from '../src/lib/server/openai-forecast-samples.ts';
 
 const workspace = fileURLToPath(new URL('..',import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
@@ -142,11 +143,78 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
 
     await DB.prepare('DELETE FROM connections WHERE id IN (?,?)').bind(connectionId,otherId).run();
     await assertMonthEndForecast(DB,request,browser,bearer);
+    await assertMatureForecastAccuracy(DB,request,browser,bearer);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});
   }
 });
+
+async function assertMatureForecastAccuracy(db,request,browser,bearer) {
+  const ociId='e9000000-0000-4000-8000-000000000015';
+  const openaiId='e9000000-0000-4000-8000-000000000016';
+  const fixtures=[
+    {id:ociId,provider:'oci',source:'oci_cost_analysis',ref:ociCostAnalysisRef,days:21,
+      payer:'e'.repeat(64),scope:'forecastConnection',lagging:'2026-12-02T23:59:59.999Z'},
+    {id:openaiId,provider:'openai',source:'openai_organization_cost',ref:openaiOrganizationCostRef,days:22,
+      payer:await openAIForecastScopeKey(openaiId,0),scope:'openaiForecastConnection',lagging:'2026-12-01T23:59:59.999Z'}
+  ];
+  const computedAt='2026-11-24T12:00:00.000Z';
+  const observedAt='2026-12-03T09:00:00.000Z';
+  const quote=db.prepare(`INSERT INTO utc_forecast_samples (connection_id,forecast_date,currency,source,billing_account_key,
+    captured_at,observed_days,daily_amount,month_end_amount,training_observed_at)
+    VALUES (?,'2026-11-24','USD',?,?,?,?, '2','60',?)`);
+  const receipt=db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account','complete',?)`);
+  const monthRows=Array.from({length:30},(_,index)=>{
+    const from='2026-11-'+String(index+1).padStart(2,'0')+'T00:00:00.000Z';
+    return [from,new Date(Date.parse(from)+dayMs).toISOString(),index===29 ? '-1.125000000000000001' : '2'];
+  });
+  const read=async id=>{
+    const response=await request('/api/v1/forecast?connectionId='+id,{headers:bearer});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  await db.batch(fixtures.flatMap(({id,provider,source,ref,payer,days})=>[
+    db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,?,?,'connected','2026-11-01T00:00:00.000Z',0)`).bind(id,provider,'Synthetic '+provider+' accuracy'),
+    ...monthRows.map(([from,to,amount])=>receipt.bind(id,
+      JSON.stringify([provider+'.daily_cost','account','USD',from,to]),provider+'/1',ref,provider==='oci' ? payer : null,
+      from,to,amount,provider+'.daily_cost',observedAt)),
+    quote.bind(id,source,payer,computedAt,days,provider==='openai' ? '2026-11-24T11:00:00.000Z' : null)
+  ]));
+  for (const {id,provider,payer,scope,lagging} of fixtures) {
+    const report = await read(id);
+    const coverageName = provider+'Coverage';
+    assert.deepEqual(report.meta[coverageName].lastMonthBacktests,[{
+      reportingPeriod:{timeZone:'UTC',periodStart:'2026-11-01',periodEnd:'2026-12-01'},
+      forecastDate:'2026-11-24',issuedAt:computedAt,remainingDays:7,
+      forecast:{currency:'USD',amount:'60'},actual:{currency:'USD',amount:'56.874999999999999999'},
+      absoluteError:{currency:'USD',amount:'3.125000000000000001'}
+    }]);
+    assert.deepEqual(report.data,[]);
+    assert.ok(!JSON.stringify(report).includes(payer));
+    const mcp=await request('/mcp',{method:'POST',
+      headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:8,method:'tools/call',params:{name:'get_forecast',arguments:{connectionId:id}}})});
+    assert.equal(mcp.status,200);
+    assert.deepEqual((await mcp.json()).result.structuredContent.data[coverageName],report.meta[coverageName]);
+    const costs=await browser('/costs?'+scope+'='+id);
+    const html=await costs.text();
+    assert.ok(html.includes('data-utc-month-backtest-provider="'+provider+'"'));
+    assert.ok(html.includes('data-utc-month-backtest-actual="56.874999999999999999"'));
+    const reviseLast = db.prepare("UPDATE cost_records SET observed_at=? WHERE connection_id=? AND charge_period_start='2026-11-30T00:00:00.000Z'");
+    await reviseLast.bind(lagging,id).run();
+    assert.equal((await read(id)).meta[coverageName].lastMonthBacktests,undefined,'the latest receipt must be mature');
+    await reviseLast.bind(observedAt,id).run();
+    assert.equal((await read(id)).meta[coverageName].lastMonthBacktests?.length,1);
+  }
+  await db.prepare('UPDATE connections SET generation=generation+1 WHERE id=?').bind(openaiId).run();
+  assert.equal((await read(openaiId)).meta.openaiCoverage.lastMonthBacktests,undefined);
+  assert.equal((await read(ociId)).meta.ociCoverage.lastMonthBacktests?.length,1);
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM utc_forecast_samples').first('n'),2);
+}
 
 async function assertArchivedCostComparison(db,request,browser,context) {
   const {cookie,bearer,base,changes,api,scope,previous,current,observedAt,exact} = context;

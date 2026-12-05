@@ -47,7 +47,17 @@ function workerFixture(entrypoint) {
       constructor(...args) { super(...(args.length ? args : [Date.now()])); }
       static now() { return bindings.getStore()?.now ?? RealDate.now(); }
     };
+    const databasesWithClock = new WeakSet();
     const clocked = handler => async (event, env, ctx) => {
+      const db = env.DB;
+      if (!databasesWithClock.has(db)) {
+        const prepare = db.prepare.bind(db);
+        db.prepare = sql => prepare(sql.includes('INSERT INTO utc_forecast_samples') ? sql.replaceAll(
+          "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+          "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
+        ) : sql);
+        databasesWithClock.add(db);
+      }
       const now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
       const result = await bindings.run({ DB: env.DB, now }, () => worker[handler](event, env, ctx));
       if (handler === 'queue') {
@@ -322,8 +332,15 @@ test('OpenAI reported cost tracking opens and resolves a dated incident for the 
       assert.deepEqual(current.map(row => row.id), [incident.id]);
       return [current[0].healthy_days, current[0].resolved_day];
     };
+    const issued = () => DB.prepare(`SELECT forecast_date AS date,captured_at AS capturedAt,observed_days AS days,
+        training_observed_at AS trainingAt FROM utc_forecast_samples WHERE connection_id=? AND currency='USD'
+        ORDER BY forecast_date`).bind(selected.id).all();
+    assert.deepEqual((await issued()).results,[],'history and the first immature days have no issued predictions');
     assert.deepEqual(await collectAndAssess('2026-03-05'), [1, null]);
+    const firstForecast = {date:'2026-03-05',capturedAt:'2026-03-05T12:00:00.000Z',days:3,trainingAt:'2026-03-05T12:00:00.000Z'};
+    assert.deepEqual((await issued()).results,[firstForecast],'the routine completed Costs window issues a new forecast for the open day');
     await snapshot('2026-03-05T12:10:00.000Z');
+    assert.deepEqual((await issued()).results,[firstForecast],'a later completed window keeps the first issued prediction');
     await runCron('2026-03-05T12:15:00.000Z');
     assert.equal((await incidents())[0].healthy_days, 1, 'the same charge day counts once');
 

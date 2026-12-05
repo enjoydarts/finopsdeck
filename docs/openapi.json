@@ -5857,7 +5857,7 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub and Vercel compare predictions saved before the day closed with the latest verified signed daily amounts for the same payer."
+            "description": "Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI and Vercel compare predictions saved before the target day closed with the latest verified signed amount for the same billing scope."
           },
           "observedThrough": {
             "type": "string",
@@ -6367,6 +6367,14 @@
             },
             "maxItems": 512,
             "description": "Recorded currencies with no eligible daily amount in the mature range."
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 256,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false
@@ -6435,6 +6443,14 @@
             },
             "maxItems": 512,
             "description": "Recorded currencies with no eligible daily amount in the mature range."
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 256,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false

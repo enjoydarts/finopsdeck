@@ -22,13 +22,13 @@ function fixture() {
   for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
-  let reads = 0;
+  const reads: string[] = [];
   function prepare(sql: string, params: SQLInputValue[] = []) {
     const statement = sqlite.prepare(sql);
     return {
       bind: (...values: SQLInputValue[]) => prepare(sql, values),
       all: () => {
-        reads++;
+        reads.push(sql);
         return { results: statement.all(...params) };
       },
       first: () => statement.get(...params) ?? null
@@ -78,11 +78,14 @@ function fixture() {
   }
   return {
     sqlite, db, connect, usage, reportedCost, manual, linkCharge,
-    async load(at = now) {
-      const before = reads;
+    async load(at = now, expectedSampleReads = 0) {
+      const before = reads.length;
       const report = await forecasts.loadDashboardForecast(db, { now:at });
+      const statements = reads.slice(before);
+      const sampleReads = statements.filter(sql => sql.includes('FROM utc_forecast_samples'));
+      assert.equal(sampleReads.length, expectedSampleReads);
       // Usage, seven provider evidence reads, and two contract lookups.
-      assert.equal(reads - before, 10);
+      assert.equal(statements.length - sampleReads.length, 10);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -205,7 +208,7 @@ test('keeps matched contracts separate from OCI and OpenAI reported-spend foreca
     f.connect(provider,provider);
     f.reportedCost(provider,provider);
     await f.linkCharge(provider);
-    const dashboard = await f.load(now);
+    const dashboard = await f.load(now, 1);
     const [overview] = dashboard.rows;
     assert.equal(overview?.method,'utc_daily_reported_cost_run_rate');
     assert.deepEqual(overview.forecast,money('87'));

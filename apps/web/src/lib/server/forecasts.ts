@@ -1,12 +1,14 @@
 import { forecastCost, type Forecast } from '../../../../../packages/pricing/src/index.ts';
 import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
-import { loadDailyCostEvidence } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
 import { loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
-import type { UtcMonthEndBacktest } from './utc-forecast-samples.ts';
+import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecast,
+  type UtcForecastSource, type UtcMonthEndBacktest } from './utc-forecast-samples.ts';
+import { openAIForecastScopeKey } from './openai-forecast-samples.ts';
 
 interface Series {
   connectionId: string;
@@ -50,32 +52,57 @@ export interface UtcReportedForecastCoverage extends ReportedForecastCoverage {
   lastMonthBacktests?: UtcMonthEndBacktest[];
 }
 
+function matureForecastDays(rows:DailyCostReading[],maturity:number) {
+  return rows.filter(({amount,observedAt,chargeEnd})=>amount.length<=228 && /^-?\d+(?:\.\d+)?$/.test(amount) &&
+    Date.parse(observedAt)>=Date.parse(chargeEnd)+maturity);
+}
+
 async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDailyReportedCostSources,
   now: Date, periodStart: string, periodEnd: string, connectionId?: string|null): Promise<{
-  coverage: ReportedForecastCoverage;
+  coverage: UtcReportedForecastCoverage;
   rows: Projection[];
 }> {
   if (connectionId === null) {
     return {coverage:{state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},rows:[]};
   }
   const {providerId,metricId,sourceRef,maturityDays} = utcDailyReportedCostSources[provider];
+  const source:UtcForecastSource = provider==='openai' ? 'openai_organization_cost' : 'oci_cost_analysis';
   const maturity = maturityDays * day;
   const matureThrough = isoDate(new Date(Date.parse(isoDate(now)) - maturity));
   const end = matureThrough > periodStart ? matureThrough : periodStart;
-  const evidence = await loadDailyCostEvidence(db,{
-    provider:providerId,start:periodStart,end,observedThrough:now.toISOString(),connectionId
+  const readEvidence=(start:string,end:string,id?:string)=>loadDailyCostEvidence(db,{
+    provider:providerId,start,end,observedThrough:now.toISOString(),connectionId:id,includeReportedForecastIdentity:true
   });
-  const {connection} = evidence;
+  const evidence = await readEvidence(periodStart,end,connectionId);
+  const {connection,reportedForecastIdentity} = evidence;
   const expectedThrough = connection && end > periodStart ? end : null;
+  const coverage:UtcReportedForecastCoverage={state:'ready',connection,expectedThrough,unavailableCurrencies:[]};
   const empty = (state: ReportedForecastCoverage['state'], unavailableCurrencies: string[] = []) =>
-    ({coverage:{state,connection,expectedThrough,unavailableCurrencies},rows:[]});
+    ({coverage:{...coverage,state,unavailableCurrencies},rows:[]});
   if (evidence.state !== 'ready') return empty(evidence.state);
+  const samples = await loadUtcForecastSamples(db,evidence.connection.id,now);
+  const payer = provider==='openai' && reportedForecastIdentity && (samples.daily.length || samples.previous.length)
+    ? await openAIForecastScopeKey(evidence.connection.id,reportedForecastIdentity.generation)
+    : reportedForecastIdentity?.billingAccountKey;
+  const checkpoints = samples.previous.filter(sample=>sample.source===source && (!payer || sample.billingAccountKey===payer));
+  if (matureThrough>=periodStart && checkpoints.length) {
+    const previousStart=checkpoints[0]!.date.slice(0,7)+'-01';
+    const prior=await readEvidence(previousStart,periodStart,evidence.connection.id)
+      .catch(()=>{console.warn('reported_forecast_prior_evidence_unavailable');return null;});
+    if (prior?.state==='ready') {
+      const actual=matureForecastDays(prior.rows.filter(row=>row.forecastEligible),maturity);
+      const priorPayer=provider==='oci' ? prior.reportedForecastIdentity?.billingAccountKey :
+        prior.reportedForecastIdentity?.generation===reportedForecastIdentity?.generation ? payer : null;
+      const scores=checkpoints.flatMap(sample=>scoreUtcMonthEndForecast(sample,source,priorPayer,
+        sample.trainingObservedAt ? actual.filter(row=>row.observedAt>=sample.trainingObservedAt!) : actual) ?? [])
+        .sort((left,right)=>left.forecast.currency.localeCompare(right.forecast.currency));
+      if (scores.length) coverage.lastMonthBacktests=scores;
+    }
+  }
   if (expectedThrough === null) return empty('waiting_for_period');
   // The SDK saves canonical decimal text. Refuse damaged values and leave
   // room for the arithmetic on up to 31 days to increase the precision.
-  const eligible = evidence.rows.filter(({amount,observedAt,chargeEnd}) =>
-    amount.length <= 228 && /^-?\d+(?:\.\d+)?$/.test(amount) &&
-    Date.parse(observedAt) >= Date.parse(chargeEnd) + maturity);
+  const eligible = matureForecastDays(evidence.rows,maturity);
   const byCurrency = Map.groupBy(eligible,row=>row.currency);
   const unavailableCurrencies = evidence.currencies.filter(currency=>!byCurrency.has(currency));
   if (!eligible.length) return empty('unavailable',unavailableCurrencies);
@@ -87,11 +114,12 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
       const days = group.map(({date,amount})=>({date,variable:{amount,currency}}));
       // Model the whole mature interval, even after an empty or incompatible replacement.
       const projected = forecastCost({periodStart,periodEnd,observedThrough:expectedThrough,days,fixed:{amount:'0',currency}});
-      return {...projected,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
+      const backtest=scoreUtcDailyForecasts(samples.daily,source,payer,currency,group.filter(row=>row.forecastEligible));
+      return {...projected,backtest,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
         providerId,metricId,currency,sourceRef,resourceId:'account',coverage:'account',
         method:'utc_daily_reported_cost_run_rate',observedThrough:isoDate(last.chargeEnd),lastObservedAt};
     });
-  return {coverage:{state:'ready',connection,expectedThrough,unavailableCurrencies},rows};
+  return {coverage:{...coverage,unavailableCurrencies},rows};
 }
 
 export interface ForecastOptions {

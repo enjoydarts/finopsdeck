@@ -170,7 +170,7 @@ const forecastRowFields = {
   observedDays: { ...integers(0, 31), description: 'Distinct comparable reporting days with a recorded reading.' },
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub and Vercel compare predictions saved before the day closed with the latest verified signed daily amounts for the same payer.' },
+    description: 'Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI and Vercel compare predictions saved before the target day closed with the latest verified signed amount for the same billing scope.' },
   reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
     description: 'OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
@@ -221,6 +221,10 @@ const githubForecastFields = {
 const githubForecastCoverage=object({
   ...githubForecastFields,lastMonthBacktests:utcBacktestField(1)
 },Object.keys(githubForecastFields));
+const delayedForecastCoverage = maturity => {
+  const schema=reportedForecastCoverage(maturity);
+  return object({...schema.properties,lastMonthBacktests:utcBacktestField(256)},schema.required);
+};
 const openrouterForecastCoverage = object({
   ...reportedForecastCoverage('The expected range includes every completed UTC date from the first of the month through yesterday.').properties,
   unavailableCurrencies: { ...array(literal('USD')), maxItems: 1 },
@@ -685,8 +689,8 @@ const schema = {
   VercelForecastPeriod: vercelForecastPeriod,
   VercelMonthEndBacktest: vercelMonthEndBacktest,
   VercelForecastCoverage: vercelForecastCoverage,
-  OciForecastCoverage: reportedForecastCoverage('A day matures 48 hours after it ends.'),
-  OpenAIForecastCoverage: reportedForecastCoverage('A day matures 24 hours after it ends.'),
+  OciForecastCoverage: delayedForecastCoverage('A day matures 48 hours after it ends.'),
+  OpenAIForecastCoverage: delayedForecastCoverage('A day matures 24 hours after it ends.'),
   OpenRouterForecastCoverage: openrouterForecastCoverage,
   CloudflareForecastCoverage: cloudflareForecastCoverage,
   GitHubForecastCoverage:githubForecastCoverage,

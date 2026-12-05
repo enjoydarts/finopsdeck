@@ -6,10 +6,16 @@
 
   let { locale, provider, backtests = [] }: {
     locale: Locale;
-    provider: 'cloudflare' | 'github';
+    provider: 'cloudflare' | 'github' | 'oci' | 'openai';
     backtests?: UtcMonthEndBacktest[];
   } = $props();
 
+  const actualLabels = {
+    cloudflare: 'forecast.utcMonthAccuracyCloudflareActual',
+    github: 'forecast.utcMonthAccuracyGithubActual',
+    oci: 'metric.actual',
+    openai: 'metric.actual'
+  } as const;
   const headingId = $props.id();
   const dayMilliseconds = 86_400_000;
   let firstBacktest = $derived(backtests[0]);
@@ -41,7 +47,7 @@
           <dd data-utc-month-backtest-forecast={backtest.forecast.amount}>{amount(backtest.forecast)}</dd>
         </div>
         <div>
-          <dt>{t(locale, provider === 'cloudflare' ? 'forecast.utcMonthAccuracyCloudflareActual' : 'forecast.utcMonthAccuracyGithubActual')}</dt>
+          <dt>{t(locale, actualLabels[provider])}</dt>
           <dd data-utc-month-backtest-actual={backtest.actual.amount}>{amount(backtest.actual)}</dd>
         </div>
         <div>

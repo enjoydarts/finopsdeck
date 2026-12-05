@@ -11,6 +11,36 @@ const utcDays=(count:number,amount='2')=>Array.from({length:count},(_,i)=>({
   date:'2028-02-'+String(i+1).padStart(2,'0'),amount,currency:'USD'
 }));
 
+test('lag-aware UTC samples first issue after three mature days and keep the open target date',()=>{
+  for (const [source,date] of [['openai_organization_cost','2028-02-05'],['oci_cost_analysis','2028-02-06']] as const) {
+    const now=new Date(date+'T00:00:00.000Z');
+    assert.equal(makeUtcForecastSample(new Date(now.getTime()-1),source,payer,'USD',utcDays(3)),null);
+    const sample=makeUtcForecastSample(now,source,payer,'USD',utcDays(3));
+    assert.deepEqual(sample,{date,source,billingAccountKey:payer,currency:'USD',observedDays:3,dailyAmount:'2',monthEndAmount:'58'});
+  }
+});
+
+test('the UTC storage migration preserves issued forecasts, cascades and retention',()=>{
+  using sql=new DatabaseSync(':memory:',{enableForeignKeyConstraints:true});
+  sql.exec("CREATE TABLE connections(id TEXT PRIMARY KEY); INSERT INTO connections VALUES('gh'),('cf')");
+  const directory=new URL('../../../packages/db/migrations/',import.meta.url);
+  sql.exec(readFileSync(new URL('0122_utc_forecast_samples.sql',directory),'utf8'));
+  const insert=sql.prepare(`INSERT INTO utc_forecast_samples VALUES (?,?,?, ?, ?, ?, 3, ?, ?, 1)`);
+  insert.run('gh','2028-02-04','USD',source,payer,'2028-02-04T10:00:00.000Z','-2','-58');
+  insert.run('cf','2028-02-04','EUR','cloudflare_metered',payer,'2028-02-04T10:00:00.000Z','0','0');
+  const before=sql.prepare('SELECT * FROM utc_forecast_samples ORDER BY connection_id').all();
+  sql.exec(readFileSync(new URL('0123_mature_utc_forecast_samples.sql',directory),'utf8'));
+  const legacy=sql.prepare('SELECT * FROM utc_forecast_samples ORDER BY connection_id').all();
+  assert.deepEqual(legacy.map(({training_observed_at,...row})=>{assert.equal(training_observed_at,null);return {...row};}),
+    before.map(row=>({...row})));
+  sql.prepare(`INSERT INTO utc_forecast_samples
+    (connection_id,forecast_date,currency,source,billing_account_key,captured_at,observed_days,daily_amount,month_end_amount,training_observed_at)
+    VALUES ('gh','2028-04-05','USD','openai_organization_cost',?,'2028-04-05T10:00:00.000Z',3,'1','30','2028-04-05T08:00:00.000Z')`).run(payer);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM utc_forecast_samples WHERE connection_id='gh'").get()?.n,1);
+  sql.exec("DELETE FROM connections WHERE id='gh'");
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM utc_forecast_samples WHERE connection_id='gh'").get()?.n,0);
+});
+
 test('UTC captures use all earlier dates and retain signed exact decimal predictions on leap months',()=>{
   const clock=new Date('2028-02-04T23:59:59.000Z');
   const readings=utcDays(3,'-0.125000000000000001');
@@ -44,6 +74,8 @@ test('UTC scores compare frozen predictions with verified same-payer signed actu
   assert.deepEqual(month?.actual,{amount:'55.499999999999999999',currency:'USD'});
   assert.deepEqual(month?.absoluteError,{amount:'2.500000000000000001',currency:'USD'});
   assert.equal(scoreUtcMonthEndForecast(sample,source,payer,days.slice(1)),null);
+  assert.equal(scoreUtcMonthEndForecast(sample,source,payer,[...days.slice(1),
+    {date:'2028-02-30',amount:'72.5',currency:'USD'}]),null);
   assert.equal(scoreUtcMonthEndForecast(sample,'github_organization_metered',payer,days),null);
   assert.equal(scoreUtcMonthEndForecast({...sample,date:'2028-02-24'},source,payer,days),null);
 });
@@ -52,6 +84,7 @@ test('UTC writes enforce generation, atomic proof, first capture and open-day cl
   using sql=new DatabaseSync(':memory:');
   sql.exec("CREATE TABLE connections(id TEXT PRIMARY KEY,provider_id TEXT,generation INTEGER,status TEXT); INSERT INTO connections VALUES('c','github',1,'connected')");
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0122_utc_forecast_samples.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0123_mature_utc_forecast_samples.sql',import.meta.url),'utf8'));
   const db={prepare(query:string){return {bind(...args:SQLInputValue[]){const statement=sql.prepare(query);return {
     all:()=>({results:statement.all(...args)}),run:()=>statement.run(...args)
   };}};}} as unknown as D1Database;

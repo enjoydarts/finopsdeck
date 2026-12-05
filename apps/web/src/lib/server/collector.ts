@@ -21,6 +21,8 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
+import { captureOpenAIForecast } from './openai-forecast-samples.ts';
+import { captureOciForecast } from './oci-forecast-samples.ts';
 import { loadOpenAICostIncidentAssessment, openAICostAnomalyPendingWrites } from './openai-cost-anomaly-tracking.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { runOpenRouterCatalogMonitor } from './openrouter-catalog-prices.ts';
@@ -1016,6 +1018,15 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
   const committed = await DB.batch(writes);
+  if (committed.at(-1)?.meta.changes && (target.providerId==='openai' || target.providerId==='oci')) {
+    const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
+    if (target.providerId==='openai' && page.completedDailyCostWindow) {
+      await captureOpenAIForecast(DB,job,page,records,captureClock).catch(()=>console.warn('openai_forecast_capture_failed'));
+    }
+    if (target.providerId==='oci' && records.length) {
+      await captureOciForecast(DB,job,records,captureClock).catch(()=>console.warn('oci_forecast_capture_failed'));
+    }
+  }
   if (target.providerId === 'github' && !target.cursor && !page.nextCursor && page.completedDailyCostWindow?.accountReceipt &&
     committed.at(-1)?.meta.changes) {
     await captureGitHubForecast(DB,job,page,records,snapshotClock===collectionClock ? undefined : snapshotClock)

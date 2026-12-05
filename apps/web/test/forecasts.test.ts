@@ -6,6 +6,7 @@ import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRe
 import { loadCurrentForecasts } from '../src/lib/server/forecasts.ts';
 import { captureCloudflareForecast } from '../src/lib/server/cloudflare-forecast-samples.ts';
 import { loadCloudflareCostForecast } from '../src/lib/server/cloudflare-cost-forecast.ts';
+import { openAIForecastScopeKey } from '../src/lib/server/openai-forecast-samples.ts';
 
 function database() {
   const db = new DatabaseSync(':memory:');
@@ -415,6 +416,40 @@ test('OCI forecasts native-currency reported amounts at the 48-hour UTC boundary
     row.sourceRef === ociCostAnalysisRef));
 });
 
+test('OCI late complete reports cannot create a historical daily forecast', async ()=>{
+  using db = database();
+  ociConnection(db);
+  for (const [day,amount] of [[1,'1'],[2,'2'],[3,'3'],[4,'8']] as const) ociDay(db,day,'USD',amount);
+  const report=await load(db,'2024-02-07T01:00:00.000Z');
+  assert.deepEqual(report.rows[0]?.forecast,{amount:'101.5',currency:'USD'});
+  assert.equal(report.rows[0]?.backtest,null);
+});
+
+test('mature forecast scoring waits for the issued target and rejects a changed OpenAI generation',async()=>{
+  using db=database();
+  ociConnection(db);
+  openaiConnection(db);
+  const payer='e'.repeat(64);
+  const key=(metric:string,date:string)=>JSON.stringify([metric,'account','USD',date+'T00:00:00.000Z',
+    new Date(Date.parse(date)+86_400_000).toISOString()]);
+  const save=db.prepare(`INSERT INTO utc_forecast_samples(connection_id,forecast_date,currency,source,billing_account_key,
+    captured_at,observed_days,daily_amount,month_end_amount,training_observed_at)
+    VALUES (?,?,'USD',?,?,?,3,'1.25','36.25',?)`);
+  save.run('oci-one','2024-02-06','oci_cost_analysis',payer,'2024-02-06T12:00:00.000Z',null);
+  save.run('openai-one','2024-02-05','openai_organization_cost',await openAIForecastScopeKey('openai-one',0),
+    '2024-02-05T12:00:00.000Z','2024-02-05T11:00:00.000Z');
+  ociDay(db,6,'USD','-1.25',{account:payer,key:key('oci.daily_cost','2024-02-06')});
+  openaiDay(db,5,'0',{key:key('openai.daily_cost','2024-02-05')});
+  const score=async (provider:string,now:string)=>(await load(db,now)).rows.find(row=>row.providerId===provider)?.backtest ?? null;
+  assert.equal(await score('openai','2024-02-06T23:59:59.999Z'),null);
+  assert.equal(await score('oci','2024-02-08T23:59:59.999Z'),null);
+  assert.deepEqual(await score('openai','2024-02-07T00:00:00.000Z'),{scoredDays:1,meanAbsoluteError:{amount:'1.25',currency:'USD'}});
+  assert.deepEqual(await score('oci','2024-02-09T00:00:00.000Z'),{scoredDays:1,meanAbsoluteError:{amount:'2.5',currency:'USD'}});
+  db.exec("UPDATE connections SET generation=generation+1 WHERE provider_id='openai'");
+  assert.equal(await score('openai','2024-02-09T00:00:00.000Z'),null);
+  assert.deepEqual(await score('oci','2024-02-09T00:00:00.000Z'),{scoredDays:1,meanAbsoluteError:{amount:'2.5',currency:'USD'}});
+});
+
 test('OCI preserves missing trailing days instead of shortening the projected baseline', async () => {
   using db = database();
   ociConnection(db);
@@ -531,7 +566,7 @@ test('OpenAI requires a mature receipt and leaves a trailing omission or replace
   openaiDay(db,4,'0');
   const [ready] = (await load(db,now)).rows;
   assert.deepEqual(ready?.forecast,{amount:'43.5',currency:'USD'});
-  assert.deepEqual(ready?.backtest,{scoredDays:1,meanAbsoluteError:{amount:'2',currency:'USD'}});
+  assert.equal(ready?.backtest,null,'post-outcome receipts cannot create an earlier prediction');
   db.exec("INSERT INTO openai_daily_cost_absences VALUES ('openai-one','2024-02-04','2024-02-06T01:00:00.000Z')");
   assert.equal((await load(db,now)).rows[0]?.forecast,null);
   openaiDay(db,4,'2',{receiptDay:6,hour:'02',currency:'EUR'});

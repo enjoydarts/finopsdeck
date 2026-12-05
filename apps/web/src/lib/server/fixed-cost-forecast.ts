@@ -2,7 +2,7 @@ import { contractAmounts, contractRenewals } from '../../../../../packages/prici
 import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
-import { loadCurrentForecasts, type ForecastOptions, type ReportedForecastCoverage, type UtcReportedForecastCoverage } from './forecasts.ts';
+import { loadCurrentForecasts, type ForecastOptions, type UtcReportedForecastCoverage } from './forecasts.ts';
 import type { CloudflareForecastCoverage } from './cloudflare-cost-forecast.ts';
 
 export const fixedCostStates = ['scheduled','billed','review','unknown_tax','payer_missing'] as const;
@@ -54,8 +54,8 @@ export interface DashboardForecastReport {
   rows: DashboardForecastRow[];
   truncated: boolean;
   more: boolean;
-  ociCoverage: ReportedForecastCoverage;
-  openaiCoverage: ReportedForecastCoverage;
+  ociCoverage: UtcReportedForecastCoverage;
+  openaiCoverage: UtcReportedForecastCoverage;
   githubCoverage: UtcReportedForecastCoverage;
   cloudflareCoverage: CloudflareForecastCoverage;
   moonshotCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['moonshotCoverage'];
