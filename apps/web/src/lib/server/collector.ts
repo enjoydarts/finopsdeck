@@ -20,6 +20,8 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
+import { captureAimlapiForecast } from './aimlapi-cost-forecast.ts';
+import { aimlapiModelCostDayWrites } from './aimlapi-model-cost-days.ts';
 import { aimlapiWalletForecastWrites } from './aimlapi-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { captureAnthropicForecast } from './anthropic-forecast-samples.ts';
@@ -516,7 +518,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
       (!['dnsimple','tavily'].includes(target.providerId) || !page.sources!.some(source => source.status !== 'unavailable'));
     error = planRestricted ? 'plan_required' : page.error ?? null;
-    if (planRestricted || target.providerId === 'openai' && (error === 'billing_limit' || error === 'unauthorized')) status = 'failed';
+    const invalidAimlapiDay = target.providerId==='aimlapi' && page.aimlapiModelCostDay?.status==='invalid' &&
+      page.sources?.every(source=>source.status==='unavailable');
+    if (planRestricted || invalidAimlapiDay ||
+      target.providerId === 'openai' && (error === 'billing_limit' || error === 'unauthorized')) status = 'failed';
     retryAt = page.retryAt;
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
@@ -555,6 +560,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
+    ...(target.providerId === 'aimlapi' && !history.afterResource
+      ? await aimlapiModelCostDayWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
     ...(target.providerId === 'github' ? await githubPersonalCoverageWrites(DB,job,page,records) : []),
     ...(target.providerId === 'github' ? await githubOrganizationCoverageWrites(DB,job,page,records) : []),
     ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
@@ -857,7 +864,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
-    ...(target.providerId==='aimlapi' && !target.cursor ? await aimlapiWalletForecastWrites(DB,job,page,records) : []),
+    ...(target.providerId==='aimlapi' && !target.cursor ? [
+      ...await aimlapiWalletForecastWrites(DB,job,page,records),
+      ...await aimlapiModelCostDayWrites(DB,job,page,records)
+    ] : []),
     ...(openai ? [
       ...openaiCostAbsenceWrites(DB,job,page,records,job.observedAt),
       ...openAICostAnomalyPendingWrites(DB,job,page,records,job.observedAt)
@@ -911,6 +921,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       WHERE excluded.seen_at >= collection_resources.seen_at
     `).bind(job.observedAt, encoded, ...lease));
   }
+  const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
+  const aimlapiCapture = target.providerId==='aimlapi' && !target.cursor &&
+    page.aimlapiModelCostDay?.status==='complete' && page.aimlapiWalletEvidence?.debitObservedAt!==undefined;
   const completed = page.completedResourcePrefixes ?? [];
   if (completed.length) writes.push(...completedInventoryWrites(DB,job,scanStartedAt,completed));
   const fullResourceList = resourceCollection && !resourceCollection.inventoryPrefixes && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix) &&
@@ -956,7 +969,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       openai && (points.length || historicalObservations.length) ? job.observedAt : null,job.observedAt,
       historyInventory ? job.observedAt : null,retry.notBefore,retry.count,...lease));
     const results = await DB.batch(writes);
-    if (results.at(-1)?.meta.changes && !retry.notBefore) await enqueueConnection(env,job.connectionId);
+    if (results.at(-1)?.meta.changes && !retry.notBefore) {
+      if (aimlapiCapture && nextCursor) {
+        await captureAimlapiForecast(DB,job,captureClock).catch(()=>console.warn('aimlapi_forecast_capture_failed'));
+      }
+      await enqueueConnection(env,job.connectionId);
+    }
     return;
   }
 
@@ -1024,7 +1042,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   );
   const committed = await DB.batch(writes);
   if (committed.at(-1)?.meta.changes) {
-    const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
+    if (aimlapiCapture) {
+      await captureAimlapiForecast(DB,job,captureClock).catch(()=>console.warn('aimlapi_forecast_capture_failed'));
+    }
     if (target.providerId==='anthropic' && !target.cursor && !page.nextCursor && records.length) {
       await captureAnthropicForecast(DB,job,page,records,captureClock).catch(()=>console.warn('anthropic_forecast_capture_failed'));
     }

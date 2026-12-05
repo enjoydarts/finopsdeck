@@ -38,11 +38,11 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
  const http=(path:string,options:Options={})=>createProviderHttp(manifest,{path,auth:'aimlapi-report-read',...options},credentials,fetcher,undefined,now)
  const clock=()=>receivedAt?instant(receivedAt(),true):now
  const tasks:Promise<Read>[]=[],resources:NonNullable<CollectionPage['resources']>[number][]=[]
- let nextCursor:string|undefined,completedInventory=false,walletAccountId:string|undefined
+ let nextCursor:string|undefined,completedInventory=false,billingAccountId:string|undefined
  const add=(source:string,task:()=>Promise<RawMetric[]>,keys?:readonly string[],refresh?:ResourceMetricRefresh[])=>{
   tasks.push((async():Promise<Read>=>{
    try{return {source,points:await task(),at:clock(),keys,refresh}}
-   catch(cause){return {source,points:[],at:now,error:failure(cause)}}
+   catch(cause){return {source,points:[],at:source===sources.cost&&billingAccountId?clock():now,error:failure(cause)}}
   })())
  }
  const prefix=credentials.apiKey!.slice(0,8),primary=await keyId(prefix)
@@ -57,11 +57,7 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
   const info=http('/v2/billing/detail').get().then(detail)
   if(!history){
    add(sources.wallet,async()=>{
-    try{
-     const detailed=await info
-     walletAccountId=detailed.id
-     return detailed.balance
-    }
+    try{return (await info).balance}
     catch{return wallet(await http('/v2/billing').get())}
    },['wallet_balance'])
    add(sources.settings,async()=>settings((await info).settings),settingsKeys)
@@ -69,6 +65,7 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
   }
   add(sources.cost,async()=>{
    const {id}=await info
+   billingAccountId=id
    return ledger(http('/v2/billing/transactions',{aimlapiDate:day,aimlapiLedger:'model-charges'}),day,'model-charges',id)
   },chargeKeys)
   add(sources.movements,()=>ledger(http('/v2/billing/transactions',{aimlapiDate:day,aimlapiLedger:'movements'}),day,'movements'),movementKeys)
@@ -106,6 +103,7 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
     read(charges.points,'daily_model_charge_credits')!==read(modelCharges,'daily_wallet_movement_credits')||
     read(charges.points,'daily_model_charges')!==read(modelCharges,'daily_wallet_movements')){
    charges.error=new ProviderError('invalid_response')
+   if(movements.at>charges.at)charges.at=movements.at
    charges.points=[]
   }
  }
@@ -119,11 +117,20 @@ export async function collectAimlapiPage(manifest:Manifest,credentials:Record<st
   if(!statuses.has(r.source)||status.status==='unavailable'||statuses.get(r.source)?.status==='no_data')statuses.set(r.source,status)
  }
  const reported=[...statuses.values()]
- if(error&&results.every(r=>r.error))throw new ProviderError(error.code,retryAt,error.httpStatus,reported)
  const ok=results.filter(r=>!r.error)
  const points=ok.flatMap(r=>r.points.length?observations({manifest,resourceId:'account',asOf:r.at},r.points):[])
- const evidence=walletEvidence(walletAccountId,day,points)
+ const evidence=walletEvidence(billingAccountId,day,points)
+ let dayReceipt:CollectionPage['aimlapiModelCostDay']
+ if(!manifest.synthetic&&billingAccountId&&charges&&charges.at.slice(0,10)>day){
+  const debit=points.find(p=>p.metricId==='aimlapi.daily_reported_model_cost'&&p.costEvidence?.billingAccountId===billingAccountId&&
+   p.reportedDate===day&&p.observedAt===charges.at)
+  if(debit||charges.error?.code==='invalid_response')dayReceipt={
+   billingAccountId,postingDate:day,observedAt:charges.at,status:debit?'complete':'invalid'
+  }
+ }
+ if(error&&!dayReceipt&&results.every(r=>r.error))throw new ProviderError(error.code,retryAt,error.httpStatus,reported)
  return {sources:reported,observations:points,...(evidence?{aimlapiWalletEvidence:evidence}:{}),
+  ...(dayReceipt?{aimlapiModelCostDay:dayReceipt}:{}),
   ...(!history?{refreshMetricIds:ok.flatMap(r=>full(r.keys??[])),refreshResourceMetrics:ok.flatMap(r=>r.refresh??[])}:{}),
   ...(resources.length?{resources}:{}),...(completedInventory?{completedResourcePrefixes:['key/']}:{}),
   ...(error?{error:error.code}:{}),...(retryAt?{retryAt}:{}),...(nextCursor?{nextCursor}:{})}

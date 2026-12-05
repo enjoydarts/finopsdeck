@@ -62,6 +62,7 @@ export interface DashboardForecastReport {
   moonshotCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['moonshotCoverage'];
   openrouterCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['openrouterCoverage'];
   vercelCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['vercelCoverage'];
+  aimlapiCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['aimlapiCoverage'];
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -170,8 +171,8 @@ function dashboardForecastRows(rows: CurrentForecastRow[]) {
 }
 
 export async function loadDashboardForecast(db: D1Database,
-  { now, vercelConnectionId }: { now: Date; vercelConnectionId?: string | null }): Promise<DashboardForecastReport> {
-  const [variable, fixed] = await Promise.all([loadCurrentForecasts(db, { now, vercelConnectionId }), loadFixedCostForecast(db, now)]);
+  options: Pick<ForecastOptions, 'vercelConnectionId' | 'aimlapiConnectionId'> & { now: Date }): Promise<DashboardForecastReport> {
+  const [variable, fixed] = await Promise.all([loadCurrentForecasts(db, options), loadFixedCostForecast(db, options.now)]);
   const rows = dashboardForecastRows(variable.rows).map(row => ({
     connectionId: row.connectionId, connectionLabel: row.connectionLabel, providerId: row.providerId,
     currency: row.currency, method:row.method, sourceRef:row.sourceRef, forecast: row.forecast,
@@ -185,7 +186,7 @@ export async function loadDashboardForecast(db: D1Database,
     anthropicCoverage:variable.anthropicCoverage,ociCoverage:variable.ociCoverage,
     openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
     moonshotCoverage: variable.moonshotCoverage,githubCoverage: variable.githubCoverage,
-    openrouterCoverage: variable.openrouterCoverage,vercelCoverage: variable.vercelCoverage,
+    openrouterCoverage: variable.openrouterCoverage,vercelCoverage: variable.vercelCoverage,aimlapiCoverage: variable.aimlapiCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

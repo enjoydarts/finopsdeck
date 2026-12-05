@@ -1,6 +1,7 @@
 import { forecastCost, type Forecast } from '../../../../../packages/pricing/src/index.ts';
 import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadDailyCostEvidence, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadAimlapiCostForecast, type AimlapiForecastCoverage } from './aimlapi-cost-forecast.ts';
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
@@ -26,6 +27,8 @@ interface DailyCost extends Series {
   observedAt: string;
   amount: string | null;
 }
+
+type VariableScanRow = (DailyCost & { aimlapiScope: 0 }) | { aimlapiScope: 1 };
 
 export type Projection = Series & Omit<Forecast, 'reason'> & {
   reason: Forecast['reason'] | 'stale_history' | 'adjustments_present';
@@ -162,7 +165,7 @@ async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,t
 }
 
 export interface ForecastOptions {
-  now?: Date; connectionId?: string; anthropicConnectionId?: string|null; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
+  now?: Date; connectionId?: string; aimlapiConnectionId?: string|null; anthropicConnectionId?: string|null; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
   moonshotConnectionId?: string|null; githubConnectionId?: string|null; openrouterConnectionId?: string|null; vercelConnectionId?: string|null;
 }
 
@@ -173,6 +176,10 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
   const periodStart = today.slice(0, 7) + '-01';
   const periodEnd = isoDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)));
   const midnight = (date: string) => date + 'T00:00:00.000Z';
+  const aimlapiConnectionId=connectionId ?? options.aimlapiConnectionId;
+  const aimlapiScope = aimlapiConnectionId === null ? '0' : `EXISTS (
+    SELECT 1 FROM connections WHERE provider_id='aimlapi' AND status<>'paused' ${aimlapiConnectionId === undefined ? '' : 'AND id=?'}
+  )`;
   const usageConnectionId=connectionId ?? options.anthropicConnectionId;
   const connectionFilter=usageConnectionId ? 'AND c.id = ?' : usageConnectionId===null ? 'AND 0' : '';
   // Rank the full provider revision stream before checking its provenance.
@@ -197,17 +204,23 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
         AND m.observed_at BETWEEN ? AND ? AND m.charge_period_start >= ? AND m.charge_period_end <= ?
         AND m.charge_period_end <= m.observed_at AND substr(m.charge_period_start, 11) = 'T00:00:00.000Z'
         AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ', m.charge_period_start, '+1 day') ${connectionFilter}
+    ), usage_rows AS (
+      SELECT connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt,
+        CASE WHEN COUNT(*) = 1 THEN MAX(amount) END AS amount
+      FROM ranked WHERE revision = 1
+      GROUP BY connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt
+      ORDER BY connectionId, metricId, currency, periodStart LIMIT ?
     )
-    SELECT connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt,
-      CASE WHEN COUNT(*) = 1 THEN MAX(amount) END AS amount
-    FROM ranked WHERE revision = 1
-    GROUP BY connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt
-    ORDER BY connectionId, metricId, currency, periodStart LIMIT ?`)
+    SELECT 0 AS aimlapiScope, usage_rows.* FROM usage_rows
+    UNION ALL
+    SELECT 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL WHERE ${aimlapiScope}
+    ORDER BY aimlapiScope, connectionId, metricId, currency, periodStart`)
     .bind(JSON.stringify(utcDailyVariableCostSources), midnight(periodStart), now.toISOString(),
-      midnight(periodStart), midnight(today), ...(usageConnectionId ? [usageConnectionId] : []), sampleLimit + 1)
-    .all<DailyCost>();
+      midnight(periodStart), midnight(today), ...(usageConnectionId ? [usageConnectionId] : []), sampleLimit + 1,
+      ...(typeof aimlapiConnectionId === 'string' ? [aimlapiConnectionId] : []))
+    .all<VariableScanRow>();
 
-  const [result,anthropic,oci,openai,cloudflare,moonshot,github,openrouter,vercel] = await Promise.all([
+  const [result,anthropic,oci,openai,cloudflare,moonshot,github,openrouter,vercel,aimlapi] = await Promise.all([
     usage,
     loadAnthropicAccuracy(db,now,periodStart,today,usageConnectionId),
     loadReportedForecast(db,'oci',now,periodStart,periodEnd,connectionId ?? options.ociConnectionId),
@@ -221,15 +234,23 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
         return {coverage:{state:'unavailable',connection:null,expectedThrough:null,
           unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},rows:[]};
       }),
-    loadVercelCostForecast(db,now,connectionId ?? options.vercelConnectionId)
+    loadVercelCostForecast(db,now,connectionId ?? options.vercelConnectionId),
+    // Fold presence into the existing scan, including when the usage series is empty.
+    Promise.resolve(usage).then(({results}) => loadAimlapiCostForecast(db,now,periodStart,periodEnd,
+      results.at(-1)?.aimlapiScope === 1 ? aimlapiConnectionId : null)
+      .catch((): {coverage:AimlapiForecastCoverage;rows:Projection[]} => {
+        console.warn('AI/ML API month-end forecast evidence unavailable');
+        return {coverage:{state:'unavailable',connection:null,expectedThrough:null,unavailableCurrencies:[],missingDates:[]},rows:[]};
+      }))
   ]);
   const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
     anthropicCoverage:anthropic.coverage,ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,
     moonshotCoverage:moonshot.coverage,githubCoverage:github.coverage,openrouterCoverage:openrouter.coverage,
-    vercelCoverage:vercel.coverage};
-  const groups = Map.groupBy(result.results, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
-  const reportedRows = [...oci.rows,...openai.rows,...cloudflare.rows,...moonshot.rows,...github.rows,...openrouter.rows,...vercel.rows];
-  if (groups.size + reportedRows.length > seriesLimit || result.results.length > sampleLimit) {
+    vercelCoverage:vercel.coverage,aimlapiCoverage:aimlapi.coverage};
+  const usageRows = result.results.filter(row => row.aimlapiScope === 0);
+  const groups = Map.groupBy(usageRows, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
+  const reportedRows = [...oci.rows,...openai.rows,...cloudflare.rows,...moonshot.rows,...github.rows,...openrouter.rows,...vercel.rows,...aimlapi.rows];
+  if (groups.size + reportedRows.length > seriesLimit || usageRows.length > sampleLimit) {
     return { ...report, truncated: true };
   }
 

@@ -8,11 +8,12 @@
 
   let { locale, provider, backtests = [] }: {
     locale: Locale;
-    provider: 'anthropic' | 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
+    provider: 'aimlapi' | 'anthropic' | 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
     backtests?: readonly Backtest[];
   } = $props();
 
   const actualLabels = {
+    aimlapi: 'forecast.aimlapiMonthAccuracyActual',
     anthropic: 'metric.actual',
     cloudflare: 'forecast.utcMonthAccuracyCloudflareActual',
     github: 'forecast.utcMonthAccuracyGithubActual',
@@ -42,7 +43,7 @@
       – <time datetime={end}>{formatCalendarDate(locale, end)}</time> · {reportingPeriod.timeZone}
     </p>
     <p class="dates">
-      {t(locale, 'forecast.utcMonthAccuracyCutoff')} ·
+      {t(locale, provider === 'aimlapi' ? 'forecast.aimlapiMonthAccuracyCutoff' : 'forecast.utcMonthAccuracyCutoff')} ·
       <time datetime={forecastDate}>{formatCalendarDate(locale, forecastDate)}</time>
     </p>
     {#each backtests as backtest (backtest.forecast.currency)}

@@ -140,6 +140,13 @@ export interface CloudflareWorkersAllowanceForecastEvidence {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Internal receipt for a scoped, closed UTC day of posted AI/ML API model charges. */
+  readonly aimlapiModelCostDay?: {
+    readonly billingAccountId: string
+    readonly postingDate: string
+    readonly observedAt: string
+    readonly status: 'complete' | 'invalid'
+  }
   /** Account and receipts from an initial AI/ML API detailed-wallet snapshot and its requested closed UTC posting day. */
   readonly aimlapiWalletEvidence?: {
     readonly billingAccountId: string

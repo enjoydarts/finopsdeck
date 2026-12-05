@@ -108,6 +108,7 @@ test('shows original-currency manual renewals even when the month has no eligibl
     ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     githubCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
+    aimlapiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],missingDates:[]},
     openrouterCoverage: {state:'no_connection',connection:null,expectedThrough:null,
       unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},
     vercelCoverage: {state:'no_connection',connection:null,expectedThrough:null,

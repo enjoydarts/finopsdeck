@@ -30,6 +30,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const attentionExpanded = url.searchParams.get('attention') === 'all';
   const breakdownRequested = url.searchParams.get('breakdown') === 'all';
   const vercelForecastScope = readForecastScope(url.searchParams,'vercelForecastConnection');
+  const aimlapiForecastScope = readForecastScope(url.searchParams,'aimlapiForecastConnection');
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
   const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts] = await Promise.all([
     dashboard(DB,{
@@ -39,7 +40,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       alerts:shows('trendAndSources'),resourceCounts:shows('connectionHealth')
     }),
     shows('monthOutlook') ? loadDashboardForecast(DB,{
-      now,vercelConnectionId:vercelForecastScope.invalid ? null : vercelForecastScope.selected
+      now,vercelConnectionId:vercelForecastScope.invalid ? null : vercelForecastScope.selected,
+      aimlapiConnectionId:aimlapiForecastScope.invalid ? null : aimlapiForecastScope.selected
     }).catch(() => {
       console.warn('dashboard_forecast_unavailable');
       return null;
@@ -79,7 +81,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyOutlook
   ]);
   return {
-    ...data, monthEndForecast, vercelForecastScope, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
+    ...data, monthEndForecast, vercelForecastScope, aimlapiForecastScope, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),

@@ -3,6 +3,7 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
+  import AimlapiForecastCoverage from './AimlapiForecastCoverage.svelte';
   import MonthForecastAccuracy from './MonthForecastAccuracy.svelte';
   import VercelForecastCoverage from './VercelForecastCoverage.svelte';
 
@@ -14,7 +15,7 @@
   };
 
   let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, anthropicScope, cloudflareScope,
-    moonshotScope, githubScope, openrouterScope, vercelScope }: {
+    moonshotScope, githubScope, openrouterScope, vercelScope, aimlapiScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -28,6 +29,7 @@
     githubScope: ScopePicker;
     openrouterScope: ScopePicker & { historyHref: string | null };
     vercelScope: ScopePicker;
+    aimlapiScope: ScopePicker & { historyHref: string | null };
   } = $props();
 
   const reasonKeys = {
@@ -97,9 +99,10 @@
   let githubCoverage = $derived(report.githubCoverage);
   let openrouterCoverage = $derived(report.openrouterCoverage);
   let vercelCoverage = $derived(report.vercelCoverage);
+  let aimlapiCoverage = $derived(report.aimlapiCoverage);
   let hasLocalCoverage = $derived(moonshotCoverage.state !== 'no_connection' || vercelCoverage.state !== 'no_connection');
   let showUtcPeriod = $derived(!hasLocalCoverage ||
-    [ociCoverage, openaiCoverage, anthropicCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage]
+    [ociCoverage, openaiCoverage, anthropicCoverage, cloudflareCoverage, githubCoverage, openrouterCoverage, aimlapiCoverage]
       .some(coverage => coverage.state !== 'no_connection') ||
     report.rows.some(row => !row.reportingPeriod));
   let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
@@ -123,15 +126,18 @@
 
 {#snippet scopePicker(
   parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection' | 'moonshotForecastConnection' |
-    'githubForecastConnection' | 'openrouterForecastConnection' | 'vercelForecastConnection' | 'anthropicForecastConnection',
+    'githubForecastConnection' | 'openrouterForecastConnection' | 'vercelForecastConnection' | 'anthropicForecastConnection' |
+    'aimlapiForecastConnection',
   label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection' | 'forecast.moonshotConnection' |
-    'forecast.githubConnection' | 'forecast.openrouterConnection' | 'forecast.vercelConnection' | 'forecast.anthropicConnection',
+    'forecast.githubConnection' | 'forecast.openrouterConnection' | 'forecast.vercelConnection' | 'forecast.anthropicConnection' |
+    'forecast.aimlapiConnection',
   scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     {@const fragment = parameter === 'githubForecastConnection' ? '#github-forecast-scope'
       : parameter === 'openrouterForecastConnection' ? '#openrouter-forecast-scope'
       : parameter === 'anthropicForecastConnection' ? '#anthropic-forecast-scope'
+      : parameter === 'aimlapiForecastConnection' ? '#aimlapi-forecast-scope'
       : parameter === 'vercelForecastConnection' ? '#vercel-forecast-scope' : '#forecast-title'}
     <form method="GET" action={'/costs' + fragment} class="scope-picker">
       {#each scope.params as field (field)}
@@ -161,12 +167,14 @@
   data-openai-forecast-state={openaiCoverage.state} data-anthropic-forecast-state={anthropicCoverage.state}
   data-cloudflare-forecast-state={cloudflareCoverage.state}
   data-moonshot-forecast-state={moonshotCoverage.state} data-github-forecast-state={githubCoverage.state}
-  data-openrouter-forecast-state={openrouterCoverage.state} data-vercel-forecast-state={vercelCoverage.state}>
+  data-openrouter-forecast-state={openrouterCoverage.state} data-vercel-forecast-state={vercelCoverage.state}
+  data-aimlapi-forecast-state={aimlapiCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
     {#if showUtcPeriod}
       <span><time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
-        {#if hasLocalCoverage || [anthropicCoverage, githubCoverage, openrouterCoverage].some(coverage => coverage.state !== 'no_connection')}
+        {#if hasLocalCoverage || [anthropicCoverage, githubCoverage, openrouterCoverage, aimlapiCoverage]
+          .some(coverage => coverage.state !== 'no_connection')}
           · {calendarTimeZone}
         {/if}
       </span>
@@ -433,6 +441,16 @@
         hasRow={report.rows.some(row => row.providerId === 'vercel')} />
     </div>
   {/if}
+  {#if aimlapiCoverage.state !== 'no_connection' || aimlapiScope.selected || aimlapiScope.invalid}
+    <div id="aimlapi-forecast-scope">
+      {@render scopePicker('aimlapiForecastConnection', 'forecast.aimlapiConnection', aimlapiScope)}
+      {#if !report.truncated || aimlapiScope.invalid}
+        <AimlapiForecastCoverage {locale} coverage={aimlapiCoverage} selected={aimlapiScope.selected}
+          invalid={aimlapiScope.invalid} historyHref={aimlapiScope.historyHref}
+          hasRow={report.rows.some(row => row.providerId === 'aimlapi' && row.forecast)} />
+      {/if}
+    </div>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
@@ -448,6 +466,8 @@
         (githubCoverage.state === 'no_connection' && !githubScope.selected && !githubScope.invalid)) &&
       (openrouterCoverage.state === 'ready' ||
         (openrouterCoverage.state === 'no_connection' && !openrouterScope.selected && !openrouterScope.invalid)) &&
+      (aimlapiCoverage.state === 'ready' ||
+        (aimlapiCoverage.state === 'no_connection' && !aimlapiScope.selected && !aimlapiScope.invalid)) &&
       (vercelCoverage.state === 'ready' ||
         (vercelCoverage.state === 'no_connection' && !vercelScope.selected && !vercelScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
@@ -482,7 +502,8 @@
                 {providerText(locale, row.providerId, row.metricId)}
                 <span class="table-secondary">{row.currency} ·
                   {t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate'
-                    : row.providerId === 'openrouter' ? 'forecast.openrouterCreditUsageEstimate' : methodKeys[row.method])}
+                    : row.providerId === 'openrouter' ? 'forecast.openrouterCreditUsageEstimate'
+                    : row.providerId === 'aimlapi' ? 'forecast.aimlapiModelCostEstimate' : methodKeys[row.method])}
                 </span>
                 <span class="table-secondary">
                   <a href={row.sourceRef} aria-label={t(locale, 'common.docs') + ' · ' + providerText(locale, row.providerId, 'name')}>

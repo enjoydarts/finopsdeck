@@ -117,6 +117,7 @@ test('AI/ML API binds optional management reads to the primary roster, hashes pr
  const firstCount=f.calls.length,second=await collectAimlapiPage(manifest,all,now,f.fetcher,undefined,undefined,first.nextCursor)
  assert.equal(f.calls.length-firstCount,7);assert.equal(value(second,'daily_key_spend',childScope)?.value,'0.125000001')
  assert.equal(second.aimlapiWalletEvidence,undefined)
+ assert.equal(second.aimlapiModelCostDay,undefined)
  assert.ok(second.nextCursor);const third=await collectAimlapiPage(manifest,all,now,f.fetcher,undefined,undefined,second.nextCursor)
  assert.equal(third.nextCursor,undefined);assert.equal(new Set(f.prefixes).size,7);assert.equal(f.calls.filter(x=>x==='/v2/billing/detail').length,1)
  await assert.rejects(collectAimlapiPage(manifest,all,now,mock({},names.slice(0,-1)).fetcher,undefined,undefined,first.nextCursor),{code:'unsupported_cursor'})
@@ -171,6 +172,43 @@ test('AI/ML API wallet evidence uses the detailed balance and final charge recei
  assert.equal(debit.observedAt,p.aimlapiWalletEvidence.debitObservedAt)
  assert.equal(debit.costEvidence?.billingAccountId,p.aimlapiWalletEvidence.billingAccountId)
  assert.equal(debit.value,'0')
+ assert.deepEqual(p.aimlapiModelCostDay,{billingAccountId:'475',postingDate:day,observedAt:after,status:'complete'})
+})
+
+test('day receipts identify authenticated regular and historical model postings, including explicit zero',async()=>{
+ const at='2026-12-02T00:00:01.000Z'
+ for(const date of [undefined,day]){
+  const complete=await collectAimlapiPage(manifest,creds,now,mock({charges:page([]),movements:page([])}).fetcher,date,()=>at)
+  assert.deepEqual(complete.aimlapiModelCostDay,{billingAccountId:'475',postingDate:day,observedAt:at,status:'complete'})
+  assert.equal(value(complete,'daily_reported_model_cost')?.observedAt,at)
+  for(const bad of [{detail:{...detail,user_id:'475'}},{charges:new Response(null,{status:429})},
+   {charges:new Response(null,{status:503})},{charges:new Response(null,{status:403})}]){
+   const result=await collectAimlapiPage(manifest,creds,now,mock(bad).fetcher,date,()=>at)
+   assert.equal(result.aimlapiModelCostDay,undefined)
+  }
+ }
+})
+
+test('a scoped malformed or contradicted charge read stamps the invalidation at receipt even when other reports fail',async()=>{
+ const at='2026-12-01T11:25:00.000Z'
+ for(const scenario of [{charges:page([{...entry(),type:'PAYMENT'}]),movements:new Response(null,{status:503}),analytics:new Response(null,{status:429})},
+  {movements:page([])}]){
+  const p=await collectAimlapiPage(manifest,creds,now,mock(scenario).fetcher,day,()=>at)
+  assert.deepEqual(p.aimlapiModelCostDay,{billingAccountId:'475',postingDate:day,observedAt:at,status:'invalid'})
+  assert.equal(value(p,'daily_reported_model_cost'),undefined)
+ }
+ const f=mock({movements:page([])})
+ let received=now
+ const delayedMovements:typeof fetch=async(input,init)=>{
+  const u=new URL(String(input))
+  if(u.pathname==='/v2/billing/transactions'&&!u.searchParams.has('direction')){
+   await new Promise<void>(resolve=>setImmediate(resolve))
+   received=at
+  }
+  return f.fetcher(input,init)
+ }
+ const contradicted=await collectAimlapiPage(manifest,creds,now,delayedMovements,day,()=>received)
+ assert.deepEqual(contradicted.aimlapiModelCostDay,{billingAccountId:'475',postingDate:day,observedAt:at,status:'invalid'})
 })
 
 test('AI/ML API wallet evidence requires numeric detail identity and uses only validated auto top-up settings',async()=>{

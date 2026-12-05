@@ -1070,7 +1070,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current reporting month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, Moonshot organization daily bills, and Vercel FOCUS 1.3 BilledCost. OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. Vercel uses native USD BilledCost from one organization or directly billed team. It requires verified amounts for every closed Pacific day of the month and at least three days. Explicit zeros qualify. Missing dates and negative daily totals withhold the projection. The estimate covers the daily feed, and charges outside that feed can change the final invoice. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, OpenRouter credit consumption, Moonshot organization daily bills, Vercel FOCUS 1.3 BilledCost, and AI/ML API posted model charges. AI/ML API uses complete UTC posting dates for the same confirmed account and USD. Deposits, refunds, key analytics and scheduled fees are separate. AI/ML API, OCI, OpenAI, Cloudflare, GitHub and OpenRouter each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. OpenRouter uses saved account-wide Activity credit consumption in USD for all completed UTC days and excludes invoice totals, credit purchases, and external BYOK charges. A missing matching receipt leaves a gap and a negative amount withholds the projection. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. Vercel uses native USD BilledCost from one organization or directly billed team. It requires verified amounts for every closed Pacific day of the month and at least three days. Explicit zeros qualify. Missing dates and negative daily totals withhold the projection. The estimate covers the daily feed, and charges outside that feed can change the final invoice. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1115,7 +1115,8 @@
                         "moonshotCoverage",
                         "githubCoverage",
                         "openrouterCoverage",
-                        "vercelCoverage"
+                        "vercelCoverage",
+                        "aimlapiCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -1169,6 +1170,9 @@
                         },
                         "vercelCoverage": {
                           "$ref": "#/components/schemas/VercelForecastCoverage"
+                        },
+                        "aimlapiCoverage": {
+                          "$ref": "#/components/schemas/AimlapiForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1619,7 +1623,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope. Vercel requires a single saved connection and verifies its organization or directly billed team charges separately."
+        "description": "Filter by connection UUID. Without a filter, AI/ML API, OCI, OpenAI, Cloudflare and OpenRouter each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope. Vercel requires a single saved connection and verifies its organization or directly billed team charges separately."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -5861,7 +5865,7 @@
                 "type": "null"
               }
             ],
-            "description": "Mean absolute error of one-day forecasts. Anthropic, Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope."
+            "description": "Mean absolute error of one-day forecasts. AI/ML API, Anthropic, Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope."
           },
           "observedThrough": {
             "type": "string",
@@ -6664,6 +6668,89 @@
             },
             "maxItems": 30,
             "description": "Expected UTC dates with a verified negative Activity amount, in ascending order. Any such date withholds the forecast."
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 1,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AimlapiForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies",
+          "missingDates"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. The expected range includes every completed UTC posting date from the first of the month through yesterday. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "const": "USD"
+            },
+            "maxItems": 1
+          },
+          "missingDates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "maxItems": 30,
+            "description": "Expected UTC posting dates without a verified same-payer model charge amount, in ascending order."
           },
           "lastMonthBacktests": {
             "type": "array",
