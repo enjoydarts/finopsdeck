@@ -109,12 +109,12 @@ async function loadAimlapiPanel(db: D1Database, params: URLSearchParams, now: Da
   const account = activeAccounts.find(({id}) => id === report?.connection?.id);
   let historyHref: string | null = null;
   if (canImportHistory && account && report?.state === 'assessed' &&
-    report.series.some(({receiptState,assessment}) => {
-      if (receiptState !== 'comparable' && historyRange(report.date,report.date,'aimlapi',now.getTime())) return true;
+    report.series.some(({receiptState,assessment,modelAnomalies}) => {
+      if ((receiptState !== 'comparable' || modelAnomalies.state === 'unavailable') &&
+        historyRange(report.date,report.date,'aimlapi',now.getTime())) return true;
       if (assessment.reason !== 'insufficient_baseline') return false;
       const lastBaselineDate = shiftForecastDate(assessment.baseline.end,-1);
-      const firstBaselineDate = assessment.baseline.start < earliestDate ? earliestDate : assessment.baseline.start;
-      const importable = historyRange(firstBaselineDate,lastBaselineDate,'aimlapi',now.getTime());
+      const importable = historyRange(assessment.baseline.start,lastBaselineDate,'aimlapi',now.getTime());
       return importable !== null && countForecastDays(importable.first,importable.last) + 1 >= minimumBaselineDays;
     })) {
     const historicalUsage = (await loadConnectionCapabilities(db,account.id))?.historicalUsage;

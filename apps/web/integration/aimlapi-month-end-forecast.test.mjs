@@ -440,7 +440,9 @@ test('AI/ML API reports closed UTC model cost anomalies from one saved account i
     assert.match(await htmlFor(costsPath,1),/data-aimlapi-anomaly-history/);
     const early = await htmlFor(costsPath.replace(date,baseline[1]),1);
     assert.match(early,/data-aimlapi-anomaly-reason="insufficient_baseline"/);
-    assert.doesNotMatch(early,/data-aimlapi-anomaly-history/);
+    const earlyReport=await report({connectionId,date:baseline[1]});
+    assert.deepEqual(earlyReport.series[0].assessment.baseline,{start:'2026-01-04',end:baseline[1],usableDays:1});
+    assert.ok(early.includes(`href="/connections/${connectionId}#history-import-title" data-aimlapi-anomaly-history`));
     await importDay(baseline[6]);
     const recorded = await DB.prepare('SELECT posting_date,amount FROM aimlapi_model_cost_days WHERE connection_id=? ORDER BY posting_date')
       .bind(connectionId).all();
@@ -493,6 +495,88 @@ test('AI/ML API reports closed UTC model cost anomalies from one saved account i
       [['unverified',null,null,'missing_candidate']]);
     assert.match(await htmlFor(costsPath),/data-aimlapi-anomaly-receipt="unverified"/);
     assert.equal(await countReads(),8*4+5);
+  });
+});
+
+test('AI/ML API finds named model anomalies when the confirmed UTC account charge stays flat', {timeout:70_000}, async () => {
+  const now = '2026-03-09T20:30:00.000Z';
+  const date = '2026-03-08';
+  const label = 'Synthetic model anomaly wallet';
+  const baseline = ['2026-03-01','2026-03-02','2026-03-03','2026-03-04','2026-03-05','2026-03-06','2026-03-07'];
+  const chargesByDay = Object.fromEntries(baseline.map(day=>[day,[['fixture/chat',2.25],['fixture/legacy',7.75]]]));
+  chargesByDay[date] = [['fixture/chat',6.5],['fixture/legacy',0.5],['fixture/new',3]];
+  await withAimlapiWorker({label,now,chargesByDay},async ({DB,request,bearer,countReads,importDay,collect,htmlFor}) => {
+    const args = {provider:'aimlapi',connectionId};
+    const report = async (selection = args) => {
+      const rest = await request('/api/v1/cost-anomalies?' + new URLSearchParams(selection),{headers:bearer});
+      assert.equal(rest.status,200);
+      const {data,meta} = await rest.json();
+      assert.equal(meta.asOf,now);
+      const mcp = await request('/mcp',{method:'POST',
+        headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_cost_anomalies',arguments:selection}})});
+      assert.equal(mcp.status,200);
+      const message = await mcp.json();
+      assert.deepEqual(message.result?.structuredContent,{data,asOf:now});
+      assert.doesNotMatch(JSON.stringify([data,meta,message]),sensitive);
+      assert.equal(data.date,date);
+      assert.equal(data.state,'assessed');
+      assert.deepEqual(data.connection,{id:connectionId,label});
+      assert.equal(data.series.length,1);
+      return data.series[0];
+    };
+    const costsPath = '/costs?' + new URLSearchParams({aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:date});
+
+    for (const day of baseline.slice(0,6)) await importDay(day);
+    await collect(now);
+    const short = await report();
+    assert.equal(short.receiptState,'comparable');
+    assert.equal(short.assessment.reason,'insufficient_baseline');
+    assert.equal(short.assessment.baseline.usableDays,6);
+    assert.deepEqual(short.modelAnomalies,{state:'ready',present:3,comparable:0,anomalous:0,findings:[]});
+    assert.equal(await countReads(),6*4+5);
+
+    await importDay(baseline[6]);
+    const full = await report({...args,date});
+    assert.deepEqual([full.observedAt,full.receiptState,full.assessment.kind,full.assessment.currency,
+      full.assessment.observed,full.assessment.expected,full.assessment.delta],
+      [now,'comparable','normal','USD','10','10','0']);
+    assert.deepEqual(full.assessment.baseline,{start:'2026-02-08',end:date,usableDays:7});
+    const {findings,...counts} = full.modelAnomalies;
+    assert.deepEqual(counts,{state:'ready',present:3,comparable:3,anomalous:2});
+    assert.deepEqual(findings.map(({id,label,assessment})=>[
+      id,label,assessment.kind,assessment.reason,assessment.currency,assessment.observed,assessment.expected,assessment.delta
+    ]),[
+      ['model/fixture%2Fchat','fixture/chat','spike','thresholds_exceeded','USD','6.5','2.25','4.25'],
+      ['model/fixture%2Fnew','fixture/new','new_spend','zero_baseline','USD','3','0','3']
+    ]);
+    for (const {assessment} of findings) {
+      assert.deepEqual(assessment.baseline,full.assessment.baseline);
+      assert.deepEqual(assessment.thresholds,full.assessment.thresholds);
+    }
+    const payer = await DB.prepare('SELECT billing_account_key FROM aimlapi_model_cost_days WHERE connection_id=? AND posting_date=?')
+      .bind(connectionId,date).first('billing_account_key');
+    assert.match(payer,/^[0-9a-f]{64}$/);
+    assert.ok(!JSON.stringify(full).includes(payer));
+    const html = await htmlFor(costsPath,1);
+    assert.match(html,/<section\b[^>]*data-aimlapi-model-anomalies="ready"/);
+    assert.match(html,/<tr\b[^>]*data-aimlapi-model-anomaly-finding="model\/fixture%2Fchat"[^>]*>[\s\S]*?fixture\/chat/);
+    assert.match(html,/<tr\b[^>]*data-aimlapi-model-anomaly-finding="model\/fixture%2Fnew"[^>]*>[\s\S]*?fixture\/new/);
+    assert.doesNotMatch(html,/data-aimlapi-model-anomaly-finding="model\/fixture%2Flegacy"/);
+    assert.ok(!html.includes(payer));
+
+    for (const proof of [null,'[["model/fixture%2Fchat","200"]]']) {
+      const change = await DB.prepare('UPDATE aimlapi_model_cost_days SET model_charges=? WHERE connection_id=? AND posting_date=?')
+        .bind(proof,connectionId,date).run();
+      assert.equal(change.meta.changes,1);
+      const partial = await report();
+      assert.deepEqual(partial,{...full,modelAnomalies:{state:'unavailable'}});
+    }
+    const partialPage = await htmlFor(costsPath,1);
+    assert.match(partialPage,/<section\b[^>]*data-aimlapi-model-anomalies="unavailable"/);
+    assert.match(partialPage,/data-aimlapi-anomaly-observed="10"/);
+    assert.ok(partialPage.includes(`href="/connections/${connectionId}#history-import-title" data-aimlapi-anomaly-history`));
+    assert.equal(await countReads(),7*4+5,'saved account and model anomaly reviews do not request provider data');
   });
 });
 

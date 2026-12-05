@@ -115,7 +115,7 @@ function assess(snapshot:Snapshot,start:string,end:string,date:string,asOf:strin
   const candidate=rows.at(-1);
   const assessment=evaluateDailyCostAnomaly({date,currency:'USD',samples:rows.map(([date,amount])=>({date,amount})),
     minimumAbsoluteIncrease:snapshot.absolute,minimumRelativeIncreaseBps:snapshot.relative});
-  const series:AimlapiCostAnomalySeries|null=candidate?.[1]!=null
+  const series:Omit<AimlapiCostAnomalySeries,'modelAnomalies'>|null=candidate?.[1]!=null
     ? {receiptState:'comparable',observedAt:candidate[2],assessment} : null;
   return {proof:JSON.stringify({start,end,asOf,signature:snapshot.signature,semantic:snapshot.semantic}),series,
     billingAccountKey:snapshot.payer,previousComparableAmount:rows.at(-2)?.[1]??null};

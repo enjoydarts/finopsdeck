@@ -14,6 +14,7 @@
   type OciReport = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
   type Assessment = OciReport['series'][number]['assessment'];
   type Dimension = OciReport['series'][number]['details']['services'];
+  type AimlapiModels = AimlapiCostAnomalyReport['series'][number]['modelAnomalies'];
   type CloudflareZones = CloudflareCostAnomalyReport['series'][number]['zones'];
   type GitHubProducts = NonNullable<GitHubPersonalCostAnomalyReport['series'][number]['details']['products']>;
   type ReceiptIssue = Exclude<
@@ -153,8 +154,8 @@
   }
 </script>
 
-{#snippet evidence(result: Assessment)}
-  {#if result.evidence.length > 1}
+{#snippet evidence(result: Assessment, showSingle?: boolean)}
+  {#if result.evidence.length > (showSingle ? 0 : 1)}
     <ul class="evidence" aria-label={t(locale,vercel ? 'anomaly.vercelReadings' : github ? 'anomaly.githubReadings'
       : manualScope ? 'anomaly.cloudflareEvidenceDates' : 'anomaly.evidence')}>
       {#each result.evidence as reading (reading.date)}
@@ -167,20 +168,26 @@
   {/if}
 {/snippet}
 
-{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts | null,
-  key: keyof typeof columnKeys, currency: string, openRouterGroup?: (typeof openRouterGroups)[number][0])}
+{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts | AimlapiModels | null,
+  key: keyof typeof columnKeys, currency: string, scope?: (typeof openRouterGroups)[number][0] | 'aimlapi')}
   {@const heading = report?.provider + '-anomaly-' + currency + '-' + key}
-  {@const zoneState = group && 'state' in group ? group.state : undefined}
+  {@const detailState = group && 'state' in group ? group.state : undefined}
+  {@const modelState = scope === 'aimlapi' ? detailState : undefined}
+  {@const zoneState = scope === 'aimlapi' ? undefined : detailState}
+  {@const openRouterGroup = scope === 'aimlapi' ? undefined : scope}
   <section aria-labelledby={heading} class="dimension" data-cloudflare-anomaly-zones={zoneState}
-    data-openrouter-anomaly-group={openRouterGroup}>
+    data-openrouter-anomaly-group={openRouterGroup} data-aimlapi-model-anomalies={modelState}>
     <h4 id={heading}>{t(locale,key)}</h4>
     {#if !group}
       <p>{t(locale,github ? 'costChanges.githubProductsUnavailable' : 'anomaly.openRouterDetailUnavailable')}</p>
-    {:else if zoneState && zoneState !== 'ready'}
-      <p>{t(locale,zoneState === 'too_many' ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
-    {:else if zoneState && !group.present}
-      <p>{t(locale,'anomaly.cloudflareZonesUntagged')}</p>
+    {:else if 'state' in group && group.state !== 'ready'}
+      <p role={modelState ? 'status' : undefined}>{t(locale,modelState
+        ? group.state === 'too_many' ? 'anomaly.aimlapiModelLimit' : 'anomaly.aimlapiModelUnavailable'
+        : group.state === 'too_many' ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
+    {:else if detailState && !group.present}
+      <p>{t(locale,modelState ? 'anomaly.aimlapiModelEmpty' : 'anomaly.cloudflareZonesUntagged')}</p>
     {:else}
+      {#if modelState}<p>{t(locale,'anomaly.aimlapiModelHelp')}</p>{/if}
       <p>{t(locale,zoneState ? 'anomaly.cloudflareZoneCoverage' : 'anomaly.ociDetailCoverage',{
         count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
       })}</p>
@@ -210,6 +217,7 @@
                 <tr data-cloudflare-anomaly-zone={zoneState ? item.id : undefined}
                   data-cloudflare-anomaly-product={key === 'providerDashboard.billingProducts' ? item.id : undefined}
                   data-openrouter-anomaly-finding={openRouterGroup ? item.id : undefined}
+                  data-aimlapi-model-anomaly-finding={modelState ? item.id : undefined}
                   data-github-anomaly-product={github ? item.id : undefined}>
                   <th scope="row">
                     {#if zoneState}
@@ -220,7 +228,7 @@
                       {/if}
                     {:else if cloudflare}
                       {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
-                    {:else if openRouterGroup || github}
+                    {:else if openRouterGroup || github || modelState}
                       <bdi>{item.label}</bdi>
                     {:else}
                       <a href={source(item.assessment,item.id)}>{item.label}</a>
@@ -228,7 +236,7 @@
                   </th>
                   <td>
                     {t(locale,reasonKeys[item.assessment.reason])}<span class="table-secondary">{baseline(item.assessment)}</span>
-                    {@render evidence(item.assessment)}
+                    {@render evidence(item.assessment,modelState !== undefined)}
                   </td>
                   <td class="numeric-value">{amount(item.assessment.expected,currency)}</td>
                   <td class="numeric-value">{amount(item.assessment.observed,currency)}</td>
@@ -239,8 +247,9 @@
           </table>
         </div>
       {:else}
-        <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
-          : zoneState ? 'anomaly.cloudflareZoneNoBaseline' : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
+        <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : modelState ? 'anomaly.aimlapiModelNoBaseline'
+          : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
+            : zoneState ? 'anomaly.cloudflareZoneNoBaseline' : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
       {/if}
     {/if}
   </section>
@@ -600,6 +609,9 @@
         {/if}
         {#if 'zones' in series}
           {@render dimension(series.zones,'costChanges.cloudflareZones',currency)}
+        {/if}
+        {#if aimlapi && 'modelAnomalies' in series}
+          {@render dimension(series.modelAnomalies,'costChanges.openRouterModels',currency,'aimlapi')}
         {/if}
       </section>
     {/each}

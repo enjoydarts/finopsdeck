@@ -31,10 +31,11 @@ function fixture() {
     sql.prepare(`INSERT OR REPLACE INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
       VALUES (?,'account','aimlapi.wallet_balance','balance','9','money','USD','api','actual','account','complete',?)`).run(id,asOf);
   }
-  function day(offset:number,amount:string|null,id='one',key=payer,received=midnight(dateAt(offset+1))) {
+  function day(offset:number,amount:string|null,id='one',key=payer,received=midnight(dateAt(offset+1)),
+    models:readonly (readonly [string,string])[]|null=null) {
     const date=dateAt(offset);
-    sql.prepare(`INSERT OR REPLACE INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
-      VALUES (?,0,?,?,?,?)`).run(id,key,date,received,amount);
+    sql.prepare(`INSERT OR REPLACE INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount,model_charges)
+      VALUES (?,0,?,?,?,?,?)`).run(id,key,date,received,amount,models===null ? null : JSON.stringify(models));
     if (amount===null) return;
     sql.prepare(`INSERT OR REPLACE INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
       billing_currency,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
@@ -81,11 +82,11 @@ test('uses the 28-day baseline across February, including exact zeros, and fetch
   assert.deepEqual(series.assessment.thresholds,{minimumAbsoluteIncrease:'2',minimumRelativeIncreaseBps:8750});
   f.day(0,'0');
   assert.equal((await f.read()).series[0]?.assessment.kind,'normal');
-  // An inactive connection may still contain older rows awaiting its next retention pass.
+  // An earlier closed day can use baseline receipts stored before the date picker range.
   for (let day=-35;day<-28;day++) f.day(day,'0');
   const first=(await f.read('one','2026-01-31')).series[0]!;
   assert.equal(first.receiptState,'comparable');
-  assert.equal(first.assessment.baseline.usableDays,0);
+  assert.equal(first.assessment.baseline.usableDays,7);
 });
 
 test('distinguishes a one-day spike from a verified three-day sustained increase',async()=>{
@@ -149,4 +150,47 @@ test('chooses one active connection, rejects invalid dates before querying, and 
   f.sql.exec("UPDATE connections SET status='paused' WHERE id='peer'");
   assert.equal((await f.read('peer')).state,'no_connection');
   assert.deepEqual((await f.read()).connection,{id:'one',label:'one'});
+});
+
+test('a closed UTC account review exposes named model anomalies from the same receipt read',async()=>{
+  using f=fixture();
+  f.wallet();
+  for(let n=-8;n<=-1;n++) f.day(n,'12','one',payer,asOf,n===-8 ? null : [['model/vendor%2Fb','12']]);
+  f.day(0,'12','one',payer,asOf,[['model/vendor%2Fa','10.000000000000000001'],['model/vendor%2Fb','1.999999999999999999']]);
+  const report=await f.read('one');
+  assert.equal(f.plans.length,1);
+  const series=report.series[0]!;
+  assert.equal(series.assessment.kind,'normal');
+  const models=series.modelAnomalies;
+  assert.equal(models?.state,'ready');
+  assert.deepEqual(models.findings.map(({id,label,assessment})=>[id,label,assessment.kind,assessment.expected,assessment.delta,assessment.baseline.usableDays]),
+    [['model/vendor%2Fa','vendor/a','new_spend','0','10.000000000000000001',7]]);
+
+  f.wallet('peer');
+  f.day(0,'12','peer',payer,asOf,[['model/vendor%2Fb','12']]);
+  const disputed=(await f.read('one')).series[0]!;
+  assert.equal(disputed.assessment.observed,'12');
+  assert.deepEqual(disputed.modelAnomalies,{state:'unavailable'});
+  f.sql.exec("UPDATE aimlapi_model_cost_days SET model_charges=NULL WHERE connection_id='peer'");
+  assert.equal((await f.read('one')).series[0]!.modelAnomalies.state,'ready');
+});
+
+test('manual anomaly review bounds stored model entries and retains the account review',async()=>{
+  using f=fixture();
+  f.wallet();
+  const models=Array.from({length:38},(_,i)=>['model/m'+String(i).padStart(2,'0'),'0'] as const);
+  for(let n=-28;n<0;n++) f.day(n,'0','one',payer,asOf,models);
+  f.day(0,'10','one',payer,asOf,[['model/m01','10']]);
+  const [series]=(await f.read('one')).series;
+  assert.ok(series);
+  assert.equal(series.assessment.kind,'new_spend');
+  assert.equal(series.assessment.baseline.usableDays,28);
+  assert.deepEqual(series.modelAnomalies,{state:'too_many'});
+  assert.equal(f.plans.length,1);
+
+  f.day(0,'0','one',payer,asOf,[]);
+  assert.deepEqual((await f.read('one')).series[0]!.modelAnomalies,
+    {state:'ready',present:0,comparable:0,anomalous:0,findings:[]});
+  f.day(0,'0','one',payer,asOf,null);
+  assert.deepEqual((await f.read('one')).series[0]!.modelAnomalies,{state:'unavailable'});
 });

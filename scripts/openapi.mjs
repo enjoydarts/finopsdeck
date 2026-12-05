@@ -54,6 +54,7 @@ const dtoFiles = {
   'apps/web/src/lib/server/business-unit-costs.ts': ['BusinessUnitCount', 'BusinessUnitCostSeries', 'BusinessUnitCostReport'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'apps/web/src/lib/server/aimlapi-cost-anomalies.ts': ['AimlapiCostAnomalyReport', 'AimlapiCostAnomalySeries'],
+  'apps/web/src/lib/server/aimlapi-model-anomaly-assessment.ts': ['AimlapiModelAnomalyAssessment', 'AimlapiModelAnomalyFinding'],
   'apps/web/src/lib/server/vercel-cost-anomalies.ts': ['VercelCostAnomalyReport', 'VercelCostAnomalySeries'],
   'apps/web/src/lib/server/openai-cost-anomalies.ts': ['OpenAICostAnomalyReport', 'OpenAICostAnomalySeries'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
@@ -510,6 +511,21 @@ const vercelCostAnomalyReport = refine(dtoSchemas.VercelCostAnomalyReport, {
   date, sourceRef: { ...text, format:'uri' },
   series: { ...dtoSchemas.VercelCostAnomalyReport.properties.series, maxItems:1 }
 });
+const aimlapiModelAnomaly = dtoSchemas.AimlapiModelAnomalyAssessment;
+const aimlapiModelAnomalyAssessment = {
+  ...aimlapiModelAnomaly,
+  description: 'Independent model-level review of matching saved USD charges. The report can retain a valid account assessment with unavailable or limited model evidence.',
+  anyOf: aimlapiModelAnomaly.anyOf.map(variant => variant.properties.state.const === 'ready' ? refine(variant, {
+    present: integers(0, 32), comparable: integers(0, 32), anomalous: integers(0, 32),
+    findings: { ...variant.properties.findings, maxItems: 5,
+      description: 'Up to five anomalous models in descending exact USD increase.' }
+  }) : variant)
+};
+const aimlapiModelAnomalyFinding = refine(dtoSchemas.AimlapiModelAnomalyFinding, {
+  id: { ...text, pattern: '^model/[A-Za-z0-9_.%+-]+$', maxLength: 606 },
+  label: { ...text, maxLength: 200 },
+  assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } }
+});
 const aimlapiCostAnomalySeries = refine(dtoSchemas.AimlapiCostAnomalySeries, {
   receiptState: { ...dtoSchemas.AimlapiCostAnomalySeries.properties.receiptState,
     description: 'Comparable means verified posted model charges. Missing means no dated evidence for the selected payer. Unverified means the account or the dated evidence could not be confirmed.' },
@@ -730,6 +746,8 @@ const schema = {
   OpenAICostAnomalyReport: openAICostAnomalyReport,
   VercelCostAnomalySeries: vercelCostAnomalySeries,
   VercelCostAnomalyReport: vercelCostAnomalyReport,
+  AimlapiModelAnomalyAssessment: aimlapiModelAnomalyAssessment,
+  AimlapiModelAnomalyFinding: aimlapiModelAnomalyFinding,
   AimlapiCostAnomalySeries: aimlapiCostAnomalySeries,
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   BusinessUnitCount: businessUnitCount,

@@ -1,5 +1,6 @@
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
-import { loadAimlapiAnomalyEvidence } from './aimlapi-cost-forecast.ts';
+import { loadAimlapiAnomalyEvidence } from './aimlapi-cost-evidence.ts';
+import { assessAimlapiModelAnomalies, type AimlapiModelAnomalyAssessment } from './aimlapi-model-anomaly-assessment.ts';
 import { aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { shiftForecastDate } from './forecast-sample-model.ts';
@@ -9,6 +10,7 @@ export interface AimlapiCostAnomalySeries {
   receiptState:'comparable'|'unverified'|'missing';
   observedAt:string|null;
   assessment:DailyCostAnomaly;
+  modelAnomalies:AimlapiModelAnomalyAssessment;
 }
 
 export interface AimlapiCostAnomalyReport {
@@ -40,20 +42,22 @@ export async function loadAimlapiCostAnomalies(db:D1Database,now=new Date(),
   {connectionId,date:requested}:{connectionId?:string;date?:string}={}):Promise<AimlapiCostAnomalyReport> {
   const date=aimlapiCostAnomalyDate(requested,now);
   if (date===null) throw new RangeError('invalid_date');
-  const floor=aimlapiAnomalyEarliestDate(now);
-  const baseline=shiftForecastDate(date,-lookbackDays);
-  const start=baseline<floor ? floor : baseline;
-  const {scope,days,candidateUnverified}=await loadAimlapiAnomalyEvidence(db,connectionId,start,shiftForecastDate(date,1),now.toISOString());
+  // Daily receipts now cover two preceding UTC months, including a baseline before the picker range.
+  const start=shiftForecastDate(date,-lookbackDays);
+  const {scope,days,modelsTooMany,candidateUnverified}=await loadAimlapiAnomalyEvidence(db,connectionId,start,shiftForecastDate(date,1),now.toISOString());
   const meta={provider:'aimlapi' as const,date,sourceRef:aimlapiWalletTransactionsSourceRef};
   if (scope.id===null || scope.label===null) {
     return {...meta,state:scope.accounts>1 ? 'ambiguous_scope' : 'no_connection',connection:null,series:[]};
   }
   const candidate=days.find(day=>day.date===date);
-  const assessment=evaluateDailyCostAnomaly({date,currency:'USD',samples:days,
+  const thresholds={
     minimumAbsoluteIncrease:scope.minimumAbsoluteIncrease??defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
-    minimumRelativeIncreaseBps:scope.minimumRelativeIncreaseBps??defaultCostAnomalyThresholds.minimumRelativeIncreaseBps});
+    minimumRelativeIncreaseBps:scope.minimumRelativeIncreaseBps??defaultCostAnomalyThresholds.minimumRelativeIncreaseBps
+  };
+  const assessment=evaluateDailyCostAnomaly({date,currency:'USD',samples:days,...thresholds});
   return {...meta,state:'assessed',connection:{id:scope.id,label:scope.label},series:[{
     receiptState:candidate ? 'comparable' : candidateUnverified ? 'unverified' : 'missing',
-    observedAt:candidate?.observedAt??null,assessment
+    observedAt:candidate?.observedAt??null,assessment,
+    modelAnomalies:modelsTooMany && candidate?.resources?.length ? {state:'too_many'} : assessAimlapiModelAnomalies(date,thresholds,days)
   }]};
 }

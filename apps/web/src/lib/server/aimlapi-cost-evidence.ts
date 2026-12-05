@@ -47,21 +47,22 @@ function modelResources(text:string,amount:string):DailyCostReading['resources']
 
 // The day receipt owns the optional breakdown. A peer can contradict it only if
 // its own receipt and ledger confirm the same payer, day, time and account amount.
-const verifiedModelCharges=`CASE WHEN typeof(p.model_charges)='text' AND length(CAST(p.model_charges AS BLOB))<=16384
+const verifiedModelCharges=(asOf:string)=>`CASE WHEN typeof(p.model_charges)='text' AND length(CAST(p.model_charges AS BLOB))<=16384
   AND json_valid(p.model_charges) AND NOT EXISTS (
     SELECT 1 FROM aimlapi_model_cost_days q JOIN connections owner ON owner.id=q.connection_id AND owner.generation=q.generation
       AND owner.provider_id='aimlapi'
     JOIN cost_records peer ON peer.connection_id=q.connection_id AND peer.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
       AND peer.billing_account_key=w.payer AND peer.reported_date=d.date AND peer.observed_at=q.observed_at AND peer.reported_cost=q.amount
     WHERE q.billing_account_key=w.payer AND q.posting_date=d.date AND q.connection_id<>w.id
-      AND q.observed_at BETWEEN p.observed_at AND ?3 AND q.amount=p.amount AND q.model_charges<>p.model_charges
+      AND q.observed_at BETWEEN p.observed_at AND ${asOf} AND q.amount=p.amount AND q.model_charges<>p.model_charges
       AND ${aimlapiChargeLedger('peer')})
   THEN p.model_charges END`;
 
 // Window aggregates keep the entire detail budget local to the same D1 snapshot.
+const modelBudgetExceeded=`sum(length(CAST(e.charges AS BLOB))) OVER ()>${maximumModelBytes}
+    OR sum(json_array_length(e.charges)) OVER ()>${maximumModelTuples}`;
 const modelResult=`,CASE WHEN count(e.charges) OVER ()<>json_array_length(?2) THEN NULL
-  WHEN sum(length(CAST(e.charges AS BLOB))) OVER ()>${maximumModelBytes}
-    OR sum(json_array_length(e.charges)) OVER ()>${maximumModelTuples} THEN 'too_many'
+  WHEN ${modelBudgetExceeded} THEN 'too_many'
   ELSE e.charges END AS charges`;
 
 interface EvidenceRow {
@@ -73,7 +74,7 @@ interface EvidenceRow {
 export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,
   connectionId?:string,includeModels=false):Promise<AimlapiCostEvidence> {
   const dates=comparisonDates(windows);
-  const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges : undefined});
+  const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges('?3') : undefined});
   const {results}=await db.prepare(`WITH ${ctes}
     SELECT scope.n AS accounts,c.id,c.label,w.payer,e.date,e.observedAt,e.amount,d.chargeEnd
       ${includeModels ? modelResult : ''}
@@ -103,4 +104,31 @@ export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWi
     else modelCoverage='unavailable';
   }
   return {state:'ready',connection:{id:scope.id,label:scope.label},currencies:['USD'],rows,...(modelCoverage && {modelCoverage})};
+}
+
+type AnomalyEvidenceRow = Pick<EvidenceRow,'accounts'|'id'|'label'|'date'|'amount'|'observedAt'|'charges'> & {
+  candidateUnverified:number|null; minimumAbsoluteIncrease:string|null; minimumRelativeIncreaseBps:number|null;
+};
+
+export async function loadAimlapiAnomalyEvidence(db:D1Database,id:string|undefined,start:string,end:string,asOf:string) {
+  const ctes=aimlapiEvidenceCtes(id!==undefined,false,'?4',{modelCharges:verifiedModelCharges('?4')});
+  const {results}=await db.prepare(`WITH RECURSIVE ${ctes}
+    SELECT scope.n AS accounts,c.id,c.label,d.date,e.amount,e.observedAt,
+      t.minimum_absolute_increase AS minimumAbsoluteIncrease,t.minimum_relative_increase_bps AS minimumRelativeIncreaseBps,
+      CASE WHEN d.date=date(?3,'-1 day') THEN (w.payer IS NULL
+        OR EXISTS (SELECT 1 FROM aimlapi_model_cost_days own WHERE own.connection_id=c.id AND own.billing_account_key=w.payer
+          AND own.posting_date=d.date AND own.observed_at<=?4)
+        OR EXISTS (SELECT 1 FROM cost_records own WHERE own.connection_id=c.id AND own.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
+          AND own.observed_at<=?4))
+      END AS candidateUnverified,
+      CASE WHEN d.date<>date(?3,'-1 day') AND (${modelBudgetExceeded}) THEN 'too_many' ELSE e.charges END AS charges
+    FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
+      LEFT JOIN days d ON c.id IS NOT NULL LEFT JOIN evidence e ON e.date=d.date
+      LEFT JOIN cost_anomaly_thresholds t ON t.currency='USD' AND c.id IS NOT NULL ORDER BY d.date`)
+    .bind(id??null,start,end,asOf).all<AnomalyEvidenceRow>();
+  // Withhold oversized history while retaining the selected day's independently bounded breakdown.
+  const modelsTooMany=results.some(({charges})=>charges==='too_many');
+  const days=results.flatMap(({date,observedAt,amount,charges})=> date!==null && observedAt!==null && validAmount(amount)
+    ? [{date,observedAt,amount,resources:charges && charges!=='too_many' ? modelResources(charges,amount) : undefined}] : []);
+  return {scope:results[0]!,days,modelsTooMany,candidateUnverified:results.at(-1)?.candidateUnverified===1};
 }

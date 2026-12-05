@@ -4269,12 +4269,101 @@
         },
         "additionalProperties": false
       },
+      "AimlapiModelAnomalyAssessment": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unavailable",
+                  "too_many"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "state",
+              "present",
+              "comparable",
+              "anomalous",
+              "findings"
+            ],
+            "properties": {
+              "state": {
+                "const": "ready"
+              },
+              "present": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "comparable": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "anomalous": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AimlapiModelAnomalyFinding"
+                },
+                "maxItems": 5,
+                "description": "Up to five anomalous models in descending exact USD increase."
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "Independent model-level review of matching saved USD charges. The report can retain a valid account assessment with unavailable or limited model evidence."
+      },
+      "AimlapiModelAnomalyFinding": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "assessment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^model/[A-Za-z0-9_.%+-]+$",
+            "maxLength": 606
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly",
+            "properties": {
+              "currency": {
+                "const": "USD"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "AimlapiCostAnomalySeries": {
         "type": "object",
         "required": [
           "receiptState",
           "observedAt",
-          "assessment"
+          "assessment",
+          "modelAnomalies"
         ],
         "properties": {
           "receiptState": {
@@ -4305,6 +4394,9 @@
                 "const": "USD"
               }
             }
+          },
+          "modelAnomalies": {
+            "$ref": "#/components/schemas/AimlapiModelAnomalyAssessment"
           }
         },
         "additionalProperties": false
