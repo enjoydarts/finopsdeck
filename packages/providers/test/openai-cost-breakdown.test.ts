@@ -129,6 +129,70 @@ test('withholds API source detail on unknown, omitted, duplicate or cross-dimens
   }
 })
 
+test('reconciles the official completion windows and keeps the grouping across pages',async () => {
+  const cursor='window-cursor'
+  const {result,calls}=read([
+    page([bucket(0,[cost(6,'usd',{completion_window:null})]),bucket(1,[cost(0,'eur')])]),
+    page([bucket(0,[cost(1.25,'usd',{completion_window:'2h'}),cost(5,'usd',{completion_window:'8h'}),
+      cost(-0.25,'usd',{completion_window:'unlabeled'})])],cursor),
+    page([bucket(1,[cost(0,'eur',{completion_window:'unlabeled'})])])
+  ],'completion_window')
+  const report=await result
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(calls.map(call=>[call.searchParams.get('group_by'),call.searchParams.get('page')]),[
+    [null,null],['completion_window',null],['completion_window',cursor]
+  ])
+  assert.deepEqual(report.days.slice(0,2).map(({currencies})=>currencies),[[{
+    currency:'USD',total:'6',groupedTotal:'6',difference:'0',status:'matched',groups:[
+      {name:'2h',amount:'1.25',quantity:null,quantityUnit:null},
+      {name:'8h',amount:'5',quantity:null,quantityUnit:null},
+      {name:'unlabeled',amount:'-0.25',quantity:null,quantityUnit:null}
+    ]
+  }],[{
+    currency:'EUR',total:'0',groupedTotal:'0',difference:'0',status:'matched',
+    groups:[{name:'unlabeled',amount:'0',quantity:null,quantityUnit:null}]
+  }]])
+})
+
+test('withholds omitted or null completion windows for the affected UTC day and currency',async () => {
+  const report=await read([
+    page([bucket(0,[cost(3),cost(2,'eur')]),bucket(1,[cost(3),cost(2,'eur')]),bucket(2,[cost(4)])]),
+    page([bucket(0,[cost(3,'usd',{completion_window:'2h'}),cost(0),cost(2,'eur',{completion_window:'8h'})]),
+      bucket(1,[cost(2,'eur',{completion_window:null}),cost(0,'eur',{completion_window:'unlabeled'}),
+        cost(3,'usd',{completion_window:'2h'}),cost(1,'cad',{completion_window:null})]),
+      bucket(2,[cost(4,'usd',{completion_window:null})])])
+  ],'completion_window').result
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(report.days.slice(0,3).map(({currencies})=>currencies.map(
+    ({currency,total,groupedTotal,difference,status,groups})=>[currency,total,groupedTotal,difference,status,groups.map(g=>g.name)])),[
+    [['EUR','2','2','0','matched',['8h']],['USD','3',null,null,'missing-breakdown',[]]],
+    [['CAD',null,null,null,'missing-total',[]],['EUR','2',null,null,'missing-breakdown',[]],['USD','3','3','0','matched',['2h']]],
+    [['USD','4',null,null,'missing-breakdown',[]]]
+  ])
+})
+
+test('rejects unknown, duplicate or cross-dimension completion window labels',async () => {
+  const baseline=page([bucket(0,[cost(3)])])
+  for (const rows of [
+    [cost(3,'usd',{completion_window:'24h'})],
+    [cost(3,'usd',{completion_window:2})],
+    [cost(2,'usd',{completion_window:'2h'}),cost(1,'usd',{completion_window:'2h'})],
+    [cost(3,'usd',{completion_window:'8h',api_source:'agents_api'})]
+  ]) {
+    const report=await read([baseline,page([bucket(0,rows)])],'completion_window').result
+    assert.equal(report.breakdownError?.code,'invalid_response')
+    assert.deepEqual(report.days[0]!.currencies[0],{currency:'USD',total:'3',groupedTotal:null,difference:null,status:'missing-breakdown',groups:[]})
+  }
+
+  const project=(completion_window:unknown)=>page([bucket(0,[cost(3,'usd',{project_id:'project',completion_window})])])
+  const invalid=await read([baseline,project('2h')]).result
+  assert.equal(invalid.breakdownError?.code,'invalid_response')
+  const valid=await read([baseline,project(null)]).result
+  assert.equal(valid.breakdownError,null)
+  assert.equal(valid.days[0]!.currencies[0]!.status,'matched')
+  await assert.rejects(read([page([bucket(0,[cost(3,'usd',{completion_window:'8h'})])])]).result,{code:'invalid_response'})
+})
+
 test('allows optional metadata and future token categories without inferring values from line item names',async () => {
   const rows=[
     cost(1,'usd',{line_item:'model-linked charge',model:'gpt-6.2-astra',token_type:null}),

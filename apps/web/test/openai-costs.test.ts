@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync,type SQLInputValue} from 'node:sqlite';
 import {test} from 'node:test';
 import {createToken,encryptCredentials} from '../../../packages/core/src/security.ts';
+import {openaiOrganizationCostRef} from '../../../packages/providers/src/cost-mapping.ts';
 import {runOpenAiCostReport} from '../src/lib/server/openai-costs.ts';
 
 const now = new Date('2026-12-02T12:00:00Z');
@@ -12,7 +13,9 @@ const apiKey = 'synthetic-admin-credential';
 
 async function fixture(sql: DatabaseSync) {
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0001_initial.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0015_cost_records.sql',import.meta.url),'utf8'));
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0019_collection_retry.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0072_openai_daily_cost_coverage.sql',import.meta.url),'utf8'));
   const encryptionKey = createToken();
   const encrypted = await encryptCredentials(encryptionKey,connection,{apiKey});
   sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,'openai','fixture','connected',?,?)")
@@ -22,6 +25,7 @@ async function fixture(sql: DatabaseSync) {
     return {
       bind: (...parameters: SQLInputValue[]) => prepare(query,parameters),
       run: async () => sql.prepare(query).run(...values),
+      all: async () => ({results:sql.prepare(query).all(...values)}),
       first: async (column?: string) => {
         const row = sql.prepare(query).get(...values);
         return (column === undefined ? row : row?.[column]) ?? null;
@@ -62,6 +66,31 @@ function totalResponse() {
     ]}
   ]});
 }
+
+test('the saved comparison captures the ledger before a collection can replace its receipt during the provider read',async () => {
+  using sql = new DatabaseSync(':memory:');
+  const env = await fixture(sql);
+  const receipt = '2026-12-01T12:00:00.000Z';
+  sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+    charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,'usd-day','openai/1','provider_api',?,'USD','2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z',
+    '3.250000000000000001','openai.daily_cost','daily','account','complete',?)`)
+    .run(connection,openaiOrganizationCostRef,receipt);
+  let requests = 0;
+  const fetcher: typeof fetch = async () => {
+    if (requests++ === 0) {
+      sql.prepare("UPDATE cost_records SET reported_cost='99',observed_at=? WHERE connection_id=?")
+        .run(new Date(+now+1_000).toISOString(),connection);
+    }
+    return totalResponse();
+  };
+  const result = await runOpenAiCostReport(env,connection,range,'project_id',{now,fetcher});
+  assert.ok('report' in result);
+  assert.equal(requests,2);
+  assert.deepEqual(result.savedReconciliation,{state:'ready',rows:[{day:'2026-11-29',currency:'USD',
+    liveTotal:'3.25',savedTotal:'3.250000000000000001',savedObservedAt:receipt,
+    difference:'-0.000000000000000001',status:'different'}]});
+});
 
 for (const stage of ['baseline','grouped']) {
   for (const status of [429,503]) {

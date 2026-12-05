@@ -10,14 +10,27 @@
   const locale = $derived(data.locale);
   const report = $derived(form?.report);
   const comparison = $derived(form?.comparison);
+  const savedReconciliation = $derived(form?.savedReconciliation);
   const comparisonDays = [1, 7, 14] as const;
-  const groupingLabels = { project_id: 'openaiCost.project', line_item: 'openaiCost.lineItem', api_source: 'openaiCost.apiSource' } as const;
+  const groupingLabels = {
+    project_id: 'openaiCost.project',
+    line_item: 'openaiCost.lineItem',
+    api_source: 'openaiCost.apiSource',
+    completion_window: 'openaiCost.completionWindow'
+  } as const;
   const sourceLabels = { agents_api: 'openaiCost.agentsApi', unlabeled: 'openaiCost.unlabeledSource' } as const;
+  const completionWindowHours = { '2h': 2, '8h': 8 } as const;
   const statusLabels = {
     matched: 'openaiCost.matched',
     different: 'openaiCost.different',
     'missing-total': 'openaiCost.missingTotal',
     'missing-breakdown': 'openaiCost.missingBreakdown'
+  } as const;
+  const savedStatusLabels = {
+    matched: 'openaiCost.matched',
+    different: 'openaiCost.different',
+    'missing-saved': 'openaiCost.missingSaved',
+    'missing-live': 'openaiCost.missingLive'
   } as const;
   const errorLabels = {
     invalidRange: 'openaiCost.invalidRange',
@@ -42,6 +55,11 @@
   function groupName(name: string | null): string {
     const sourceLabel = report?.grouping === 'api_source' && name !== null ? lookup(sourceLabels,name) : undefined;
     if (sourceLabel) return t(locale,sourceLabel);
+    if (report?.grouping === 'completion_window' && name !== null) {
+      if (name === 'unlabeled') return t(locale, 'openaiCost.unlabeledWindow');
+      const hours = lookup(completionWindowHours, name);
+      if (hours !== undefined) return formatNumber(locale, hours, { style: 'unit', unit: 'hour', unitDisplay: 'long' });
+    }
     return name ?? t(locale,'openaiCost.unassigned');
   }
 
@@ -173,6 +191,8 @@
             formatValue={(value) => money(value,currency)}
             formatAxisValue={(value) => formatNumber(locale,value,{maximumSignificantDigits:3})} />
         {/each}
+      {:else if report.grouping === 'completion_window'}
+        <p>{t(locale, 'openaiCost.completionWindowHelp')}</p>
       {/if}
     </div>
 
@@ -263,6 +283,59 @@
             {/if}
           </section>
         {/each}
+      </section>
+    {/if}
+
+    {#if savedReconciliation}
+      <section class="panel" aria-labelledby="openai-saved-comparison"
+        data-openai-saved-reconciliation={savedReconciliation.state}>
+        <header class="panel-heading">
+          <div>
+            <h2 id="openai-saved-comparison">{t(locale, 'openaiCost.savedComparison')}</h2>
+            <p id="openai-saved-method">{t(locale, 'openaiCost.savedMethod')}</p>
+          </div>
+        </header>
+        {#if savedReconciliation.state === 'unavailable'}
+          <p class="panel-empty" role="status">{t(locale, 'openaiCost.savedUnavailable')}</p>
+        {:else if !savedReconciliation.rows.length}
+          <p class="panel-empty">{t(locale, 'history.noData')}</p>
+        {:else}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+          <div class="table-scroll" role="region" aria-labelledby="openai-saved-comparison" tabindex="0">
+            <table aria-labelledby="openai-saved-comparison" aria-describedby="openai-saved-method">
+              <thead>
+                <tr>
+                  <th scope="col">{t(locale, 'openaiCost.costDate')}</th>
+                  <th scope="col">{t(locale, 'common.currency')}</th>
+                  <th scope="col" class="numeric-value">{t(locale, 'openaiCost.liveTotal')}</th>
+                  <th scope="col" class="numeric-value">{t(locale, 'openaiCost.savedTotal')}</th>
+                  <th scope="col">{t(locale, 'openaiCost.savedObserved')}</th>
+                  <th scope="col" class="numeric-value">{t(locale, 'openaiCost.difference')}</th>
+                  <th scope="col">{t(locale, 'common.status')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each savedReconciliation.rows as row (row.day + ':' + row.currency)}
+                  <tr data-openai-saved-state={row.status}>
+                    <th scope="row"><time datetime={row.day}>{formatCalendarDate(locale, row.day)}</time></th>
+                    <td><bdi>{row.currency}</bdi></td>
+                    <td class="numeric-value">{money(row.liveTotal, row.currency)}</td>
+                    <td class="numeric-value">{money(row.savedTotal, row.currency)}</td>
+                    <td>
+                      {#if row.savedObservedAt !== null}
+                        <time datetime={row.savedObservedAt}>{formatDateTime(locale, 'UTC', row.savedObservedAt)}</time>
+                      {:else}
+                        {t(locale, 'history.noData')}
+                      {/if}
+                    </td>
+                    <td class="numeric-value">{change(row.difference, row.currency)}</td>
+                    <td>{t(locale, savedStatusLabels[row.status])}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
       </section>
     {/if}
 

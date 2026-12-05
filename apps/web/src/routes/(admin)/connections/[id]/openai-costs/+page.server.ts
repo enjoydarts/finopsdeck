@@ -39,6 +39,7 @@ export const actions: Actions = {
     const input = {...range,grouping,comparisonDays};
     const result = await runOpenAiCostReport(locals.env,params.id,range,grouping,{now,signal:request.signal});
     if ('error' in result) return fail(result.status,{input,error:result.error,retryAt:result.retryAt});
-    return {input,report:result.report,comparison:compareOpenAiGroupedCosts(result.report,comparisonDays)};
+    return {input,report:result.report,comparison:compareOpenAiGroupedCosts(result.report,comparisonDays),
+      savedReconciliation:result.savedReconciliation};
   }
 };

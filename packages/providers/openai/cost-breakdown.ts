@@ -1,7 +1,7 @@
 import {combineDecimals, createProviderHttp, currency, decimal, JsonNumber, object, ProviderError, validateCredentials,
   type Manifest, type ProviderErrorCode} from '../../plugin-sdk/src/index.ts'
 
-const groupings = ['project_id','line_item','api_source'] as const
+const groupings = ['project_id','line_item','api_source','completion_window'] as const
 export type OpenAiCostGrouping = typeof groupings[number]
 export type OpenAiCostRange = {from:string; to:string}
 export type OpenAiCostGroup = {
@@ -32,9 +32,9 @@ const maxPages = 3
 const maxRows = 512
 const maxCurrencies = 16
 const quantityUnits = new Set(['tokens','1000_tokens','duration_seconds','duration_minutes','duration_hours','gibibyte_hours','images','characters'])
-const costFields = new Set(['object','amount','organization_id','project_id','line_item','user_id','api_source','api_key_id',
+const costDimensions = ['project_id','line_item','user_id','api_source','api_key_id','completion_window']
+const costFields = new Set(['object','amount','organization_id',...costDimensions,
   'quantity','quantity_unit','model','token_type'])
-const costDimensions = ['project_id','line_item','user_id','api_source','api_key_id']
 
 export function isOpenAiCostGrouping(value:unknown):value is OpenAiCostGrouping {
   return groupings.some(grouping=>grouping===value)
@@ -53,7 +53,7 @@ export function openAiCostBreakdownRange(from:unknown,to:unknown,now:Date):OpenA
   return {from,to}
 }
 
-type CurrencyRows = Map<string,Map<string|null,OpenAiCostGroup>>
+type CurrencyRows = Map<string,{groups:Map<string|null,OpenAiCostGroup>; incomplete:boolean}>
 type Report = Map<number,CurrencyRows>
 type OrganizationScope = {id?:string}
 const invalid = () => new ProviderError('invalid_response')
@@ -85,19 +85,26 @@ function addRow(currencies:CurrencyRows,raw:unknown,grouping:OpenAiCostGrouping|
   if (typeof amount.currency !== 'string' || !/^[a-z]{3}$/i.test(amount.currency)) throw invalid()
   const code = currency(amount.currency)
   const value = numeric(amount.value)
-  // Explicit null is unattributed. An omitted requested dimension has no evidence of its scope.
-  const name = grouping === null ? null : row[grouping]
+  // An unavailable window makes this currency's breakdown incomplete for the bucket.
+  const missingWindow = grouping === 'completion_window' && row.completion_window == null
+  const name = grouping === null || missingWindow ? null : row[grouping]
   if (name !== null && !validCostLabel(name)) throw invalid()
   if (grouping === 'api_source' && name !== 'agents_api' && name !== 'unlabeled') throw invalid()
+  if (grouping === 'completion_window' && name !== null && name !== '2h' && name !== '8h' && name !== 'unlabeled') throw invalid()
   const model = row.model, tokenType = row.token_type
   if ((model!=null || tokenType!=null) && (grouping!=='line_item' || name===null)) throw invalid()
   if ((model!=null && !validCostLabel(model)) || (tokenType!=null && !validCostLabel(tokenType))) throw invalid()
-  let groups = currencies.get(code)
-  if (!groups) {
+  let currencyRows = currencies.get(code)
+  if (!currencyRows) {
     if (currencies.size >= maxCurrencies) throw new ProviderError('response_too_large')
-    groups = new Map()
-    currencies.set(code,groups)
+    currencyRows = {groups:new Map(),incomplete:false}
+    currencies.set(code,currencyRows)
   }
+  if (missingWindow) {
+    currencyRows.incomplete = true
+    return
+  }
+  const {groups} = currencyRows
   if (groups.has(name)) throw invalid()
   const unit = row.quantity_unit
   const quantityUnit = grouping === 'line_item' && row.quantity != null && typeof unit === 'string' && quantityUnits.has(unit) ? unit : null
@@ -149,8 +156,9 @@ function monetary(left:string,right:string,operation:'add'|'subtract') {
 }
 
 function reconcile(code:string,totalRows:CurrencyRows|undefined,groupRows:CurrencyRows|undefined):OpenAiCostDay {
-  const total = totalRows?.get(code)?.get(null)?.amount ?? null
-  const groups = [...(groupRows?.get(code)?.values() ?? [])]
+  const total = totalRows?.get(code)?.groups.get(null)?.amount ?? null
+  const groupCurrency = groupRows?.get(code)
+  const groups = groupCurrency && !groupCurrency.incomplete ? [...groupCurrency.groups.values()] : []
   const groupedTotal = groups.length ? groups.reduce((sum,g)=>monetary(sum,g.amount,'add'),'0') : null
   const difference = total!==null && groupedTotal!==null ? monetary(total,groupedTotal,'subtract') : null
   const status = total===null ? 'missing-total' : groupedTotal===null ? 'missing-breakdown' : difference==='0' ? 'matched' : 'different'

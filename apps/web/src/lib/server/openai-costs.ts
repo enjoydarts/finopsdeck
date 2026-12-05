@@ -5,13 +5,15 @@ import {
 } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
+import { loadOpenAiSavedCosts, reconcileOpenAiSavedCosts } from './openai-saved-cost-reconciliation.ts';
 
 export { isOpenAiCostGrouping, openAiCostBreakdownMaxDays, openAiCostBreakdownRange } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 
 const openai = findProvider('openai')!;
 const throttleKey = 'admin:openai-cost-breakdown';
 type ReadError = ProviderErrorCode | 'unavailable' | 'credentialsChanged';
-type ReadResult = {report: OpenAiCostBreakdown} | {error: ReadError; status: number; retryAt: number | null};
+type ReadResult = {report: OpenAiCostBreakdown; savedReconciliation: Awaited<ReturnType<typeof reconcileOpenAiSavedCosts>>}
+  | {error: ReadError; status: number; retryAt: number | null};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null) {
   return {error,status,retryAt};
@@ -79,9 +81,14 @@ export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCos
 
   let result: ReadResult;
   try {
+    // Capture the ledger before the network reads can overlap a collector revision.
+    const saved = await loadOpenAiSavedCosts(DB,id,range,options.now).catch(()=>{
+      console.warn('OpenAI saved-cost reconciliation unavailable');
+      return null;
+    });
     const report = await readOpenAiCostBreakdown(openai,values,range,grouping,{...options,fetcher:guardedFetch});
     if (report.breakdownError) report.breakdownError.retryAt = validReportDeadline(report.breakdownError.retryAt);
-    result = {report};
+    result = {report,savedReconciliation:reconcileOpenAiSavedCosts(report,saved)};
   } catch (cause) {
     if (!(cause instanceof ProviderError)) throw cause;
     const {code} = cause;

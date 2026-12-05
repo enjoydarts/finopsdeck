@@ -153,6 +153,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         const inputLineName = 'gpt-6.2-astra, input_tokens';
         const changedLineName = 'Synthetic attribution change';
         const sourceCost = (value,api_source,currency='usd') => result(value,{api_source,amount:{currency,value}});
+        const windowCost = (value,completion_window,currency='usd') => result(value,{completion_window,amount:{currency,value}});
         const byDay = grouping === 'line_item' ? [
           [line(900,inputLineName,'input',900)],
           [line('1.250000000000000001',inputLineName,'input',3210),line(0.25,'Previous synthetic output','output',812),
@@ -166,8 +167,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
           [sourceCost('1.250000000000000001','agents_api'),sourceCost(0.75,'unlabeled'),sourceCost(8,'unlabeled','eur')],
           [sourceCost('2.250000000000000003','agents_api'),sourceCost(1.25,'unlabeled'),
             sourceCost(11,'unlabeled','eur'),sourceCost(200,'unlabeled','jpy')]
+        ] : grouping === 'completion_window' ? [
+          [windowCost(999,'unlabeled'),windowCost(0,'unlabeled','eur')],
+          [windowCost('1.250000000000000001','2h'),windowCost(0.75,'unlabeled'),windowCost(8,null,'eur')],
+          [windowCost('2.250000000000000003','2h'),windowCost(1.25,'8h'),
+            windowCost(11,'unlabeled','eur'),windowCost(200,'unlabeled','jpy')]
         ] : [
-          [total(999)],
+          [total(999),total(0,'eur')],
           [total('2.000000000000000001'),total(8,'eur')],
           [total('3.500000000000000003'),total(11,'eur'),total(200,'jpy')]
         ];
@@ -706,7 +712,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const comparisonRead = await readOpenAiComparison(actionHeaders);
     const comparisonAction = await comparisonRead.json();
     assert.equal(comparisonAction.type,'success');
-    const {report,comparison} = parseActionData(comparisonAction.data);
+    const {report,comparison,savedReconciliation} = parseActionData(comparisonAction.data);
     assert.ok(comparison,'The authenticated action should include a comparison alongside the daily report');
     assert.equal(comparison.state,'ready');
     assert.equal(comparison.days,1);
@@ -727,6 +733,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual([jpy.previous,jpy.current,jpy.delta,jpy.detailState,jpy.matched,jpy.groups,jpy.residual],
       [null,'200',null,'incomplete_totals',0,[],null]);
     assert.equal(report.breakdownError,null);
+    assert.ok(!savedReconciliation.rows.some(row=>row.day===previousDay && row.currency==='JPY'));
     const currentUsd = report.days.find(row=>row.day === openaiCostDay).currencies.find(row=>row.currency === 'USD');
     const inputLine = currentUsd.groups.find(row=>row.name === 'gpt-6.2-astra, input_tokens');
     assert.deepEqual([inputLine.amount,inputLine.quantity,inputLine.quantityUnit,inputLine.model,inputLine.tokenType],
@@ -765,6 +772,57 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(sourceMarkup,/<bdi>Agents API<\/bdi>/);
     assert.match(sourceMarkup,/<bdi>API ソースの帰属情報なし<\/bdi>/);
     assert.match(sourceMarkup,/Agents API · USD/);
+    const savedOpenAiCost = (day,currency,amount) => DB.prepare(`
+      INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+        charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'openai/1','provider_api',?,?,?,?,?,'openai.daily_cost','daily','account','complete',?)
+    `).bind(openaiCostConnection,'manual-report:'+day+':'+currency,openaiOrganizationCostRef,currency,day,
+      new Date(Date.parse(day)+86_400_000).toISOString(),amount,observedAt);
+    await DB.batch([
+      savedOpenAiCost(analyticsDates[5],'EUR','0'),
+      savedOpenAiCost(analyticsDates[6],'USD','2.000000000000000001'),
+      savedOpenAiCost(analyticsDates[7],'USD','3.500000000000000004'),
+      DB.prepare('INSERT INTO openai_daily_cost_absences (connection_id,charge_day,observed_at) VALUES (?,?,?)')
+        .bind(openaiCostConnection,previousDay,observedAt)
+    ]);
+    const savedWindowRead = async headers => {
+      await DB.prepare('UPDATE login_attempts SET window_start = window_start - 60 WHERE key = ?')
+        .bind('admin:openai-cost-breakdown').run();
+      const response = await request(openaiAction,{data:{...comparisonInput,grouping:'completion_window'},headers});
+      assert.equal(response.status,200);
+      assert.deepEqual(upstreamOpenAiRequests(response),expectedOpenAiRequests(comparisonInput.from,openaiCostDay,'completion_window'));
+      assert.match(response.headers.get('cache-control'),/no-store/);
+      return response;
+    };
+    const windowAction = await (await savedWindowRead(actionHeaders)).json();
+    assert.equal(windowAction.type,'success');
+    const windowData = parseActionData(windowAction.data);
+    assert.equal(windowData.savedReconciliation.state,'ready');
+    const savedRow = (day,currency) => windowData.savedReconciliation.rows.find(row=>row.day===day && row.currency===currency);
+    assert.deepEqual(savedRow(comparisonInput.from,'EUR'),{day:comparisonInput.from,currency:'EUR',liveTotal:'0',
+      savedTotal:'0',savedObservedAt:observedAt,difference:'0',status:'matched'});
+    assert.deepEqual(savedRow(openaiCostDay,'USD'),{day:openaiCostDay,currency:'USD',liveTotal:'3.500000000000000003',
+      savedTotal:'3.500000000000000004',savedObservedAt:observedAt,difference:'-0.000000000000000001',status:'different'});
+    assert.equal(savedRow(previousDay,'USD').status,'missing-saved');
+    assert.equal(savedRow(openaiCostDay,'JPY').savedTotal,null);
+    const unavailableWindow = windowData.report.days.find(({day})=>day===previousDay).currencies.find(({currency})=>currency==='EUR');
+    assert.equal(unavailableWindow.status,'missing-breakdown');
+    assert.equal(unavailableWindow.total,'8');
+    await DB.batch([
+      DB.prepare('DELETE FROM openai_daily_cost_absences WHERE connection_id=?').bind(openaiCostConnection),
+      DB.prepare("DELETE FROM cost_records WHERE connection_id=? AND source_record_key=?")
+        .bind(openaiCostConnection,'manual-report:'+analyticsDates[6]+':USD'),
+      savedOpenAiCost(analyticsDates[6],'CHF','4')
+    ]);
+    const savedWindowMarkup = await (await savedWindowRead()).text();
+    assert.match(savedWindowMarkup,/data-openai-saved-reconciliation="ready"/);
+    for (const status of ['matched','different','missing-saved','missing-live']) {
+      assert.ok(savedWindowMarkup.includes('data-openai-saved-state="'+status+'"'));
+    }
+    await DB.batch([
+      DB.prepare("DELETE FROM cost_records WHERE connection_id=? AND source_record_key LIKE 'manual-report:%'").bind(openaiCostConnection),
+      DB.prepare('DELETE FROM openai_daily_cost_absences WHERE connection_id=?').bind(openaiCostConnection)
+    ]);
     const openAIDay = new Date(Date.now()-3*86_400_000).toISOString().slice(0,10);
     const openAISamples = Array.from({length:8},(_,index)=>{
       const start = new Date(Date.parse(openAIDay)-(7-index)*86_400_000);
