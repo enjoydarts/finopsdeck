@@ -21,6 +21,7 @@ export const messageParamNames = {
   "awsFocus.s3Permissions": ["current","data","metadata","version"],
   "awsFocus.s3Requirements": ["region"],
   "awsReconcile.unassigned": ["count"],
+  "azureFocus.comparisonOther": ["count"],
   "azureFocus.limits": ["columns","manifest","parts","rows","size"],
   "azureFocus.previewRows": ["shown","total"],
   "azureFocus.rowCount": ["rows"],

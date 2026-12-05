@@ -5,6 +5,7 @@ import {test} from 'node:test';
 import {createToken} from '../../../packages/core/src/security.ts';
 import {azureFocusPreviewFormLimit,confirmAzureFocusImport,createAzureFocusPreview,listAzureFocusImports,
   loadAzureFocusImport,loadAzureFocusSource,undoAzureFocusImport} from '../src/lib/server/azure-focus-imports.ts';
+import {loadAzureFocusMonthComparison} from '../src/lib/server/azure-focus-month-comparison.ts';
 
 const now = '2026-12-02T12:00:00.000Z';
 const origin = 'https://admin.example';
@@ -16,7 +17,8 @@ const costRow = {
   ServiceName:'Azure compute',ResourceId:'',BilledCost:'0.100000001',EffectiveCost:'0.10',ContractedCost:'0.2',ListCost:'0.30'
 };
 
-function exportRun(run:number, hour:number, groups:(string | Partial<typeof costRow>)[][] = [['Azure compute']],startDate = '2026-11-01T00:00:00Z') {
+function exportRun(run:number, hour:number, groups:(string | Partial<typeof costRow>)[][] = [['Azure compute']],startDate = '2026-11-01T00:00:00Z',
+  endDate = '2026-12-01T00:00:00Z') {
   const parts = groups.map((group,index) => ({
     name:'part' + index + '.csv',
     text:'\uFEFF' + [Object.keys(costRow).join(','),...group.map(row => Object.values({
@@ -26,14 +28,153 @@ function exportRun(run:number, hour:number, groups:(string | Partial<typeof cost
   const blobs = parts.map((part,i) => ({blobName:'folder/' + part.name,byteCount:Buffer.byteLength(part.text),dataRowCount:groups[i]!.length}));
   const manifest = JSON.stringify({
     manifestVersion:'2024-04-01',
-    exportConfig:{exportName:'daily',resourceId:subscription + '/providers/Microsoft.CostManagement/exports/daily',dataVersion:'1.0r2',type:'FocusCost'},
+    exportConfig:{exportName:'daily',resourceId:subscription + '/providers/Microsoft.CostManagement/exports/daily',
+      dataVersion:'1.0r2',type:'FocusCost',granularity:'Daily'},
     runInfo:{runId:'00000000-0000-4000-8000-' + String(run).padStart(12,'0'),submittedTime:`2026-12-02T${String(hour).padStart(2,'0')}:00:00.0000000Z`,
-      startDate,endDate:'2026-12-01T00:00:00Z'},
+      startDate,endDate},
     deliveryConfig:{fileFormat:'Csv',compressionMode:'None'},blobs,blobCount:blobs.length,
     byteCount:blobs.reduce((n,b) => n+b.byteCount,0),dataRowCount:groups.flat().length
   },null,2);
   return {manifest,parts};
 }
+
+const octStart='2026-10-01T00:00:00Z',octEnd='2026-10-31T00:00:00Z';
+const novStart='2026-11-01T00:00:00Z',novEnd='2026-11-30T00:00:00Z';
+const monthCost=(billed:string,effective:string,contracted:string,list:string)=>
+  ({BilledCost:billed,EffectiveCost:effective,ContractedCost:contracted,ListCost:list});
+
+test('compares closed Azure export months in their original FOCUS axes and reconciles each billed dimension',async()=>{
+  let reads=0;
+  using f=fixture(()=>{reads++;});
+  const previous=await f.save(exportRun(1,6,[[
+    {...monthCost('10.00000000001','2','9','12'),ServiceName:'Azure SQL',ResourceId:'resource-a'},
+    {...monthCost('-0.5','0','0','0'),ChargeCategory:'Credit',ServiceName:'Azure SQL'},
+    {...monthCost('0.5','0.6','0.7','0.8'),ChargeCategory:'Tax',ServiceName:'Azure SQL'},
+    {...monthCost('0','0','0','0'),BillingCurrency:'EUR'},
+    {...monthCost('42','42','42','42'),BillingAccountId:'/providers/Microsoft.Billing/billingAccounts/another'}
+  ]],octStart,octEnd));
+  const current=await f.save(exportRun(2,7,[[
+    {...monthCost('8','3','8','10'),ServiceName:'Azure SQL',ResourceId:'resource-a'},
+    {...monthCost('6','5','6','8'),ServiceName:'Azure compute',ResourceId:'resource-b'},
+    {...monthCost('-1','0','0','0'),ChargeCategory:'Adjustment',ChargeClass:'Correction',ServiceName:''},
+    {...monthCost('0','0','0','0'),BillingCurrency:'JPY'}
+  ]],novStart,novEnd));
+  reads=0;
+  const result=await loadAzureFocusMonthComparison(f.db,current.id);
+  assert.ok(result);
+  assert.equal(result.state,'ready');
+  assert.equal(reads,1);
+  assert.deepEqual([result.current.id,result.previous?.id],[current.id,previous.id]);
+  assert.deepEqual(result.gaps.map(row=>[row.billingAccountId.toLowerCase(),row.currency,row.missing]),[
+    [costRow.BillingAccountId.toLowerCase(),'EUR','current'],
+    [costRow.BillingAccountId.toLowerCase(),'JPY','previous'],
+    ['/providers/microsoft.billing/billingaccounts/another','USD','current']
+  ]);
+  assert.equal(result.comparisons.length,1);
+  const actual=result.comparisons[0]!;
+  assert.deepEqual([actual.billed,actual.effective,actual.contracted,actual.list],[
+    {current:'13',previous:'10.00000000001',delta:'2.99999999999'},
+    {current:'8',previous:'2.6',delta:'5.4'},
+    {current:'14',previous:'9.7',delta:'4.3'},
+    {current:'18',previous:'12.8',delta:'5.2'}
+  ]);
+  assert.deepEqual(actual.services.items.map(row=>[row.label,row.delta]),[['Azure compute','6'],['Azure SQL','-2.00000000001']]);
+  assert.deepEqual(actual.resources.items.map(row=>[row.label,row.delta]),[['resource-b','6'],['resource-a','-2.00000000001']]);
+  for (const dimension of [actual.services,actual.resources]) {
+    assert.deepEqual(dimension.unattributed,{current:'-1',previous:'0',delta:'-1'});
+  }
+  assert.deepEqual(actual.categories.items.map(row=>[row.id,row.delta]),[
+    ['Usage','3.99999999999'],['Correction','-1'],['Credit','0.5'],['Tax','-0.5']
+  ]);
+});
+
+test('requires closed complete Azure months, a shared export definition and active revisions',async()=>{
+  using f=fixture();
+  const original=exportRun(1,6,[['current']],novStart,novEnd);
+  const current=await f.save(original);
+  assert.equal((await loadAzureFocusMonthComparison(f.db,current.id))?.state,'missing_previous');
+  const previous=await f.save(exportRun(2,7,[['previous']],octStart,octEnd));
+  assert.equal((await loadAzureFocusMonthComparison(f.db,current.id))?.state,'ready');
+  const superseding=exportRun(3,8,[['different export']],novStart,novEnd);
+  const manifest=JSON.parse(superseding.manifest);
+  manifest.exportConfig.exportName='another-export';
+  manifest.exportConfig.resourceId=subscription+'/providers/Microsoft.CostManagement/exports/another-export';
+  const replacement=await f.save({...superseding,manifest:JSON.stringify(manifest)});
+  assert.equal(await loadAzureFocusMonthComparison(f.db,current.id),null);
+  assert.equal((await loadAzureFocusMonthComparison(f.db,replacement.id))?.state,'different_export');
+  assert.equal(await undoAzureFocusImport(f.db,replacement.id,now),true);
+  assert.equal((await loadAzureFocusMonthComparison(f.db,current.id))?.previous?.id,previous.id);
+  const partial=await f.save(exportRun(4,9,[['partial']],novStart,'2026-11-29T00:00:00Z'));
+  assert.equal((await loadAzureFocusMonthComparison(f.db,partial.id))?.state,'ineligible');
+  const early=exportRun(5,9,[['published early']],novStart,novEnd);
+  const earlyManifest=JSON.parse(early.manifest);
+  earlyManifest.runInfo.submittedTime='2026-11-30T23:59:59.9999999Z';
+  // A separate account-free fixture represents a saved run whose actual execution preceded the close.
+  using isolated=fixture();
+  const earlyBatch=await isolated.save({...early,manifest:JSON.stringify(earlyManifest)});
+  assert.equal((await loadAzureFocusMonthComparison(isolated.db,earlyBatch.id))?.state,'ineligible');
+});
+
+test('a leap-February Azure export keeps explicit zeros, repeated rows and exact omitted-driver amounts',async()=>{
+  using f=fixture();
+  const rootScope=costRow.BillingAccountId;
+  const charge=(n:number,amount:string)=>({...monthCost(amount,amount,amount,amount),ServiceName:'service-'+n,ResourceId:'resource-'+n});
+  const zero={...monthCost('0','0','0','0'),BillingCurrency:'JPY'};
+  const janRows=Array.from({length:15},(_,i)=>charge(i,'1'));
+  const febRows=Array.from({length:15},(_,i)=>charge(i,String(i+2)));
+  const january=await f.save(exportRun(1,6,[[...janRows,zero]],'2024-01-01T00:00:00Z','2024-01-31T00:00:00Z'));
+  const february=await f.save(exportRun(2,7,[[...febRows,febRows.at(-1)!,{...zero,BillingAccountId:rootScope.toLowerCase()}]],
+    '2024-02-01T00:00:00Z','2024-02-29T00:00:00Z'));
+  const result=await loadAzureFocusMonthComparison(f.db,february.id);
+  assert.equal(result?.state,'ready');
+  assert.equal(result?.previous?.id,january.id);
+  assert.deepEqual(result?.gaps,[]);
+  assert.deepEqual(result?.comparisons.map(row=>[row.currency,row.billed.delta]),[['JPY','0'],['USD','136']]);
+  const usd=result?.comparisons.find(row=>row.currency==='USD');
+  for (const breakdown of [usd?.services,usd?.resources]) {
+    assert.equal(breakdown?.items.length,12);
+    assert.deepEqual(breakdown?.other,{count:3,current:'9',previous:'3',delta:'6'});
+    assert.equal(breakdown?.items[0]?.delta,'31');
+  }
+});
+
+test('Azure comparison reports its partition limit and never returns a partial sum',async()=>{
+  using f=fixture();
+  await f.save(exportRun(1,6,[['previous']],octStart,octEnd));
+  const rows=Array.from({length:65},(_,i)=>({...costRow,BillingAccountId:'/providers/Microsoft.Billing/billingAccounts/partition'+i}));
+  const current=await f.save(exportRun(2,7,[rows],novStart,novEnd));
+  const result=await loadAzureFocusMonthComparison(f.db,current.id);
+  assert.deepEqual([result?.state,result?.comparisons,result?.gaps],['too_many_partitions',[],[]]);
+});
+
+test('withholds an Azure comparison when archived manifests lack recognized matching granularity',async()=>{
+  for (const granularity of [undefined,false,'Monthly'] as const) {
+    using f=fixture();
+    const first=exportRun(1,6,[['previous']],octStart,octEnd);
+    const later=exportRun(2,7,[['current']],novStart,novEnd);
+    for (const source of granularity==='Monthly' ? [first] : [first,later]) {
+      const manifest=JSON.parse(source.manifest);
+      manifest.exportConfig.granularity=granularity;
+      source.manifest=JSON.stringify(manifest);
+    }
+    await f.save(first);
+    const current=await f.save(later);
+    const comparison=await loadAzureFocusMonthComparison(f.db,current.id);
+    assert.deepEqual([comparison?.state,comparison?.comparisons],['different_export',[]]);
+  }
+});
+
+test('groups subscription ARM resource ID casing while preserving opaque resource names',async()=>{
+  using f=fixture();
+  const arm=subscription+'/resourceGroups/Prod/providers/Microsoft.Compute/virtualMachines/web';
+  await f.save(exportRun(1,6,[[{ResourceId:arm},{ResourceId:'Vendor/Deployment'}]],octStart,octEnd));
+  const current=await f.save(exportRun(2,7,[[{ResourceId:arm.toLowerCase()},{ResourceId:'vendor/deployment'}]],novStart,novEnd));
+  const comparison=await loadAzureFocusMonthComparison(f.db,current.id);
+  const resources=comparison?.comparisons[0]?.resources.items;
+  assert.deepEqual(resources?.map(row=>[row.label,row.delta]),[
+    ['Vendor/Deployment','-0.100000001'],['vendor/deployment','0.100000001'],[arm.toLowerCase(),'0']
+  ]);
+});
 
 function fixture(observeRead?:(result:unknown)=>void) {
   const sql = new DatabaseSync(':memory:');
@@ -42,7 +183,11 @@ function fixture(observeRead?:(result:unknown)=>void) {
     const statement = sql.prepare(query);
     return {
       bind:(...values:SQLInputValue[]) => prepare(query,values),
-      all:async () => ({results:statement.all(...args)}),
+      all:async () => {
+        const results=statement.all(...args);
+        observeRead?.(results);
+        return {results};
+      },
       first:async () => {
         const result=statement.get(...args) ?? null;
         observeRead?.(result);

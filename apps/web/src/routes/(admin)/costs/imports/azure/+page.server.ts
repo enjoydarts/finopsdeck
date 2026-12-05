@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {azureFocusLimits,type AzureFocusSource} from '$lib/server/azure-focus-format';
 import {azureFocusPreviewFormLimit,confirmAzureFocusImport,createAzureFocusPreview,listAzureFocusImports,
   loadAzureFocusImport,undoAzureFocusImport} from '$lib/server/azure-focus-imports';
+import {loadAzureFocusMonthComparison} from '$lib/server/azure-focus-month-comparison';
 import {readForm} from '$lib/server/forms';
 import type {Actions,PageServerLoad} from './$types';
 
@@ -31,7 +32,10 @@ export const load:PageServerLoad = async ({locals,url}) => {
   const [history,batch] = await Promise.all([
     listAzureFocusImports(DB,parseId(url.searchParams.get('before'))),id ? loadAzureFocusImport(DB,id,page) : null
   ]);
-  return {limits:azureFocusLimits,history,batch};
+  const selected = batch?.batch;
+  const comparisonOpen = selected?.active === true && url.searchParams.get('compare') === '1';
+  const monthComparison = comparisonOpen ? await loadAzureFocusMonthComparison(DB,selected.id) : null;
+  return {limits:azureFocusLimits,history,batch,comparisonOpen,monthComparison};
 };
 
 export const actions:Actions = {

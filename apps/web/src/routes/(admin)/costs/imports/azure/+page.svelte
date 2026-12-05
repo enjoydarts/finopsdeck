@@ -1,12 +1,14 @@
 <script lang="ts">
   import { formatAlertValue } from '$lib/alert-values';
   import { formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
+  import AzureFocusMonthComparison from './AzureFocusMonthComparison.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
   const importsPath = '/costs/imports';
   const azurePath = importsPath + '/azure';
   const batchHeading = 'azure-focus-batch';
+  const comparisonHeading = 'azure-focus-month-comparison';
   const previewHeading = 'azure-focus-preview';
   const historyHeading = 'azure-focus-history';
   const reportingTimeZone = 'UTC';
@@ -53,8 +55,10 @@
     return query;
   }
 
-  function selectionHref(batch: string | null, before: string | null, section: string, page = 1) {
+  function selectionHref(batch: string | null, before: string | null, section: string, page = 1,
+    compare = data.comparisonOpen && batch === selectedId) {
     const query = selectionQuery(batch, before, page);
+    if (compare) query.set('compare', '1');
     return azurePath + (query.size ? '?' + query : '') + '#' + section;
   }
 
@@ -247,6 +251,14 @@
     {#if batch.undoneAt}
       <p class="panel-note" role="status">{t(locale, 'invoiceImport.undoneAt', { date: batch.undoneAt })}</p>
     {:else}
+      {#if batch.active}
+        {@const previous = data.monthComparison?.previous}
+        <AzureFocusMonthComparison {locale} {costColumns} id={comparisonHeading} open={data.comparisonOpen}
+          comparison={data.monthComparison}
+          toggleHref={selectionHref(batch.id, data.history.before,
+            data.comparisonOpen ? batchHeading : comparisonHeading, detail.page, !data.comparisonOpen)}
+          previousHref={previous ? selectionHref(previous.id, data.history.before, batchHeading, 1, false) : null} />
+      {/if}
       {@render detailRows(detail, batchHeading)}
       {#if detail.totalPages > 1}
         <nav class="action-row panel-actions" aria-labelledby="azure-focus-row-pages">

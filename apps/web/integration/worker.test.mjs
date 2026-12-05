@@ -1846,9 +1846,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       deliveryConfig:{partitionData:true,dataOverwriteBehavior:'CreateNewReport',fileFormat:'Csv',compressionMode:'None'},
       runInfo:{executionType:'OnDemand',submittedTime:focusDelivery,runId:azureRun,startDate:'2026-10-01T00:00:00',
         endDate:'2026-10-31T00:00:00Z'},blobs:azureBlobs});
-    const azureUpload = (parts = azureParts) => {
+    const azureUpload = (parts = azureParts, manifest = azureManifest) => {
       const upload = new FormData();
-      upload.append('manifest',new File([azureManifest],'manifest.json'));
+      upload.append('manifest',new File([manifest],'manifest.json'));
       for (const part of parts) upload.append('files',new File([part.text],part.name));
       upload.append('complete','on');
       return upload;
@@ -1873,7 +1873,49 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(azureId,/^[a-f0-9-]{36}$/);
     const viewAzureBatch = await request(azureLocation.pathname + azureLocation.search);
     assert.equal(viewAzureBatch.status,200);
-    assert.match(await viewAzureBatch.text(),/id="azure-focus-batch"/);
+    const viewAzureHtml = await viewAzureBatch.text();
+    assert.match(viewAzureHtml,/id="azure-focus-batch"/);
+    assert.doesNotMatch(viewAzureHtml,/data-azure-focus-month-comparison(?:[\s=>])/);
+    const compareAzure = azureLocation.pathname + azureLocation.search + '&compare=1';
+    assert.equal((await request(compareAzure,{authenticated:false})).status,303);
+    const withoutPrevious = await request(compareAzure);
+    assert.equal(withoutPrevious.status,200);
+    assert.match(await withoutPrevious.text(),/data-azure-focus-month-comparison-state="missing_previous"/);
+    const priorAzureRow={...azureRow,BilledCost:'10.125',EffectiveCost:'9',ContractedCost:'11',ListCost:'13',
+      BillingPeriodStart:'2026-09-01T00:00:00Z',BillingPeriodEnd:'2026-10-01T00:00:00Z',
+      ChargePeriodStart:'2026-09-09T00:00:00Z',ChargePeriodEnd:'2026-09-10T00:00:00Z'};
+    const priorAzureParts=[{name:'part0.csv',text:focusCsv(priorAzureRow,
+      {...priorAzureRow,BilledCost:'0',EffectiveCost:'0',ContractedCost:'0',ListCost:'0',BillingCurrency:'JPY'})}];
+    const priorAzureManifest=JSON.parse(azureManifest);
+    const priorAzureRun='ba000000-0000-4000-8000-000000000002';
+    priorAzureManifest.runInfo={executionType:'OnDemand',submittedTime:'2026-10-02T12:00:00.000Z',runId:priorAzureRun,
+      startDate:'2026-09-01T00:00:00Z',endDate:'2026-09-30T00:00:00Z'};
+    priorAzureManifest.blobCount=1;
+    priorAzureManifest.byteCount=Buffer.byteLength(priorAzureParts[0].text);
+    priorAzureManifest.blobs=[{blobName:`finopsdeck/20260901-20260930/${priorAzureRun}/part0.csv`,
+      byteCount:priorAzureManifest.byteCount,dataRowCount:2}];
+    const priorAzurePreview=await request(azureImportPath+'?/preview',{
+      body:azureUpload(priorAzureParts,JSON.stringify(priorAzureManifest)),headers:{accept:'text/html'}
+    });
+    assert.equal(priorAzurePreview.status,200);
+    const priorAzureToken=(await priorAzurePreview.text()).match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(priorAzureToken);
+    const priorAzureConfirmation=await request(azureImportPath+'?/confirm',{data:{preview:priorAzureToken}});
+    assert.equal(priorAzureConfirmation.status,303);
+    const priorAzureId=new URL(priorAzureConfirmation.headers.get('location'),base).searchParams.get('batch');
+    assert.match(priorAzureId,/^[a-f0-9-]{36}$/);
+    const comparedAzure=await request(compareAzure);
+    assert.equal(comparedAzure.status,200);
+    const comparedAzureHtml=await comparedAzure.text();
+    assert.match(comparedAzureHtml,/data-azure-focus-month-comparison-state="ready"/);
+    assert.match(comparedAzureHtml,/data-azure-focus-month-comparison-currency="USD"/);
+    assert.doesNotMatch(comparedAzureHtml,/data-azure-focus-month-comparison-currency="JPY"/);
+    assert.ok(comparedAzureHtml.includes(priorAzureId));
+    assert.ok(comparedAzureHtml.includes(formatAlertValue('ja','5.1251','USD','money')));
+    for (const axis of ['billed','effective','contracted','list'])
+      assert.ok(comparedAzureHtml.includes(`data-azure-focus-month-comparison-axis="${axis}"`));
+    assert.equal((await request(azureImportPath+'?/undo',{data:{batchId:priorAzureId}})).status,303);
+    assert.match(await (await request(compareAzure)).text(),/data-azure-focus-month-comparison-state="missing_previous"/);
     const azureExport = azureImportPath + '/' + azureId + '/export';
     assert.equal((await request(azureExport,{authenticated:false})).status,303);
     const archivedManifest = await request(azureExport);
