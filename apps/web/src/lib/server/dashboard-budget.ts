@@ -1,4 +1,5 @@
 import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics, githubOrganizationBudgetDailyAmount, githubOrganizationSkuAccount, githubOrganizationSkuBudgetDailyAmount } from './budget-daily-evidence.ts';
+import { cloudflareBudgetKey, isCloudflareBudgetMetric, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
@@ -32,6 +33,8 @@ const numericSku = `(r.metric_id='github.daily_net_cost' AND r.coverage='resourc
 const ledgerMetric = `(r.measurement='daily' AND (orgProof.billing_account_key IS NOT NULL OR ${numericSku}
   OR (r.coverage='account' AND r.resource_id='account' AND r.metric_id IN (${budgetDailyLedgerMetrics.map(metric => `'${metric}'`).join(',')}))))`;
 type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'periodStart'|'periodEnd'|'observedAt'> & {
+  coverage: string;
+  measurement: string;
   status: string;
   lastError: string | null;
   lastAttemptAt: number | null;
@@ -56,6 +59,11 @@ function totalDailyAmounts(days: string | null): string | null {
   return total;
 }
 
+function usesCloudflareBudgetReceipts(row: BudgetReading) {
+  return row.providerId === 'cloudflare' && row.status !== 'paused' && row.resourceId === 'account' &&
+    row.coverage === 'account' && row.measurement === 'daily' && isCloudflareBudgetMetric(row.metricId);
+}
+
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
@@ -74,7 +82,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       LIMIT 31
     ), candidates AS MATERIALIZED (
       SELECT r.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId, c.status,
-        r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold,
+        r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold, r.coverage, r.measurement,
         c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt,
         CASE WHEN NOT (${ledgerMetric}) OR m.observed_at = c.last_collected_at THEN m.observed_at END AS currentCostAt,
         a.amount AS cachedAmount, a.observed_at AS cachedAt, m.period_start AS pointStart, m.period_end AS pointEnd,
@@ -95,6 +103,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
           END AS snapshotAt
       FROM budget_rules r CROSS JOIN connections c ON c.id = r.connection_id
       LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
+        AND c.provider_id <> 'cloudflare'
         AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
         AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
       LEFT JOIN cost_records orgProof ON orgProof.connection_id=m.connection_id
@@ -129,7 +138,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       FROM candidates p JOIN days d ON d.start<=p.pointStart
       WHERE p.organizationPayer IS NOT NULL AND p.snapshotAt IS NOT NULL
     )
-    SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold,
+    SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold, p.coverage, p.measurement,
       p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,p.organizationPayer,
       CASE WHEN p.pointEnd = substr(p.snapshotAt,1,10) || 'T00:00:00.000Z'
         AND p.snapshotAt = strftime('%Y-%m-%dT%H:%M:%fZ',p.snapshotAt,'+0 seconds')
@@ -139,12 +148,18 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
         ) ELSE (SELECT json_group_array(${dailyAmount}) FROM days d WHERE d.start<=p.pointStart) END END AS dailyAmounts
     FROM candidates p ORDER BY p.connectionId, p.resourceId, p.metricId, p.currency
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
-  const rows = results.map(({status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
-    organizationPayer:_organizationPayer,...rule}): DashboardBudgetRow => {
+  const cloudflareConnections = [...new Set(results.filter(usesCloudflareBudgetReceipts).map(row => row.connectionId))];
+  const cloudflare = cloudflareConnections.length ? await loadCloudflareBudgetEvidence(db, now, cloudflareConnections) : null;
+  const rows = results.map((row): DashboardBudgetRow => {
+    const {status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
+      organizationPayer:_organizationPayer,coverage:_coverage,measurement:_measurement,...rule} = row;
+    const receiptBased = rule.providerId === 'cloudflare';
+    const scope = usesCloudflareBudgetReceipts(row) ? cloudflare?.get(rule.connectionId) : undefined;
+    const assessment = scope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency));
     const live = verifiedLedger === 1;
-    const amount = live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
-    const observedAt = live ? amount === null ? null : snapshotAt : cachedAt;
-    const currentReceipt = snapshotAt ?? currentCostAt;
+    const amount = receiptBased ? assessment?.amount ?? null : live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
+    const observedAt = receiptBased ? assessment?.observedAt ?? null : live ? amount === null ? null : snapshotAt : cachedAt;
+    const currentReceipt = receiptBased ? scope?.latestReceiptAt ?? null : snapshotAt ?? currentCostAt;
     let state: DashboardBudgetRow['state'] = 'waiting';
     if (status === 'paused') state = 'paused';
     // A partial snapshot can successfully measure this cost while an unrelated API fails.
@@ -154,7 +169,8 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       state = 'collection_error';
     }
     else if (observedAt !== null && amount !== null) {
-      state = now.getTime() - Date.parse(observedAt) >= graceMs.get(rule.providerId)! ? 'stale' : 'ready';
+      // Cloudflare receipt coverage follows the closed-day import cutoff.
+      state = !receiptBased && now.getTime() - Date.parse(observedAt) >= graceMs.get(rule.providerId)! ? 'stale' : 'ready';
     }
     return {...rule,...month,state,observedAt,amount:state === 'ready' ? amount : null,
       difference:state === 'ready' && amount !== null ? subtractDecimal(rule.threshold,amount) : null};

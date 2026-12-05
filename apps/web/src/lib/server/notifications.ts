@@ -1,8 +1,11 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
+import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
 import { openAIAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMetric,
+  loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
 import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
 import type { ReportCadence } from './scheduled-reports.ts';
@@ -119,6 +122,9 @@ interface ClaimedDelivery {
   threshold: string | null;
   thresholdUnit: string | null;
   limitValue: string | null;
+  thresholdResource: string | null;
+  thresholdPeriodStart: string | null;
+  thresholdPeriodEnd: string | null;
   anomalyKind: keyof typeof anomalyLabels | null;
   anomalyDay: string | null;
   anomalyId: string | null;
@@ -131,6 +137,32 @@ interface ClaimedDelivery {
   ociDimensionIncidentId: string | null;
   scheduledReportCadence: ReportCadence | null;
   scheduledReportPayload: string | null;
+}
+
+async function cloudflareBudgetDeliveryAmount(db:D1Database, job:ClaimedDelivery, id:number, token:string, now:Date) {
+  const {connectionId,metricId,currency,threshold,thresholdResource,thresholdPeriodStart,thresholdPeriodEnd} = job;
+  if (!connectionId || !metricId || !isCloudflareBudgetMetric(metricId) ||
+    thresholdResource !== 'account' || !currency || !threshold) return null;
+  const scope = (await loadCloudflareBudgetEvidence(db,now,[connectionId])).get(connectionId);
+  if (!scope || scope.periodStart !== thresholdPeriodStart || scope.periodEnd !== thresholdPeriodEnd) return null;
+  const assessment = scope.assessments.get(cloudflareBudgetKey(metricId,currency));
+  if (!assessment) throw new Error('cloudflare_budget_evidence_pending');
+
+  // Recheck the evidence and notification consent against the leased outbox row before sending.
+  const deliverable = await db.prepare(`
+    SELECT ${cloudflareBudgetProofCurrent('?5','c.id','v.currency')} AS evidenceCurrent FROM notification_outbox o
+    JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN threshold_alerts v ON v.id=o.threshold_alert_id
+    JOIN connections c ON c.id=v.connection_id AND c.provider_id='cloudflare' AND c.status<>'paused'
+    JOIN budget_rules r ON r.connection_id=v.connection_id AND r.metric_id=v.metric_id
+      AND r.resource_id=v.resource_id AND r.currency=v.currency AND r.threshold=v.threshold
+      AND r.coverage='account' AND r.measurement='daily' AND r.notify=1
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending' AND v.resolved_at IS NULL AND v.threshold=?4
+  `).bind(id,token,job.revision,threshold,JSON.stringify(assessment.proof)).first<{evidenceCurrent:number}>();
+  if (!deliverable) return null;
+  // A simultaneous revision may also restore the evidence. Use the bounded outbox retry.
+  if (deliverable.evidenceCurrent !== 1) throw new Error('cloudflare_budget_evidence_pending');
+  return subtractDecimal(assessment.amount,threshold).startsWith('-') ? null : assessment.amount;
 }
 
 function anomalyLink(origin: string, id: string) {
@@ -244,6 +276,7 @@ export async function drainNotificationOutbox(
           COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
           COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
           v.unit AS thresholdUnit, v.limit_value AS limitValue,
+          v.resource_id AS thresholdResource, v.period_start AS thresholdPeriodStart, v.period_end AS thresholdPeriodEnd,
           i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay, i.id AS anomalyId,
           i.cloudflare_zone_id IS NOT NULL AS cloudflareZone,
           CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
@@ -259,7 +292,6 @@ export async function drainNotificationOutbox(
         WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
       `).bind(id, token).first<ClaimedDelivery>();
       if (!job) continue;
-      const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       let message: string;
       if (job.scheduledReportCadence !== null) {
         const snapshot: ReportSnapshot = JSON.parse(job.scheduledReportPayload!);
@@ -298,6 +330,14 @@ export async function drainNotificationOutbox(
           t(job.locale, 'contracts.cycleAmount') + ' · ' + formatAlertValue(job.locale, reminder.amount, reminder.currency, 'money'),
           job.origin + '/costs/contracts/' + encodeURIComponent(reminder.id)
         ].join('\n');
+      } else if (job.providerId === 'cloudflare' && job.alertKind === 'budget_threshold') {
+        const amount = await cloudflareBudgetDeliveryAmount(db,job,id,token,new Date(clock()));
+        if (amount === null) {
+          await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'")
+            .bind(id,token).run();
+          continue;
+        }
+        message = deliveryMessage({...job,amount});
       } else {
         message = deliveryMessage(job);
       }
@@ -332,6 +372,7 @@ export async function drainNotificationOutbox(
           continue;
         }
       }
+      const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);
         result = delivery.state === 'rate-limited' ? 'retry' : delivery.state;

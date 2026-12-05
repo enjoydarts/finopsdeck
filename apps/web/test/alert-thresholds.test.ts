@@ -7,6 +7,8 @@ import { createToken, encryptCredentials } from '../../../packages/core/src/secu
 import { emailMetrics } from '../../../packages/providers/resend/definition.ts';
 import { enqueueConnection,runCollection,runScheduler } from '../src/lib/server/collector.ts';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { cloudflareBudgetAlertWrites } from '../src/lib/server/cloudflare-budget-alerts.ts';
+import { preparedCloudflareBillingReceiptWrites } from '../src/lib/server/cloudflare-cost-evidence.ts';
 import { completedInventoryWrites } from '../src/lib/server/account-resources.ts';
 import collectorWorker from '../src/collector-worker.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
@@ -1697,4 +1699,177 @@ test('Venice clears a retired current DIEM quota only after the balance source c
   await snapshot('2026-11-30T10:35:00.000Z',null);
   assert.deepEqual(all(current),[]);
   assert.deepEqual(all("SELECT value FROM observations WHERE metric_id = 'venice.diem_balance'"),[{value:'8'}]);
+});
+
+test('Cloudflare dated billing history reconciles a saved budget, hysteresis and pending deliveries', async () => {
+  const accountId = 'a'.repeat(32);
+  const {all,collect,sqlite} = await fixture('cloudflare',{apiKey:'fixture',accountId});
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const metric = 'cloudflare.daily_billed_usage_cost';
+  const anchor = '2026-12-01T00:00:00.000Z';
+  sqlite.prepare("INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','100',1,'initial')").run(metric);
+  sqlite.exec("INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','r','fixture',1)");
+  async function revise(date:string,at:string,amount:string|null) {
+    const start = date + 'T00:00:00.000Z';
+    const end = new Date(Date.parse(start) + 86_400_000).toISOString();
+    sqlite.prepare("INSERT OR REPLACE INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c',?,?,'pending')")
+      .run(date,date);
+    let billingReads = 0;
+    await collect(at,(input:string) => {
+      const path = new URL(input).pathname;
+      if (path.endsWith('/graphql')) {
+        return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[],bandwidth:[]}]}}});
+      }
+      assert.ok(path.endsWith('/billable-usage'));
+      billingReads++;
+      const result = amount === null ? [] : [{BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:anchor,
+        ChargeCategory:'Usage',ChargePeriodStart:start,ChargePeriodEnd:end,BilledCost:amount,ServiceName:'Workers'}];
+      return Response.json({success:true,errors:[],result});
+    },undefined,at,date);
+    assert.equal(billingReads,1);
+  }
+  const history = () => all("SELECT amount,resolved_at FROM threshold_alerts WHERE kind='budget_threshold'");
+  const cache = () => all('SELECT amount,point_value,point_period_end FROM budget_observations');
+  const pending = () => all("SELECT id FROM notification_outbox WHERE state='pending' AND threshold_alert_id IS NOT NULL").length;
+  const december1 = '2026-12-01', december2 = '2026-12-02', through = '2026-12-03T00:00:00.000Z';
+  await revise(december1,'2026-12-02T09:00:00.000Z','60.000000000000000001');
+  assert.deepEqual(history(),[]);
+  assert.deepEqual(cache(),[{amount:'60.000000000000000001',point_value:'60.000000000000000001',point_period_end:december2+'T00:00:00.000Z'}]);
+  await revise(december2,'2026-12-03T09:00:00.000Z','39.999999999999999999');
+  assert.deepEqual(history(),[{amount:'100',resolved_at:null}]);
+  assert.match(String(all('SELECT id FROM threshold_alerts')[0]?.id),/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(pending(),1);
+  await revise(december1,'2026-12-03T10:00:00.000Z','58');
+  assert.deepEqual(history(),[{amount:'97.999999999999999999',resolved_at:null}]);
+  assert.deepEqual(cache(),[{amount:'97.999999999999999999',point_value:'39.999999999999999999',point_period_end:through}]);
+  await revise(december1,'2026-12-03T11:00:00.000Z',null);
+  assert.equal(pending(),0);
+  assert.deepEqual(cache(),[]);
+  assert.deepEqual(history(),[{amount:'97.999999999999999999',resolved_at:null}]);
+  const recovery = '2026-12-03T12:00:00.000Z';
+  await revise(december1,recovery,'55.000000000000000001');
+  assert.deepEqual(history(),[{amount:'95',resolved_at:recovery}]);
+  await revise(december1,'2026-12-03T13:00:00.000Z','80');
+  assert.deepEqual(history(),[{amount:'95',resolved_at:recovery}]);
+  assert.equal(pending(),0);
+  assert.deepEqual(all('SELECT cloudflare_daily_billing_enabled FROM cost_anomaly_notification_settings'),[{cloudflare_daily_billing_enabled:0}]);
+});
+
+test('Cloudflare automatic billing reconciles product and account rules from the one opted-in dated read', async t => {
+  const observedAt = '2026-12-02T10:00:00.000Z';
+  t.mock.method(Date,'now',()=>Date.parse(observedAt));
+  const accountId = 'b'.repeat(32);
+  const {all,collect,sqlite} = await fixture('cloudflare',{apiKey:'fixture',accountId});
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  sqlite.exec(`UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id='c',cloudflare_daily_billing_enabled=1;
+    INSERT INTO budget_rules VALUES
+      ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','7',1,'a'),
+      ('c','account','cloudflare.daily_workers_billed_usage_cost','USD','account','daily','4',0,'b');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','r','fixture',1)`);
+  let datedBillingReads = 0;
+  await collect(observedAt,(input:string) => {
+    const {pathname,searchParams} = new URL(input);
+    if (pathname.endsWith('/graphql')) {
+      return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[],bandwidth:[]}]}}});
+    }
+    if (pathname.endsWith('/d1/database')) return Response.json(d1List(1,0,[]));
+    if (pathname.endsWith('/r2/metrics')) return Response.json({success:true,errors:[],result:{}});
+    assert.ok(pathname.endsWith('/billable-usage'));
+    if (!searchParams.has('from')) return Response.json({success:true,errors:[],result:[]});
+    datedBillingReads++;
+    const common = {BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:'2026-12-01T00:00:00.000Z',
+      ChargeCategory:'Usage',ChargePeriodStart:'2026-12-01T00:00:00.000Z',ChargePeriodEnd:'2026-12-02T00:00:00.000Z'};
+    return Response.json({success:true,errors:[],result:[
+      {...common,ServiceName:'Workers',BilledCost:'4'}, {...common,ServiceName:'D1',BilledCost:'3'}
+    ]});
+  });
+  assert.equal(datedBillingReads,1);
+  assert.deepEqual(all('SELECT state FROM cloudflare_daily_billing_run'),[{state:'recorded'}]);
+  assert.deepEqual(all("SELECT metric_id,amount FROM threshold_alerts WHERE kind='budget_threshold' ORDER BY metric_id"),[
+    {metric_id:'cloudflare.daily_billed_usage_cost',amount:'7'},{metric_id:'cloudflare.daily_workers_billed_usage_cost',amount:'4'}
+  ]);
+  assert.deepEqual(all('SELECT a.metric_id FROM notification_outbox o JOIN threshold_alerts a ON a.id=o.threshold_alert_id'),[
+    {metric_id:'cloudflare.daily_billed_usage_cost'}
+  ]);
+});
+
+test('Cloudflare rechecks the rule, lease, winning receipt, and each currency proof after pre-reading the month', async () => {
+  const {all,db,sqlite} = await fixture('cloudflare');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const metric = 'cloudflare.daily_billed_usage_cost';
+  const anchor = '2026-12-01T00:00:00.000Z', firstDate = '2026-12-01', secondDate = '2026-12-02';
+  const original = '2026-12-02T09:00:00.000Z', now = '2026-12-03T09:00:00.000Z';
+  const job = {connectionId:'c',generation:0,leaseToken:'fixture',historyDate:secondDate};
+  const receipt = {date:secondDate,observedAt:now,account:'payer',zoneCharges:null,charges:JSON.stringify([
+    ['USD',metric,'4',anchor,false],['EUR',metric,'8',anchor,false]
+  ])};
+  sqlite.exec(`UPDATE connections SET lease_token='fixture';
+    INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('peer','cloudflare','P','connected','fixture',0);
+    INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c','2026-12-02','2026-12-02','pending');
+    INSERT INTO budget_rules VALUES
+      ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','7',1,'usd-rule'),
+      ('c','account','cloudflare.daily_billed_usage_cost','EUR','account','daily','10',1,'eur-rule')`);
+  const insert = sqlite.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,'payer',?)`);
+  const firstCharges = JSON.stringify([['USD',metric,'3',anchor,false],['EUR',metric,'2',anchor,false]]);
+  insert.run('c',firstDate,original,firstCharges);
+  const plan = await cloudflareBudgetAlertWrites(db,job,receipt);
+  const writes = [...preparedCloudflareBillingReceiptWrites(db,job,receipt),...plan];
+  // A finished history job or a released lease cannot create any events.
+  sqlite.exec("UPDATE connection_backfills SET status='completed'");
+  await db.batch(writes);
+  sqlite.exec("UPDATE connection_backfills SET status='pending'; UPDATE connections SET lease_token='replacement'");
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'),[]);
+  sqlite.exec("UPDATE connections SET lease_token='fixture'");
+  // Even at a tied instant the previously accepted financial payload wins.
+  insert.run('c',secondDate,now,'[]');
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'),[]);
+  sqlite.prepare('DELETE FROM cloudflare_daily_billing_receipts WHERE connection_id=? AND charge_date=?').run('c',secondDate);
+  // A concurrent change invalidates just its currency, across all days and every proposed rule.
+  insert.run('peer',firstDate,now,JSON.stringify([['USD',metric,'0',anchor,false],['EUR',metric,'2',anchor,false]]));
+  sqlite.exec("UPDATE budget_rules SET revision='changed' WHERE currency='EUR'");
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'),[]);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'),[]);
+  sqlite.exec("UPDATE budget_rules SET revision='eur-rule' WHERE currency='EUR'");
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT currency,amount FROM threshold_alerts'),[{currency:'EUR',amount:'10'}]);
+  assert.deepEqual(all('SELECT currency,amount FROM budget_observations'),[{currency:'EUR',amount:'10'}]);
+  // A late replay of an older month does not plan a current-month event.
+  assert.deepEqual(await cloudflareBudgetAlertWrites(db,{...job,historyDate:'2026-11-30'},{...receipt,date:'2026-11-30'}),[]);
+});
+
+test('Cloudflare preserves a queued alert when a peer restores an earlier day during a later-day correction', async () => {
+  const {all,db,sqlite} = await fixture('cloudflare');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const metric = 'cloudflare.daily_billed_usage_cost';
+  const anchor = '2026-12-01T00:00:00.000Z', firstDate = '2026-12-01', secondDate = '2026-12-02';
+  sqlite.exec(`UPDATE connections SET lease_token='fixture';
+    INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('peer','cloudflare','P','connected','fixture',0);
+    INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c','2026-12-02','2026-12-02','pending');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','fixture',1);
+    INSERT INTO budget_rules VALUES ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','10',1,'rule')`);
+  const charge = (amount:string) => JSON.stringify([['USD',metric,amount,anchor,false]]);
+  const put = sqlite.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,'payer',?)`);
+  put.run('c',firstDate,'2026-12-02T09:00:00.000Z',charge('7'));
+  const job = {connectionId:'c',generation:0,leaseToken:'fixture',historyDate:secondDate};
+  const plan = async (observedAt:string,amount:string) => {
+    const receipt = {account:'payer',date:secondDate,observedAt,charges:charge(amount),zoneCharges:null};
+    return [...preparedCloudflareBillingReceiptWrites(db,job,receipt),...await cloudflareBudgetAlertWrites(db,job,receipt)];
+  };
+  await db.batch(await plan('2026-12-03T09:00:00.000Z','5'));
+  const pending = () => all("SELECT state FROM notification_outbox WHERE threshold_alert_id IS NOT NULL");
+  assert.deepEqual(pending(),[{state:'pending'}]);
+
+  put.run('peer',firstDate,'2026-12-03T10:00:00.000Z',charge('0'));
+  const correction = await plan('2026-12-03T11:00:00.000Z','6');
+  put.run('peer',firstDate,'2026-12-03T11:01:00.000Z',charge('7'));
+  await db.batch(correction);
+  assert.deepEqual(pending(),[{state:'pending'}]);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'),[{amount:'12'}]);
+  const current = await loadDashboardBudget(db,{now:new Date('2026-12-03T11:02:00.000Z')});
+  assert.equal(current.rows[0]?.amount,'13');
 });

@@ -112,6 +112,9 @@ const selected = {id:'cf100000-0000-4000-8000-000000000001',label:'Tracked Cloud
   accountId:'a'.repeat(32),apiKey:'fixture-cloudflare-primary'};
 const other = {id:'cf100000-0000-4000-8000-000000000002',label:'Untracked Cloudflare fixture',
   accountId:'b'.repeat(32),apiKey:'fixture-cloudflare-secondary'};
+const budgetOnly = {id:'cf100000-0000-4000-8000-000000000003',label:'Cloudflare budget fixture',
+  accountId:'9'.repeat(32),apiKey:'fixture-cloudflare-budget'};
+const budgetDay = '2026-12-16';
 
 function workerFixture(entrypoint) {
   return `
@@ -139,7 +142,7 @@ function workerFixture(entrypoint) {
     };
     export default {...worker,fetch:clocked('fetch'),queue:clocked('queue'),scheduled:clocked('scheduled')};
 
-    const accounts = new Map(${JSON.stringify([selected,other].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
+    const accounts = new Map(${JSON.stringify([selected,other,budgetOnly].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
     const dailyCharges = ${JSON.stringify(datedCharges)};
     const dailyZoneTags = ${JSON.stringify(datedZoneTags)};
     const zoneHistoryCharges = ${JSON.stringify(zoneHistoryCharges)};
@@ -191,7 +194,13 @@ function workerFixture(entrypoint) {
       const start = end - dayMs;
       const date = new RealDate(start).toISOString().slice(0,10);
       const zoneHistory = accountId === ${JSON.stringify(other.accountId)} ? zoneHistoryCharges[date] : trackedZoneCharges[date];
-      const charges = zoneHistory ?? dailyCharges[date];
+      let charges = zoneHistory ?? dailyCharges[date];
+      if (accountId === ${JSON.stringify(budgetOnly.accountId)} && date === ${JSON.stringify(budgetDay)}) {
+        const fixtureAmount = await fixtureBindings.getStore().prepare('SELECT amount FROM fixture_budget_billed_cost').first('amount');
+        charges = fixtureAmount === null ? [] : [
+          ['Workers',fixtureAmount,${JSON.stringify(trackedZoneCycle)},fixtureAmount.startsWith('-')]
+        ];
+      }
       if ((!charges && date !== ${JSON.stringify(failedAutomaticDay)}) ||
           url.searchParams.get('from') !== new RealDate(start - 31*dayMs).toISOString().slice(0,10)) {
         throw new Error('Unexpected Cloudflare history window');
@@ -244,7 +253,8 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       DB.prepare('CREATE TABLE fixture_clock (at_ms INTEGER NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_requests (account_id TEXT NOT NULL,kind TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
-      DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL,history_date TEXT)')
+      DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL,history_date TEXT)'),
+      DB.prepare('CREATE TABLE fixture_budget_billed_cost (amount TEXT)')
     ]);
     await DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(fixtureNow)).run();
     const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
@@ -774,6 +784,93 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       const productDeliveries = (await deliveries()).slice(deliveredBefore+2);
       assert.equal(productDeliveries.length,1);
       assert.ok(productDeliveries[0].message.includes('/costs?incident='+workersOpening.id));
+    });
+
+    await t.test('Cloudflare budget uses corrected dated billing across rule settings, Overview and queued alerts',async () => {
+      const started = '2026-12-17T14:00:00.000Z';
+      const billed = '12.000000000000000001';
+      const budgetPayer = await accountKey('cloudflare',budgetOnly.accountId);
+      const accountTarget = JSON.stringify([budgetOnly.id,'account',accountMetric,'USD']);
+      const overviewBudget = async () => {
+        const response = await browser('/');
+        assert.equal(response.status,200);
+        const row = (await response.text()).match(new RegExp(
+          '<li[^>]*data-budget-connection="' + budgetOnly.id + '"[^>]*>[\\s\\S]*?<\\/li>'))?.[0];
+        assert.ok(row,'the saved billing rule renders in Overview');
+        return row;
+      };
+      const alert = () => DB.prepare(`SELECT id,amount,resolved_at AS resolvedAt FROM threshold_alerts
+        WHERE connection_id=? AND kind='budget_threshold' AND metric_id=?`).bind(budgetOnly.id,accountMetric).first();
+      const pendingBudgetDelivery = () => DB.prepare(`SELECT count(*) AS count FROM notification_outbox o
+        JOIN threshold_alerts a ON a.id=o.threshold_alert_id
+        WHERE a.connection_id=? AND o.state='pending'`).bind(budgetOnly.id).first('count');
+      await DB.batch([
+        seedConnection.bind(budgetOnly.id,budgetOnly.label,trackedZoneCycle,fixtureEnd),
+        saveCredentials.bind(budgetOnly.id,await encryptCredentials(encryptionKey,budgetOnly.id,{
+          accountId:budgetOnly.accountId,apiKey:budgetOnly.apiKey
+        })),
+        DB.prepare('INSERT INTO fixture_budget_billed_cost VALUES (?)').bind(billed),
+        DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(started)),
+        ...Array.from({length:15},(_,index)=>seedReceipt.bind(budgetOnly.id,
+          '2026-12-'+String(index+1).padStart(2,'0'),'2026-12-16T14:00:00.000Z',budgetPayer,
+          JSON.stringify([['USD',accountMetric,'0',trackedZoneCycle,false]])))
+      ]);
+
+      const rulePage = await browser('/alerts/rules');
+      assert.equal(rulePage.status,200);
+      assert.ok((await rulePage.text()).includes(budgetOnly.label));
+      await action('/alerts/rules?/saveBudget',{target:accountTarget,revision:'',threshold:'10',notify:'on'});
+      const waiting = await overviewBudget();
+      assert.match(waiting,/data-budget-state="waiting"/);
+      assert.doesNotMatch(waiting,/data-budget-amount=/);
+
+      await importHistoryDay(budgetOnly.id,budgetDay);
+      assert.ok((await overviewBudget()).includes('data-budget-amount="'+billed+'"'));
+      const opened = await alert();
+      assert.equal(opened.amount,billed);
+      assert.equal(opened.resolvedAt,null);
+      assert.equal(await pendingBudgetDelivery(),1);
+      const attentionAlert = 'data-attention-id="budget:'+opened.id+'"';
+      assert.ok((await (await browser('/')).text()).includes(attentionAlert));
+
+      const peerId = 'cf100000-0000-4000-8000-000000000004';
+      await DB.batch([
+        seedConnection.bind(peerId,'Synthetic Cloudflare peer',trackedZoneCycle,fixtureEnd),
+        seedReceipt.bind(peerId,budgetDay,'2026-12-17T14:15:00.000Z',budgetPayer,
+          JSON.stringify([['USD',accountMetric,'40',trackedZoneCycle,false]])),
+        DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse('2026-12-17T14:30:00.000Z'))
+      ]);
+      const contradicted = await overviewBudget();
+      assert.match(contradicted,/data-budget-state="waiting"/);
+      assert.doesNotMatch(contradicted,/data-budget-amount=/);
+      assert.ok(!(await (await browser('/')).text()).includes(attentionAlert));
+      assert.equal((await alert()).id,opened.id);
+
+      const revise = async (amount,at) => {
+        await DB.batch([
+          DB.prepare('UPDATE fixture_budget_billed_cost SET amount=?').bind(amount),
+          DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(at))
+        ]);
+        await importHistoryDay(budgetOnly.id,budgetDay);
+      };
+      const revisedAt = '2026-12-17T15:00:00.000Z';
+      await revise('3.25',revisedAt);
+      const revised = await overviewBudget();
+      assert.match(revised,/data-budget-amount="3.25"/);
+      assert.match(revised,/data-budget-difference="6.75"/);
+      assert.equal((await alert()).resolvedAt,revisedAt);
+      assert.equal(await pendingBudgetDelivery(),0);
+
+      await revise(null,'2026-12-17T16:00:00.000Z');
+      const withdrawn = await overviewBudget();
+      assert.match(withdrawn,/data-budget-state="waiting"/);
+      assert.doesNotMatch(withdrawn,/data-budget-amount=/);
+
+      await revise('-1.25','2026-12-17T17:00:00.000Z');
+      assert.match(await overviewBudget(),/data-budget-amount="-1.25"/);
+      assert.equal(await pendingBudgetDelivery(),0);
+      assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_requests WHERE account_id=? AND kind=?')
+        .bind(budgetOnly.accountId,'dated-billing').first('count'),4);
     });
   } finally {
     await server.close();

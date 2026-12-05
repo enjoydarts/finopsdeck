@@ -2,6 +2,7 @@ import { activeGitHubPersonalDay, githubPersonalAbsence, githubPersonalMeteredMe
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { githubOrganizationSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
+import { cloudflareBudgetProofCurrent, isCloudflareBudgetMetric, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { budgetDailyLedgerAmount, githubOrganizationBudgetDailyAmount, githubOrganizationSkuBudgetDailyAmount,
   usesBudgetDailyLedger } from './budget-daily-evidence.ts';
 import { githubOrganizationBudgetTargets, githubOrganizationProposedBudgetRules,
@@ -116,19 +117,21 @@ interface LabeledConnection {
   providerId: string;
 }
 
-export async function budgetRuleSettings(db: D1Database) {
-  const [costs, rules] = await Promise.all([
+export async function budgetRuleSettings(db: D1Database, now = new Date()) {
+  const [costs, rules, cloudflare] = await Promise.all([
     db.prepare(`
       SELECT costs.*, c.label, c.provider_id AS providerId
       FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}) costs
       JOIN connections c ON c.id = costs.connectionId
+      WHERE c.provider_id <> 'cloudflare'
       ORDER BY c.label, c.id, costs.metricId, costs.resourceId, costs.currency
     `).all<CurrentCost & LabeledConnection>(),
     db.prepare(`
       SELECT rules.*, c.label, c.provider_id AS providerId FROM (SELECT ${ruleColumns} FROM budget_rules) rules
       JOIN connections c ON c.id = rules.connectionId
       ORDER BY c.label, c.id, rules.metricId, rules.resourceId, rules.currency
-    `).all<BudgetRule & LabeledConnection>()
+    `).all<BudgetRule & LabeledConnection>(),
+    loadCloudflareBudgetEvidence(db, now)
   ]);
   type Setting = LabeledConnection & BudgetTarget & {
     coverage: string; measurement: BudgetRule['measurement']; available: boolean; rule: BudgetRule | null
@@ -142,6 +145,15 @@ export async function budgetRuleSettings(db: D1Database) {
       resourceId: row.resourceId, metricId: row.metricId, currency: row.currency,
       coverage: row.coverage, measurement: window.measurement, available: true, rule: null
     });
+  }
+  for (const { connectionId, label, targets } of cloudflare.values()) {
+    for (const { metricId, currency } of targets) {
+      if (!currencies.has(currency)) continue;
+      const target = { connectionId, resourceId: 'account', metricId, currency };
+      settings.set(targetKey(target), {
+        ...target, label, providerId: 'cloudflare', coverage: 'account', measurement: 'daily', available: true, rule: null
+      });
+    }
   }
   for (const row of rules.results) {
     const { connectionId, label, providerId, resourceId, metricId, currency, measurement, ...stored } = row;
@@ -173,28 +185,49 @@ export function parseBudgetTarget(input: unknown): BudgetTarget | null {
 }
 
 export async function saveBudgetRule(
-  db: D1Database, target: BudgetTarget, revision: string, input: string, notify: boolean
+  db: D1Database, target: BudgetTarget, revision: string, input: string, notify: boolean, now = new Date()
 ): Promise<'saved' | 'invalid' | 'changed'> {
   if (input.length > 128 || !/^\d+(?:\.\d+)?$/.test(input) || input.trim() !== input ||
     !currencies.has(target.currency)) return 'invalid';
   const threshold = addDecimal(input, '0');
   if (threshold === '0') return 'invalid';
 
-  const key = [target.connectionId, target.resourceId, target.metricId, target.currency];
-  const cost = await db.prepare(`
-    SELECT costs.*, c.provider_id AS providerId
-    FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}
-      AND (connection_id = ? AND resource_id = ? AND metric_id = ? AND currency = ?)) costs JOIN connections c ON c.id = costs.connectionId
-  `).bind(...key).first<CurrentCost & { providerId: string }>();
-  const window = cost && budgetWindow(cost);
-  if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
-  const costStillCurrent = `SELECT 1 FROM metric_current m WHERE ${activeBudgetCost}
-    AND (connection_id = ?1 AND resource_id = ?2 AND metric_id = ?3 AND currency = ?4 AND observed_at = ?9 AND coverage = ?5)`;
-  const args = [...key, cost.coverage, window.measurement, threshold, Number(notify), cost.observedAt, crypto.randomUUID()];
+  const {connectionId, resourceId, metricId, currency} = target;
+  const key = [connectionId, resourceId, metricId, currency];
+  let coverage: string;
+  let measurement: BudgetRule['measurement'];
+  let evidence: string;
+  let costStillCurrent: string;
+  if (isCloudflareBudgetMetric(metricId)) {
+    if (resourceId !== 'account') return 'changed';
+    const scopes = await loadCloudflareBudgetEvidence(db, now, [connectionId]);
+    const available = scopes.get(connectionId)?.targets.find(candidate =>
+      candidate.metricId === metricId && candidate.currency === currency);
+    if (!available) return 'changed';
+    coverage = 'account';
+    measurement = 'daily';
+    evidence = JSON.stringify(available.proof);
+    costStillCurrent = cloudflareBudgetProofCurrent('?9', '?1', '?4');
+  } else {
+    const cost = await db.prepare(`
+      SELECT costs.*, c.provider_id AS providerId
+      FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}
+        AND (connection_id = ? AND resource_id = ? AND metric_id = ? AND currency = ?)) costs
+      JOIN connections c ON c.id = costs.connectionId WHERE c.provider_id <> 'cloudflare'
+    `).bind(...key).first<CurrentCost & { providerId: string }>();
+    const window = cost && budgetWindow(cost);
+    if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
+    coverage = cost.coverage;
+    measurement = window.measurement;
+    evidence = cost.observedAt;
+    costStillCurrent = `EXISTS (SELECT 1 FROM metric_current m WHERE ${activeBudgetCost}
+      AND (connection_id = ?1 AND resource_id = ?2 AND metric_id = ?3 AND currency = ?4 AND observed_at = ?9 AND coverage = ?5))`;
+  }
+  const args = [...key, coverage, measurement, threshold, Number(notify), evidence, crypto.randomUUID()];
   if (!revision) {
     const { meta } = await db.prepare(`
       INSERT INTO budget_rules (connection_id, resource_id, metric_id, currency, coverage, measurement, threshold, notify, revision)
-      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10 WHERE EXISTS (${costStillCurrent})
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10 WHERE (${costStillCurrent})
       ON CONFLICT DO NOTHING
     `).bind(...args).run();
     return meta.changes ? 'saved' : 'changed';
@@ -203,7 +236,7 @@ export async function saveBudgetRule(
     UPDATE budget_rules SET threshold = ?7, notify = ?8,
       revision = CASE WHEN threshold <> ?7 OR notify <> ?8 THEN ?10 ELSE revision END
     WHERE connection_id = ?1 AND resource_id = ?2 AND metric_id = ?3 AND currency = ?4
-      AND coverage = ?5 AND measurement = ?6 AND revision = ?11 AND EXISTS (${costStillCurrent})
+      AND coverage = ?5 AND measurement = ?6 AND revision = ?11 AND (${costStillCurrent})
   `).bind(...args, revision).run();
   return meta.changes ? 'saved' : 'changed';
 }
@@ -393,7 +426,7 @@ export async function thresholdAlertWrites(
     Object.hasOwn(quotaPairs, providerId) && actual.some((point) => point.kind === 'limit')
       ? quotaAlertSettings(db).then((settings) => quotaSamples(providerId, actual, settings))
       : [],
-    budgetSamples(db, job, actual, pendingCosts, organizationScope)
+    providerId === 'cloudflare' ? [] : budgetSamples(db, job, actual, pendingCosts, organizationScope)
   ]);
   const samples = [...quotas, ...budgets];
   if (!samples.length) return [];

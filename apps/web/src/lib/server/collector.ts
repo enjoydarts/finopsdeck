@@ -35,7 +35,8 @@ import { githubPersonalCostAnomalyPendingWrites, isGitHubOrganizationAnomalyKey 
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
 import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites } from './vercel-billing-coverage.ts';
-import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
 import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-allowance-forecast.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
 import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
@@ -517,8 +518,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
-  const cloudflareReceipts = target.providerId === 'cloudflare'
-    ? await cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt,false,cloudflareAccountId) : [];
+  const cloudflareReceipt = target.providerId === 'cloudflare'
+    ? await prepareCloudflareBillingReceipt(job,page,records,receivedAt,cloudflareAccountId) : null;
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...cloudflareDailyMeterBlockWrites(DB,job,page,receivedAt),
@@ -531,8 +532,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelBillingDayMarkerWrites(DB,job,page) : []),
-    ...cloudflareReceipts,
-    ...(cloudflareReceipts.length ? cloudflareCostAnomalyPendingWrites(DB,job,receivedAt) : []),
+    ...preparedCloudflareBillingReceiptWrites(DB,job,cloudflareReceipt),
+    ...await cloudflareBudgetAlertWrites(DB,job,cloudflareReceipt),
+    ...(cloudflareReceipt ? cloudflareCostAnomalyPendingWrites(DB,job,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
       ...(hasEmptyOciAccountReport(page,error) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])
@@ -572,11 +574,13 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
     const {connectionId,generation,leaseToken} = run;
     const lease = {connectionId,generation,leaseToken,observedAt:receivedAt};
     const records = await mapCostRecords('cloudflare',connectionId,page.observations);
+    const receipt = await prepareCloudflareBillingReceipt(run,page,records,receivedAt,credentials.accountId);
     await db.batch([
       ...persistMetrics(db,lease,page.observations,'archive'),
       ...cloudflareDailyMeterBlockWrites(db,lease,page,receivedAt),
       ...costRecordWrites(db,lease,records),
-      ...await cloudflareBillingReceiptWrites(db,run,page,records,receivedAt,true,credentials.accountId),
+      ...preparedCloudflareBillingReceiptWrites(db,run,receipt,true),
+      ...await cloudflareBudgetAlertWrites(db,run,receipt,true),
       ...(!page.error ? cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true) : []),
       ...finishCloudflareDailyBilling(db,run,receivedAt,Boolean(page.error))
     ]);

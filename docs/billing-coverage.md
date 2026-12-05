@@ -122,6 +122,12 @@ Costs can compare two monthly cases using manually supplied inputs in the same c
 
 **OpenRouter model cost scenarios** uses saved USD public input and output rates. Select the model and enter both monthly token counts for each case. The calculation multiplies each count by its matching per-token rate and displays the usage components, totals, signed difference, model version and price observation time. Contract rates, cache fees and other charges are outside the estimate. The comparison reads the two selected prices together and leaves the results outside saved spend and FOCUS. [Public price evidence](audits/openrouter.md#public-catalog-prices)
 
+### Cloudflare monthly budgets
+
+Under **Alerts → Alert rules → Budgets**, choose the Cloudflare account or product and its original currency after importing an eligible closed day. Overview compares the threshold with the saved metered `BilledCost` for the UTC calendar month. Every expected date must have a verified amount for one billing account and the same billing-period start. FinOpsDeck expects the previous UTC day at 06:00 UTC, or earlier when a dated receipt is available. An explicit zero qualifies, and signed corrections retain their sign. A missing or withdrawn amount leaves the month's comparison unavailable. The account budget uses the complete daily amount or its disjoint product partition. A product budget requires an explicit amount for that product on each expected day.
+
+Use **Import history** to fill gaps or refresh corrected dates. The existing opt-in for automatic daily billing also refreshes budgets when it saves a dated receipt. Threshold notification delivery checks the latest eligible month-to-date amount. Other invoices, taxes and subscriptions may include amounts outside the metered feed. [Cloudflare billing audit](audits/cloudflare.md#monthly-budget-evidence)
+
 ### Month-end forecasts
 
 Costs and Overview estimate the current UTC calendar month's OCI reported consumption costs in each original currency. If there are several saved OCI connections, choose one in the Costs forecast panel. Each currency needs a complete amount for every mature day since the month began, with a minimum of three days. A day matures 48 hours after it ends. Empty, missing, partial and conflicting reports leave gaps. Explicit zeros count as observations, and later revisions can change the estimate. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

@@ -1,5 +1,6 @@
 import { digestToken } from '../../../../../packages/core/src/security.ts';
 import { quotaUtilizationPercent } from '../../../../../packages/plugin-sdk/src/quota.ts';
+import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { metricUnits } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import { contractAmounts, isContractDate, nextContractRenewal, type ContractSchedule,
@@ -9,6 +10,7 @@ import { providerCatalog } from '../../../../../packages/providers/src/catalog.t
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
+import { cloudflareBudgetKey, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
@@ -37,6 +39,7 @@ type Candidate = AttentionItem & { sortAt?: string };
 type Collector = { connection: Connection; grace: number; createdAt: string | null };
 type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
+type BudgetCandidate = (AlertReading & {cloudflare:0}) | {connectionId:string;cloudflare:1};
 type Incident = AlertReading & { openedDay: string; resourceLabel: string | null };
 
 const dayMs = 86_400_000;
@@ -84,19 +87,59 @@ function collectAttention({connection,grace,createdAt}: Collector, now: number):
 // on a known eligible connection before trimming the combined result to the requested display size.
 const eligibleCollectors = `FROM json_each(?1) ids CROSS JOIN connections c
   ON c.id = ids.value ->> '$[0]' AND c.provider_id = ids.value ->> '$[1]' AND c.status <> 'paused'`;
+const budgetFields = `a.id,a.connection_id AS connectionId,a.created_at AS at,a.metric_id AS metricId,
+  NULLIF(a.currency,'') AS currency,a.unit,a.amount,a.limit_value AS limitValue`;
+
+async function verifiedCloudflareBudgetAlerts(db:D1Database,ids:string[],now:string,month:ReturnType<typeof utcCalendarMonth>) {
+  if (!ids.length) return [];
+  const scopes = await loadCloudflareBudgetEvidence(db,new Date(now),ids);
+  const keys = [...scopes.values()].flatMap(scope => [...scope.assessments.keys()].map(key =>
+    [scope.connectionId,...JSON.parse(key) as [string,string]]));
+  if (!keys.length) return [];
+  // Seek only eligible native-currency keys. Filtering before the display cap keeps
+  // missing newer receipts from hiding a verified warning from another connection.
+  const {results} = await db.prepare(`SELECT ${budgetFields}
+    FROM json_each(?1) eligible CROSS JOIN budget_rules r
+      ON r.connection_id=eligible.value ->> 0 AND r.metric_id=eligible.value ->> 1 AND r.currency=eligible.value ->> 2
+      AND r.resource_id='account' AND r.coverage='account' AND r.measurement='daily'
+    CROSS JOIN threshold_alerts a ON a.connection_id=r.connection_id AND a.resource_id=r.resource_id AND
+      a.metric_id=r.metric_id AND a.currency=r.currency AND a.threshold=r.threshold AND
+      a.kind='budget_threshold' AND a.period_start=?2 AND a.period_end=?3 AND a.resolved_at IS NULL AND a.created_at<=?4
+    JOIN connections c ON c.id=r.connection_id AND c.provider_id='cloudflare' AND c.status<>'paused'
+  `).bind(JSON.stringify(keys),month.periodStart,month.periodEnd,now).all<AlertReading>();
+  return results.flatMap(row => {
+    if (!row.metricId || !row.currency) return [];
+    const {limit} = safeReading(row);
+    const amount = scopes.get(row.connectionId)?.assessments.get(cloudflareBudgetKey(row.metricId,row.currency))?.amount;
+    if (amount == null || !limit || subtractDecimal(amount,limit.value).startsWith('-')) return [];
+    return [{...row,amount}];
+  });
+}
 
 async function financialAttention(db: D1Database, collectors: Map<string, Collector>, now: string, take: number) {
   if (!collectors.size) return [];
   const allowed = JSON.stringify([...collectors.values()].map(({connection: c}) => [c.id,c.providerId]));
+  const month = utcCalendarMonth(now);
   const [budgets,balances,accounts,dimensions] = await Promise.all([
-    db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,a.metric_id AS metricId,
-        NULLIF(a.currency,'') AS currency,a.unit,a.amount,a.limit_value AS limitValue
+    db.prepare(`WITH standard AS (
+        SELECT ${budgetFields},0 AS cloudflare
+        ${eligibleCollectors}
+        CROSS JOIN threshold_alerts a ON a.id IN (
+          SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
+          WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
+          ORDER BY b.created_at DESC,b.id LIMIT ?3)
+        WHERE c.provider_id<>'cloudflare'
+        ORDER BY a.created_at DESC,a.id LIMIT ?3
+      )
+      SELECT * FROM standard
+      UNION ALL
+      SELECT NULL,c.id,NULL,NULL,NULL,NULL,NULL,NULL,1
       ${eligibleCollectors}
-      CROSS JOIN threshold_alerts a ON a.id IN (
-        SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
-        WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
-        ORDER BY b.created_at DESC,b.id LIMIT ?3)
-      ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
+      WHERE c.provider_id='cloudflare' AND EXISTS (
+        SELECT 1 FROM threshold_alerts b INDEXED BY dashboard_open_budget
+        WHERE b.connection_id=c.id AND b.kind='budget_threshold' AND b.resolved_at IS NULL AND b.created_at<=?2
+          AND b.period_start=?4 AND b.period_end=?5 AND b.resource_id='account'
+      )`).bind(allowed,now,take,month.periodStart,month.periodEnd).all<BudgetCandidate>(),
     db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,d.metric_id AS metricId,
         NULLIF(d.currency,'') AS currency,'money' AS unit,d.amount,d.threshold AS limitValue
       ${eligibleCollectors}
@@ -201,7 +244,11 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
-  return [...budgets.results.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
+  const cloudflareIds = budgets.results.filter(row => row.cloudflare === 1).map(row => row.connectionId);
+  const verified = await verifiedCloudflareBudgetAlerts(db,cloudflareIds,now,month);
+  const verifiedBudgets = [...budgets.results.filter(row => row.cloudflare === 0),...verified]
+    .sort((a,b) => compare(b.at,a.at) || compare(a.id,b.id)).slice(0,take);
+  return [...verifiedBudgets.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
     ...[...accounts.results,...dimensions.results].map(incidentItem).filter(item => item !== null)];
 }
 

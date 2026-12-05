@@ -44,6 +44,70 @@ function fixture(provider = 'openai') {
 
 const anomalyAssessment = {kind:'spike',expected:'0.1250000001',observed:'12.0000000009'};
 
+test('Cloudflare budget delivery rechecks the saved charge after a same-payer revision', async () => {
+  const now = '2026-12-02T12:00:00.000Z';
+  const start = '2026-12-01T00:00:00.000Z';
+  const end = '2027-01-01T00:00:00.000Z';
+  const metric = 'cloudflare.daily_billed_usage_cost';
+  const payer = 'b'.repeat(64);
+  const cases = [
+    {own:'21.000000000000000001',peer:'21.000000000000000001',expected:'21.000000000000000001'},
+    {own:'4',peer:'4',expected:null},
+    {own:'21',peer:'30',expected:null},
+    {own:'21',peer:'21',expected:null,concurrentCorrection:'peer'},
+    {own:'21',peer:'21',expected:'22',concurrentCorrection:'both'}
+  ];
+  for (const {own,peer,expected,concurrentCorrection} of cases) {
+    const { env, sqlite } = fixture('cloudflare');
+    try {
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+        VALUES ('peer','cloudflare','Other fixture credentials','connected','2026-01-01',0)`);
+      sqlite.prepare(`INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')`).run(metric);
+      sqlite.prepare(`INSERT INTO threshold_alerts
+        (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
+        VALUES ('event','c','budget_threshold','account',?,'USD','money','19','10','10',?,?,'2026-12-02T07:00:00.000Z')`)
+        .run(metric,start,end);
+      const receipt = sqlite.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+        (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,'2026-12-01',?,?,?)`);
+      const partition = (value:string) => JSON.stringify([['USD',metric,value,start,false]]);
+      receipt.run('c','2026-12-02T08:00:00.000Z',payer,partition(own));
+      receipt.run('peer','2026-12-02T09:00:00.000Z',payer,partition(peer));
+      if (concurrentCorrection) {
+        const prepare = env.DB.prepare.bind(env.DB);
+        let changed = false;
+        env.DB.prepare = sql => {
+          if (!changed && sql.includes('JOIN budget_rules r') && sql.includes('v.resolved_at IS NULL')) {
+            changed = true;
+            sqlite.prepare(`UPDATE cloudflare_daily_billing_receipts SET charges=?, observed_at='2026-12-02T10:00:00.000Z'
+              WHERE charge_date='2026-12-01' AND (connection_id='peer' OR ?)`)
+              .run(partition(concurrentCorrection === 'both' ? '22' : '3'),Number(concurrentCorrection === 'both'));
+          }
+          return prepare(sql);
+        };
+      }
+      const messages:string[] = [];
+      const transport:typeof fetch = async (_url,init) => {
+        messages.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:200});
+      };
+      await drainNotificationOutbox(env,1,transport,()=>Date.parse(now));
+      if (concurrentCorrection) {
+        assert.equal(messages.length,0);
+        const pending = sqlite.prepare("SELECT state,due_at AS dueAt FROM notification_outbox WHERE threshold_alert_id='event'").get();
+        assert.equal(pending?.state,'pending');
+        assert.equal(pending?.dueAt,Date.parse(now)+300_000);
+        if (concurrentCorrection === 'both') await drainNotificationOutbox(env,1,transport,()=>Date.parse(now)+300_000);
+      }
+      assert.equal(messages.length,expected === null ? 0 : 1);
+      if (expected !== null) {
+        assert.ok(messages[0]?.includes(formatAlertValue('ja',expected,'USD','money')));
+        assert.ok(!messages[0]?.includes(payer));
+      }
+    } finally { sqlite.close(); }
+  }
+});
+
 function openAnomaly(sqlite: DatabaseSync, id: string, day: string, openedAt: string, currency = 'USD') {
   sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,
     opening_assessment,recovery_threshold,last_anomaly_day) VALUES (?,'c','anthropic.daily_cost',?,?,?,?,?,?)`)

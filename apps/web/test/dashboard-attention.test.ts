@@ -84,6 +84,32 @@ function insertBudget(sqlite: DatabaseSync, id: string, connectionId: string, op
     .run(id,connectionId,kind,id,createdAt,resolvedAt);
 }
 
+test('verified Cloudflare budget attention survives newer alerts with missing evidence',async () => {
+  using f = fixture();
+  const start = '2026-01-01T00:00:00.000Z';
+  const end = '2026-02-01T00:00:00.000Z';
+  const metric = 'cloudflare.daily_billed_usage_cost';
+  const payer = 'b'.repeat(64);
+  f.connect('cf',{providerId:'cloudflare'});
+  const rule = f.sqlite.prepare(`INSERT INTO budget_rules VALUES ('cf','account',?,?,'account','daily','10',0,'fixture')`);
+  const alert = f.sqlite.prepare(`INSERT INTO threshold_alerts
+    (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
+    VALUES (?,'cf','budget_threshold','account',?,?,'money','99','10','10',?,?,?)`);
+  for (const currency of ['USD','EUR','JPY','CAD','NZD','AUD','KRW','INR','CNY','GBP']) {
+    rule.run(metric,currency);
+    alert.run(currency,metric,currency,start,end,currency === 'USD' ? '2026-01-27T10:00:00.000Z' : observedAt);
+  }
+  const receipt = f.sqlite.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES ('cf',?,?,?,?)`);
+  for (let day=1;day<=27;day++) {
+    const date = '2026-01-'+String(day).padStart(2,'0');
+    receipt.run(date,observedAt,payer,JSON.stringify([['USD',metric,day === 27 ? '11.125' : '0',start,false]]));
+  }
+  const {items,more} = await f.load();
+  assert.equal(more,false);
+  assert.deepEqual(items.map(({id,amount}) => [id,amount]),[['budget:USD',{value:'11.125',currency:'USD',unit:'money'}]]);
+});
+
 test('open alerts keep saved monetary evidence and are scoped to the eligible supplied connections', async () => {
   using f = fixture();
   for (const id of ['eligible','old-balance','resolved','outside']) f.connect(id,{createdAt:'2026-01-01'});

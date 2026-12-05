@@ -2971,8 +2971,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await writeFile(attentionFixture,`
       UPDATE connections SET last_error='invalid_credentials',last_collected_at='${staleSince}' WHERE id='d1-fixture';
       UPDATE connections SET status='connected',last_error=NULL,last_collected_at='${staleSince}' WHERE id='neon-fixture';
+      UPDATE connections SET status='connected',last_collected_at='${observedAt}' WHERE id='redis-fixture';
       INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
-        VALUES ('${budgetEventId}','d1-fixture','budget_threshold','account','cloudflare.daily_billed_usage_cost','USD','money','13','10','10',
+        VALUES ('${budgetEventId}','redis-fixture','budget_threshold','redis/example','upstash.monthly_cost','USD','money','13','10','10',
           '${fxDate}T00:00:00.000Z','${nextDay}T00:00:00.000Z','${observedAt}');
       INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
         VALUES ('${upcomingRenewalId}','Priority renewal fixture','manual','monthly','${fxDate}','${nextDay}','13.02','USD','included');

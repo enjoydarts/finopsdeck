@@ -21,7 +21,7 @@ const productLabels = new Map([
 // Leave room for aligning different decimal scales and summing the complete product partition
 // within the pricing library’s 512-character operand limit.
 const chargeAmount = /^-?(?:0|[1-9]\d{0,239})(?:\.\d{1,240})?$/;
-const receiptBytesLimit = 16_384;
+export const receiptBytesLimit = 16_384;
 const dateLimit = 62;
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
@@ -30,14 +30,19 @@ type Charge = [currency:string, metric:string, amount:string|null, anchor:string
 type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null; conflictedCurrencies:string;
   zoneCharges:string|null; conflictedZoneCurrencies:string };
 
-export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
-  connectionId:string; generation:number; leaseToken:string; historyDate:string;
-}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string, automatic = false, accountId?:string) {
+export interface PreparedCloudflareBillingReceipt {
+  date:string; observedAt:string; account:string|null; charges:string|null; zoneCharges:string|null;
+}
+
+type ReceiptJob = {connectionId:string; generation:number; leaseToken:string; historyDate:string};
+
+export async function prepareCloudflareBillingReceipt(job: Pick<ReceiptJob,'connectionId'|'historyDate'>,
+  page: CollectionPage, records: readonly CostRecord[], receivedAt: string, accountId?:string): Promise<PreparedCloudflareBillingReceipt|null> {
   const billing = page.sources?.find(source => source.id === 'billing');
-  if (!billing || billing.error || billing.status === 'unavailable') return [];
+  if (!billing || billing.error || billing.status === 'unavailable') return null;
   const start = midnight(job.historyDate);
   const end = dayAfter(job.historyDate);
-  if (end > receivedAt) return [];
+  if (end > receivedAt) return null;
 
   const evidence = records.filter(record => record.connectionId === job.connectionId &&
     record.sourceRef === cloudflareBillingSourceRef && record.sourceType === 'provider_api' && record.mappingVersion === 'cloudflare/1' &&
@@ -85,6 +90,11 @@ export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
       const proof = proofs.get(JSON.stringify([currency,metric]));
       return {currency,amount,sourceAmount:proof?.amount,zones:proof?.zones};
     })) : null;
+  return {date:job.historyDate,observedAt:receivedAt,account,charges:encoder.encode(encoded).byteLength <= receiptBytesLimit ? encoded : null,zoneCharges};
+}
+
+export function preparedCloudflareBillingReceiptWrites(db:D1Database,job:ReceiptJob,receipt:PreparedCloudflareBillingReceipt|null,automatic=false) {
+  if (!receipt || receipt.date !== job.historyDate) return [];
   // A same-time conflict leaves the original financial receipt usable and withholds its optional zone evidence.
   return [db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
       (connection_id,charge_date,observed_at,billing_account_key,charges,zone_charges)
@@ -103,9 +113,14 @@ export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
         AND (excluded.zone_charges IS NOT cloudflare_daily_billing_receipts.zone_charges
           OR excluded.charges IS NOT cloudflare_daily_billing_receipts.charges
           OR excluded.billing_account_key IS NOT cloudflare_daily_billing_receipts.billing_account_key))`)
-    .bind(job.historyDate,receivedAt,account,
-      encoder.encode(encoded).byteLength <= receiptBytesLimit ? encoded : null,zoneCharges,
+    .bind(receipt.date,receipt.observedAt,receipt.account,receipt.charges,receipt.zoneCharges,
       job.connectionId,job.generation,job.leaseToken,job.historyDate)];
+}
+
+export async function cloudflareBillingReceiptWrites(db:D1Database,job:ReceiptJob,page:CollectionPage,
+  records:readonly CostRecord[],receivedAt:string,automatic=false,accountId?:string) {
+  const receipt = await prepareCloudflareBillingReceipt(job,page,records,receivedAt,accountId);
+  return preparedCloudflareBillingReceiptWrites(db,job,receipt,automatic);
 }
 
 type ChargeState = 'comparable' | 'adjustment' | 'unverified';
@@ -125,7 +140,7 @@ export interface CloudflareProductReading {
   amount: string | null;
 }
 
-function storedInstant(value: unknown): value is string {
+export function storedInstant(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString() === value;
@@ -151,19 +166,26 @@ function productReadings(partition:Charge[],date:string,observedAt:string):Cloud
   return products;
 }
 
+export function isCloudflareBudgetMetric(id:string):boolean {
+  return id === aggregateMetric || id === unclassifiedMetric || productLabels.has(id);
+}
+
+function disjointPartition(partition:Charge[]) {
+  const metrics = new Set(partition.map(([,metric]) => metric));
+  return metrics.size === partition.length && (!metrics.has(aggregateMetric) || metrics.size === 1) &&
+    partition.every(([,metric])=>isCloudflareBudgetMetric(metric));
+}
+
 function reading(partition:Charge[], date:string, observedAt:string, includeServices:boolean, requireAdjustmentProvenance:boolean): CloudflareCostReading | undefined {
   const [currency,,,anchor] = partition[0]!;
-  const metrics = new Set(partition.map(([,metric]) => metric));
   const chargeStart = midnight(date);
-  if (!storedInstant(anchor) || anchor > chargeStart || metrics.size !== partition.length ||
-    metrics.has(aggregateMetric) && partition.length !== 1) return;
+  if (!storedInstant(anchor) || anchor > chargeStart || !disjointPartition(partition)) return;
   const services: NonNullable<DailyCostReading['services']>[number][] = [];
   let amount = '0';
   let receiptState: ChargeState = 'comparable';
   for (const [,metric,value,periodStart,adjustment] of partition) {
     const label = productLabels.get(metric);
-    if (!label && metric !== aggregateMetric && metric !== unclassifiedMetric ||
-      typeof value !== 'string' || !chargeAmount.test(value) || periodStart !== anchor) return;
+    if (typeof value !== 'string' || !chargeAmount.test(value) || periodStart !== anchor) return;
     const state = chargeState(value,adjustment);
     if (requireAdjustmentProvenance && state === 'unverified') return;
     if (state === 'adjustment' || receiptState === 'comparable') receiptState = state;
@@ -175,8 +197,41 @@ function reading(partition:Charge[], date:string, observedAt:string, includeServ
   return {
     date,currency,amount,billingPeriodStart:anchor,receiptState,projects:[],chargeStart,chargeEnd:dayAfter(date),observedAt,
     sourceRecordKey:JSON.stringify([date,currency,observedAt]),
-    ...(includeServices && !metrics.has(aggregateMetric) ? {services:services.sort((a,b) => a.id.localeCompare(b.id))} : {})
+    ...(includeServices && partition[0]![1] !== aggregateMetric ? {services:services.sort((a,b) => a.id.localeCompare(b.id))} : {})
   };
+}
+
+function isCharge(line:unknown):line is Charge {
+  if (!Array.isArray(line) || line.length < 4 || line.length > 6) return false;
+  const [currency,metric,amount,anchor,adjustment,productOnly] = line;
+  return typeof currency === 'string' && typeof metric === 'string' && (amount === null || typeof amount === 'string') &&
+    (anchor === null || typeof anchor === 'string') && (adjustment == null || typeof adjustment === 'boolean') &&
+    (productOnly === undefined || typeof productOnly === 'string' && amount === null && productLabels.has(metric) && typeof adjustment === 'boolean');
+}
+
+const budgetCurrencies = new Set(Intl.supportedValuesOf('currency'));
+
+export function cloudflareBudgetDailyAmounts(receipt:Pick<Receipt,'date'|'observedAt'|'charges'> & {conflicts:string},anchor:string) {
+  if (!receipt.charges) return [];
+  let lines:unknown;
+  try { lines = JSON.parse(receipt.charges); } catch { return []; }
+  if (!Array.isArray(lines) || !lines.every(isCharge)) return [];
+  const conflicts = new Set<string>(JSON.parse(receipt.conflicts));
+  const days:Array<{date:string;observedAt:string;amount:string;currency:string;metricId:string}> = [];
+  for (const [currency,partition] of Map.groupBy(lines,line=>line[0])) {
+    if (!budgetCurrencies.has(currency) || conflicts.has(currency)) continue;
+    const report = (metricId:string,amount:string) => days.push({date:receipt.date,observedAt:receipt.observedAt,currency,metricId,amount});
+    if (!disjointPartition(partition)) continue;
+    const account = reading(partition,receipt.date,receipt.observedAt,false,false);
+    if (account?.billingPeriodStart === anchor) report(aggregateMetric,account.amount);
+    for (const [,metric,amount,start,,productOnly] of partition) {
+      if (metric !== aggregateMetric && start === anchor) {
+        const value = amount ?? productOnly;
+        if (typeof value === 'string' && chargeAmount.test(value)) report(metric,value);
+      }
+    }
+  }
+  return days;
 }
 
 // Keep duplicate lines while comparing the partition independently of provider order.
@@ -205,13 +260,13 @@ function comparableZoneCharges(receipt:ReceiptAlias,currency:string) {
   ))`;
 }
 
-function conflictingPartition(field:'charges'|'zone_charges',currency:string) {
+export function conflictingPartition(field:'charges'|'zone_charges',currency:string) {
   const partition = field === 'charges' ? orderedCurrencyCharges : comparableZoneCharges;
   return `CASE WHEN peer.${field} IS r.${field} THEN 0 WHEN peer.${field} IS NULL THEN 1
     ELSE ${partition('peer',currency)} IS NOT ${partition('r',currency)} END`;
 }
 
-const samePayerPeer = `peer.billing_account_key=r.billing_account_key AND peer.charge_date=r.charge_date
+export const samePayerPeer = `peer.billing_account_key=r.billing_account_key AND peer.charge_date=r.charge_date
   AND peer.connection_id<>r.connection_id AND peer.observed_at>=r.observed_at`;
 
 function conflictingCurrencies(field:'charges'|'zone_charges') {
