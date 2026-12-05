@@ -41,7 +41,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/changes',page('viewer')],
   ['/(admin)/costs/changes/oci-reports',page('viewer',{compare:'viewer'})],
   ['/(admin)/costs/contracts',page('viewer',adminActions('create','draft','reminders'))],
-  ['/(admin)/costs/contracts/[id]',page('viewer',adminActions('save','archive','link','unlink'))],
+  ['/(admin)/costs/contracts/[id]',page('viewer',adminActions('save','archive','link','unlink','recordCloudflareInvoice'))],
   ['/(admin)/costs/imports',financialImport],
   ['/(admin)/costs/imports/[id]/export',sourceDownload],
   ['/(admin)/costs/imports/aws',page('viewer',adminActions('preview','confirm','undo','quoteS3','readS3'))],

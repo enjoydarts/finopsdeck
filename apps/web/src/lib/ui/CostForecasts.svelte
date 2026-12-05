@@ -534,6 +534,11 @@
                     {/if}
                     {#if row.fixedCosts.billed && row.fixedCosts.scheduled}
                       <span class="table-secondary">{t(locale,'contracts.billed')} · {money(row.fixedCosts.billed)}</span>
+                      {#if row.fixedCosts.recordedInvoiceBilled}
+                        <span class="table-secondary" data-cloudflare-recorded-invoice-billed={row.fixedCosts.recordedInvoiceBilled.amount}>
+                          {t(locale,'cloudflareFixedInvoice.included',{amount:money(row.fixedCosts.recordedInvoiceBilled)})}
+                        </span>
+                      {/if}
                       <span class="table-secondary">{t(locale,'contracts.scheduled')} · {money(row.fixedCosts.scheduled)}</span>
                     {/if}
                   {:else}{t(locale,'common.emptyValue')}{/if}

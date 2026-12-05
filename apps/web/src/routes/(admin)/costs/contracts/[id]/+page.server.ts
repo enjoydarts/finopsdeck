@@ -5,9 +5,10 @@ import { findProvider } from '$lib/providers';
 import { t } from '$lib/i18n';
 import { connection,connections } from '$lib/server/data';
 import {
-  archiveContract,getContract,listContractLinks,listEligibleCharges,linkContractCharge,loadContractLinkForRenewal,saveContract,unlinkContractCharge
+  archiveContract,cloudflareFixedInvoiceGeneration,getContract,listContractLinks,listEligibleCharges,linkContractCharge,loadContractLinkForRenewal,
+  recordCloudflareFixedInvoice,saveContract,unlinkContractCharge
 } from '$lib/server/contracts';
-import { readContractInput,readContractMatch,readContractRevision } from '$lib/server/contract-forms';
+import { readCloudflareFixedInvoice,readContractInput,readContractMatch,readContractRevision } from '$lib/server/contract-forms';
 import { readForm } from '$lib/server/forms';
 import type { Actions,PageServerLoad } from './$types';
 
@@ -33,8 +34,13 @@ export const load: PageServerLoad = async ({ locals,params,url }) => {
     if (project) projects.results.push(project);
   }
   if (selectedLink && !links.some(item => item.id === selectedLink.id)) links.unshift(selectedLink);
+  const quote = contractAmounts(contract,contract.cadence);
+  const offerCloudflareInvoice = !!locals.member && locals.member.role !== 'viewer' &&
+    current?.providerId === 'cloudflare' && current.status !== 'paused' && contract.archivedAt === null &&
+    quote.payable !== null && renewalOn !== null && nextContractRenewal(contract,renewalOn) === renewalOn;
+  const generation = offerCloudflareInvoice ? await cloudflareFixedInvoiceGeneration(db,current.id) : null;
   return {
-    contract,quote:contractAmounts(contract,contract.cadence),renewalOn,links,eligible,
+    contract,quote,renewalOn,links,eligible,canRecordCloudflareInvoice:generation!==null,cloudflareInvoiceGeneration:generation,
     nextRenewalOn: contract.archivedAt === null ? nextContractRenewal(contract,now) : null,
     connections:available.filter(({providerId}) => findProvider(providerId)?.synthetic === false),projects:projects.results,
     providerId:current?.providerId ?? null
@@ -70,6 +76,17 @@ export const actions: Actions = {
     if (!await linkContractCharge(locals.env.DB,params.id,revision,renewalOn,match.key,match.evidence)) {
       return fail(409,{error:'error.conflict' as const});
     }
+    return {success:'settings.saved' as const};
+  },
+  recordCloudflareInvoice: async ({request,locals,params}) => {
+    const form = await readForm(request,locals.locale,2048);
+    const revision = readContractRevision(form);
+    const renewalOn = form.get('renewalOn');
+    const entry = readCloudflareFixedInvoice(form);
+    if (!revision || !isContractDate(renewalOn) || !entry) return fail(400,{error:'error.invalidForm' as const});
+    if (!await recordCloudflareFixedInvoice(
+      locals.env.DB,locals.env.DATA_ENCRYPTION_KEY_V1,params.id,revision,renewalOn,entry.generation,entry.input,new Date()
+    )) return fail(422,{error:'contracts.cloudflareInvoiceNotMatched' as const});
     return {success:'settings.saved' as const};
   },
   unlink: async ({ request,locals,params }) => {

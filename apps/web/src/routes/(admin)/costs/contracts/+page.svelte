@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatAlertValue } from '$lib/alert-values';
   import { formatCalendarDate,formatMoney,formatNumber,t } from '$lib/i18n';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import FixedContractFields from '$lib/ui/FixedContractFields.svelte';
@@ -53,7 +54,18 @@
             <tr>
               <th scope="row">{item.currency}</th>
               <td>{formatMoney(locale,item.currency,item.scheduled.amount)}</td>
-              <td>{formatMoney(locale,item.currency,item.billed.amount)}</td>
+              <td>
+                {#if item.recordedInvoiceBilled}
+                  {formatAlertValue(locale,item.billed.amount,item.currency,'money')}
+                  <span class="table-secondary" data-cloudflare-recorded-invoice-billed={item.recordedInvoiceBilled.amount}>
+                    {t(locale,'cloudflareFixedInvoice.included',{
+                      amount:formatAlertValue(locale,item.recordedInvoiceBilled.amount,item.currency,'money')
+                    })}
+                  </span>
+                {:else}
+                  {formatMoney(locale,item.currency,item.billed.amount)}
+                {/if}
+              </td>
               <td>{formatNumber(locale,item.unresolved)}</td>
             </tr>
           {/each}
@@ -65,9 +77,16 @@
         <li>
           <div>
             <a href={contractHref(row.contractId) + '?renewalOn=' + row.renewalOn}>{row.contractName}</a>
-            <p class="table-secondary">{formatCalendarDate(locale,row.renewalOn)} · {t(locale,statuses[row.state])}</p>
+            <p class="table-secondary">{formatCalendarDate(locale,row.renewalOn)} · {t(locale,statuses[row.state])}
+              {#if row.recordedInvoice} · {t(locale,'cloudflareFixedInvoice.recorded')}{/if}
+            </p>
           </div>
-          <span>{row.payable ? formatMoney(locale,row.payable.currency,row.payable.amount) : t(locale,'common.unknown')}</span>
+          <span>
+            {#if row.payable}
+              {row.recordedInvoice ? formatAlertValue(locale,row.payable.amount,row.payable.currency,'money')
+                : formatMoney(locale,row.payable.currency,row.payable.amount)}
+            {:else}{t(locale,'common.unknown')}{/if}
+          </span>
         </li>
       {/each}
     </ul>

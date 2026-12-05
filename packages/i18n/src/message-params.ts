@@ -38,6 +38,7 @@ export const messageParamNames = {
   "cloudflareBilling.retrieved": ["when"],
   "cloudflareBilling.retryAfter": ["when"],
   "cloudflareBilling.zoneDetailsFor": ["zone"],
+  "cloudflareFixedInvoice.included": ["amount"],
   "connectionGuide.assign": ["value"],
   "connectionGuide.choose": ["value"],
   "connectionGuide.copy": ["field","value"],

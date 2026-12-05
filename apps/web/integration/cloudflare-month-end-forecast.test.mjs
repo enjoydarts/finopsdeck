@@ -6,6 +6,7 @@ import {basename,dirname,join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
+import {digestToken,encryptCredentials} from '../../../packages/core/src/security.ts';
 import {cloudflareBillingSourceRef} from '../src/lib/server/cloudflare-cost-evidence.ts';
 import {accountKey} from '../../../packages/providers/src/cost-mapping.ts';
 
@@ -19,6 +20,8 @@ const metric = 'cloudflare.daily_billed_usage_cost';
 const method = 'utc_daily_metered_cost_run_rate';
 const primary = {id:'cf200000-0000-4000-8000-000000000001',label:'Synthetic Cloudflare forecast',account:'a'.repeat(32)};
 const secondary = {id:'cf200000-0000-4000-8000-000000000002',label:'Synthetic Cloudflare second account',account:'b'.repeat(32)};
+const contractId = 'cf200000-0000-4000-8000-000000000003';
+const renewal = '2026-12-03';
 const nativeMonth = '193.750000000000000031';
 const combinedMonth = '201.000000000000000031';
 const forecasts = ({data}) => data.filter(row => row.providerId === 'cloudflare');
@@ -56,8 +59,9 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
   `);
   config.main = fixture;
   const setupToken = secret();
+  const encryptionKey = secret();
   await writeFile(configPath,JSON.stringify(config));
-  const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:secret()}}]});
+  const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:encryptionKey}}]});
   try {
     const base = (await server.listen()).url.origin;
     const {DB} = await server.getWorker().getEnv();
@@ -126,8 +130,10 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
         VALUES (?,'2026-11-24','USD','cloudflare_metered',?,'2026-11-24T08:00:00.000Z',23,'2','60')`).bind(primary.id,payer),
       DB.prepare(`INSERT INTO fixed_contracts
         (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
-        VALUES ('cf200000-0000-4000-8000-000000000003','Synthetic fixed fee','connection',?,
-          'monthly','2026-12-01','2026-12-20','7.25','USD','included')`).bind(primary.id)
+        VALUES (?,'Synthetic fixed fee','connection',?,
+          'monthly','2026-12-01',?,'7.25','USD','included')`).bind(contractId,primary.id,renewal),
+      DB.prepare('INSERT INTO credentials(connection_id,encrypted) VALUES (?,?)').bind(primary.id,
+        await encryptCredentials(encryptionKey,primary.id,{accountId:primary.account,apiKey:'synthetic-token'}))
     ]);
 
     const report = await readForecast();
@@ -170,6 +176,53 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
       assert.ok(html.includes('data-utc-month-backtest-absolute-error="3.125000000000000001"'));
     }
 
+    const contractUrl='/costs/contracts/'+contractId;
+    const renewalQuery='renewalOn='+renewal;
+    const recordForm=await forecastHtml(contractUrl+'?'+renewalQuery);
+    assert.match(recordForm,/data-cloudflare-fixed-invoice-form/);
+    const viewer=secret();
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES ('cloudflare-forecast-viewer','viewer','active','en','UTC','USD',?)`).bind(now),
+      DB.prepare(`INSERT INTO workspace_member_sessions(token_hash,member_id,expires_at)
+        VALUES (?,'cloudflare-forecast-viewer',?)`).bind(await digestToken(viewer),Date.parse(now)+60_000)
+    ]);
+    const viewerCookie='finopsdeck_session='+viewer;
+    const viewerPage=await request(contractUrl+'?'+renewalQuery,{headers:{cookie:viewerCookie,accept:'text/html'}});
+    assert.equal(viewerPage.status,200);
+    assert.doesNotMatch(await viewerPage.text(),/data-cloudflare-fixed-invoice-form/);
+    const entry={revision:'1',connectionGeneration:'0',renewalOn:renewal,invoiceNumber:'IN-1234',lineNumber:'2',issuedOn:renewal,
+      serviceStart:renewal,serviceEnd:'2027-01-02',currency:'USD',amount:'7.2500',attested:'yes'};
+    const postInvoice=(fields,headers={})=>request(contractUrl+'?/recordCloudflareInvoice&'+renewalQuery,{
+      method:'POST',headers:{origin:base,cookie,accept:'text/html',...headers},body:new URLSearchParams(fields)
+    });
+    assert.equal((await postInvoice(entry,{cookie:viewerCookie})).status,403);
+    assert.equal((await postInvoice(entry,{origin:'https://unrelated.example'})).status,403);
+    assert.equal((await postInvoice({...entry,amount:'7.26'})).status,422);
+    const recorded=await postInvoice(entry);
+    const recordedHtml=await recorded.text();
+    assert.equal(recorded.status,200);
+    assert.match(recordedHtml,/data-cloudflare-recorded-invoice/);
+    assert.match(recordedHtml,/IN-1234/);
+    assert.equal((await postInvoice(entry)).status,422);
+    assert.equal(await DB.prepare("SELECT count(*) AS n FROM contract_charge_links WHERE unlinked_at IS NULL").first('n'),1);
+    assert.equal(await DB.prepare("SELECT count(*) AS n FROM cost_records WHERE connection_id=?").bind(primary.id).first('n'),0);
+    const reconciled=await readForecast(primary.id);
+    const [matched]=forecasts(reconciled);
+    assert.equal(matched.forecast.amount,nativeMonth);
+    assert.deepEqual(matched.fixedCosts.billed,{amount:'7.25',currency:'USD'});
+    assert.deepEqual(matched.fixedCosts.recordedInvoiceBilled,matched.fixedCosts.billed);
+    assert.deepEqual(matched.fixedCosts.scheduled,{amount:'0',currency:'USD'});
+    assert.deepEqual(matched.fixedCosts.monthEndTotal,{amount:combinedMonth,currency:'USD'});
+    assert.doesNotMatch(JSON.stringify(reconciled),/IN-1234/);
+    assert.deepEqual((await mcpForecast(primary.id)).rows,reconciled.data);
+    for (const path of ['/',scopeUrl(primary.id)]) {
+      const html=await forecastHtml(path);
+      assertForecastRow(html,primary.id,'USD',nativeMonth);
+      assert.match(html,/data-cloudflare-recorded-invoice-billed="7.25"/);
+      assert.doesNotMatch(html,/IN-1234/);
+    }
+
     await DB.batch([seedConnection(secondary),...[1,2,3].map(day => seedReceipt(secondary.id,secondPayer,'2026-12-0'+day,
       '2026-12-0'+(day+1)+'T06:00:00.000Z',[['EUR',metric,'2.5',monthStart,false]]))]);
     const ambiguous = await readForecast();
@@ -192,7 +245,7 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
 
     const mcp = await mcpForecast(primary.id.toUpperCase());
     assert.deepEqual(mcp.cloudflareCoverage,cloudflareCoverage);
-    assert.deepEqual(mcp.rows,report.data);
+    assert.deepEqual(mcp.rows,reconciled.data);
 
     await DB.prepare(`UPDATE cloudflare_daily_billing_receipts
       SET charges='[]',observed_at='2026-12-04T07:00:00.000Z'

@@ -375,3 +375,103 @@ test('a newer Fastly invoice revision that moves the billed period invalidates t
     }
   } finally {sqlite.close();}
 });
+
+test('Cloudflare fixed lines reconcile one renewal across connections and are never inserted in the cost ledger',async()=>{
+  const {db,sqlite}=fixture();
+  try {
+    const {createToken,encryptCredentials}=await import('../../../packages/core/src/security.ts');
+    const {loadContractLinkForRenewal,loadPeriodContractLinks,recordCloudflareFixedInvoice,paidContractLinkExists,
+      saveContract,unlinkContractCharge}=await import('../src/lib/server/contracts.ts');
+    const {addFixedCosts,summarizeFixedCosts}=await import('../src/lib/server/fixed-cost-forecast.ts');
+    const key=createToken();
+    const accountId='0123456789abcdef0123456789abcdef';
+    sqlite.exec("UPDATE connections SET provider_id='cloudflare' WHERE id IN ('c','c2')");
+    for (const id of ['c','c2']) sqlite.prepare('INSERT INTO credentials(connection_id,encrypted) VALUES(?,?)')
+      .run(id,await encryptCredentials(key,id,{accountId:id==='c2' ? accountId.toUpperCase() : accountId,apiKey:'synthetic-key'}));
+
+    const a=await saveContract(db,input);
+    const alias=await saveContract(db,{...input,connectionId:'c2'});
+    assert.equal(a.status,'saved');
+    assert.equal(alias.status,'saved');
+    const now=new Date('2026-02-20T00:00:00Z');
+    const date='2026-02-15';
+    const evidence={invoiceNumber:'IN-242421',lineNumber:'5',issuedOn:date,serviceStart:date,serviceEnd:'2026-03-14',
+      amount:input.amount,currency:'USD',attested:true};
+    function record(id:string,revision:number,fields:typeof evidence=evidence) {
+      return recordCloudflareFixedInvoice(db,key,id,revision,date,0,fields,now);
+    }
+
+    assert.equal(await record(a.id,1),true);
+    assert.equal(await record(a.id,1),false);
+    assert.equal(await record(alias.id,1,{...evidence,invoiceNumber:'in-242421'}),false);
+    assert.equal(sqlite.prepare('SELECT count(*) AS n FROM cost_records').get()?.n,0);
+    const linked=await loadContractLinkForRenewal(db,a.id,date);
+    assert.equal(linked?.status,'recorded');
+    assert.equal(linked.sourceType,'manual_invoice');
+    assert.equal(linked.invoiceNumber,evidence.invoiceNumber);
+    assert.equal(linked.invoiceLine,5);
+    assert.equal(linked.invoiceServiceEnd,'2026-03-14');
+    const reminderCheck=()=>sqlite.prepare(`SELECT ${paidContractLinkExists('?', '?')} AS paid`).get(a.id,date)?.paid;
+    assert.equal(reminderCheck(),0);
+
+    const report=await loadPeriodContractLinks(db,'2026-02-01','2026-03-01');
+    const fixed=summarizeFixedCosts([{...input,id:a.id,revision:2,archivedAt:null}],report,'2026-02-01','2026-03-01');
+    assert.deepEqual(fixed.totals[0]?.recordedInvoiceBilled,{currency:'USD',amount:input.amount});
+    assert.equal(fixed.rows[0]?.recordedInvoice,true);
+    assert.deepEqual(addFixedCosts({
+      connectionId:'c',currency:'USD',forecast:{currency:'USD',amount:'0.000000000000000002'},scenarioRange:null
+    },fixed),{
+      billed:{currency:'USD',amount:input.amount},recordedInvoiceBilled:{currency:'USD',amount:input.amount},
+      scheduled:{currency:'USD',amount:'0'},unresolved:0,
+      monthEndTotal:{currency:'USD',amount:'9007199254740993.12345678901234568'},scenarioRange:null
+    });
+
+    // Rotation or pause changes the saved scope. The snapshot remains in history for explicit review.
+    sqlite.exec("UPDATE connections SET generation=generation+1 WHERE id='c'");
+    assert.equal((await loadContractLinkForRenewal(db,a.id,date))?.status,'changed');
+    assert.equal(reminderCheck(),0);
+    assert.equal(await record(alias.id,1),false);
+    assert.equal(await unlinkContractCharge(db,a.id,2,linked.id),true);
+    assert.equal(await record(alias.id,1),true);
+  } finally {sqlite.close();}
+});
+
+test('Cloudflare fixed line checks the exact quote, original currency, invoice dates and active account evidence',async()=>{
+  const {db,sqlite}=fixture();
+  try {
+    const {createToken,encryptCredentials}=await import('../../../packages/core/src/security.ts');
+    const {loadContractLinkForRenewal,recordCloudflareFixedInvoice,saveContract}=await import('../src/lib/server/contracts.ts');
+    const key=createToken();
+    const now=new Date('2026-02-20T00:00:00Z');
+    const date='2026-02-15';
+    const evidence={invoiceNumber:'IN-242421',lineNumber:'1',issuedOn:date,serviceStart:date,serviceEnd:'2026-03-14',
+      amount:'0.00',currency:'USD',attested:true};
+    const saved=await saveContract(db,{...input,amount:'0'});
+    assert.equal(saved.status,'saved');
+    const record=(fields:typeof evidence=evidence)=>recordCloudflareFixedInvoice(db,key,saved.id,1,date,0,fields,now);
+    assert.equal(await record(),false);
+    sqlite.exec("UPDATE connections SET provider_id='cloudflare' WHERE id='c'");
+    assert.equal(await record(),false);
+    sqlite.prepare('INSERT INTO credentials(connection_id,encrypted) VALUES(?,?)')
+      .run('c',await encryptCredentials(key,'c',{accountId:'0123456789abcdef0123456789abcdef'}));
+    for (const invalid of [
+      {invoiceNumber:'https://accounts.example/IN-242421'}, {lineNumber:'01'}, {issuedOn:'2026-02-21'},
+      {issuedOn:'2026-02-31'}, {serviceStart:'2026-02-16'}, {serviceEnd:'2026-02-14'}, {amount:'0.01'},
+      {amount:'0e1'}, {currency:'EUR'}, {attested:false}
+    ]) assert.equal(await record({...evidence,...invalid}),false,JSON.stringify(invalid));
+    sqlite.exec("UPDATE connections SET generation=1 WHERE id='c'");
+    assert.equal(await record(),false);
+    const newForm=()=>recordCloudflareFixedInvoice(db,key,saved.id,1,date,1,evidence,now);
+    const concurrent=await Promise.all([newForm(),newForm()]);
+    assert.deepEqual(concurrent.sort(),[false,true]);
+    assert.equal((await loadContractLinkForRenewal(db,saved.id,date))?.amount,'0');
+
+    const taxes=await saveContract(db,{...input,amount:'9'.repeat(128),taxTreatment:'excluded',taxAmount:'1'});
+    assert.equal(taxes.status,'saved');
+    const gross='1'+'0'.repeat(128);
+    assert.equal(await recordCloudflareFixedInvoice(db,key,taxes.id,1,date,1,{
+      ...evidence,lineNumber:'2',amount:gross
+    },now),true);
+    assert.equal((await loadContractLinkForRenewal(db,taxes.id,date))?.amount,gross);
+  } finally {sqlite.close();}
+});

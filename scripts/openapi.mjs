@@ -180,8 +180,10 @@ const forecastRowFields = {
     'shanghai_daily_reported_cost_run_rate', 'pacific_daily_billed_cost_run_rate'),
   fixedCosts: { ...nullable(object({
     billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
-    monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
-  })), description: 'Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. Other providers report contract totals separately.' }
+    monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange,
+    recordedInvoiceBilled:{ ...ref('Money'), description: 'Optional original-currency subset of billed fixed costs recorded from a Cloudflare invoice.' }
+  },['billed','scheduled','unresolved','monthEndTotal','scenarioRange'])),
+    description: 'Contract amounts for eligible Anthropic usage, Cloudflare metered usage and AI/ML API posted model cost forecasts.' }
 };
 const forecastRow = object({
   ...forecastRowFields,
@@ -305,9 +307,11 @@ const fixedCostReport = object({
   periodStart:date, periodEnd:date, truncated:binary,
   rows:{...array(object({
     contractId:{...text,format:'uuid'}, contractName:text, connectionId:nullable(text), projectId:nullable(text),renewalOn:date,
-    quoted:ref('Money'),payable:nullable(ref('Money')),billed:nullable(ref('Money')),state:choices(...fixedCostStates)
-  })),maxItems:1250},
-  totals:array(object({currency,billed:ref('Money'),scheduled:ref('Money'),unresolved:integers(0)}))
+    quoted:ref('Money'),payable:nullable(ref('Money')),billed:nullable(ref('Money')),state:choices(...fixedCostStates),
+    recordedInvoice:literal(true)
+  },['contractId','contractName','connectionId','projectId','renewalOn','quoted','payable','billed','state'])),maxItems:1250},
+  totals:array(object({currency,billed:ref('Money'),scheduled:ref('Money'),unresolved:integers(0),recordedInvoiceBilled:ref('Money')},
+    ['currency','billed','scheduled','unresolved']))
 });
 const resourceForecastRow = {
   connectionId:text, connectionLabel:text, metricId:text, sourceRef:{...text,format:'uri'},

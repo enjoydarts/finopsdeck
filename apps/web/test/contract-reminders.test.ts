@@ -306,3 +306,52 @@ test('a quote edit between the scan read and insert preserves the reservation fo
     assert.equal(await claimContractReminderScan(env.DB, now + 1).first(), null);
   } finally { sqlite.close(); }
 });
+
+test('recording a Cloudflare invoice does not cancel an existing payment reminder', async () => {
+  const {encryptCredentials}=await import('../../../packages/core/src/security.ts');
+  const {recordCloudflareFixedInvoice,unlinkContractCharge,loadContractLinkForRenewal}=
+    await import('../src/lib/server/contracts.ts');
+  const {env,sqlite,add,deliveries}=await fixture();
+  try {
+    const db=env.DB;
+    const date='2026-12-02';
+    sqlite.exec("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('cloud','cloudflare','Cloud','connected','2026-01-01',0)");
+    sqlite.prepare('INSERT INTO credentials(connection_id,encrypted) VALUES(?,?)').run('cloud',
+      await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1,'cloud',{accountId:'c'.repeat(32)}));
+    add('cloud-renewal',date,null,'cloud');
+    await saveContractReminderSettings(db,true);
+    assert.ok(await claimContractReminderScan(db,now).first());
+    await queueContractReminders(db,now);
+    assert.deepEqual(deliveries(),['pending']);
+    assert.equal(await recordCloudflareFixedInvoice(db,env.DATA_ENCRYPTION_KEY_V1,'cloud-renewal',1,date,0,{
+      invoiceNumber:'IN-1111',lineNumber:'2',issuedOn:date,serviceStart:date,serviceEnd:'2027-01-01',
+      currency:'EUR',amount:'123.45678',attested:true
+    },new Date(now)),true);
+    assert.deepEqual(deliveries(),['pending']);
+    const messages:string[]=[];
+    const request=async (_url:RequestInfo|URL, init?:RequestInit)=>{
+      messages.push(JSON.parse(String(init?.body)).text);
+      return new Response('ok');
+    };
+    await drainNotificationOutbox(env,3,request,()=>now);
+    assert.equal(messages.length,1);
+    const match=await loadContractLinkForRenewal(db,'cloud-renewal',date);
+    assert.equal(match?.status,'recorded');
+    assert.equal(await unlinkContractCharge(db,'cloud-renewal',2,match.id),true);
+    await drainNotificationOutbox(env,3,request,()=>now);
+    assert.equal(messages.length,1);
+    assert.deepEqual(deliveries(),['sent']);
+
+    add('already-recorded',date,null,'cloud');
+    assert.equal(await recordCloudflareFixedInvoice(db,env.DATA_ENCRYPTION_KEY_V1,'already-recorded',1,date,0,{
+      invoiceNumber:'IN-1111',lineNumber:'3',issuedOn:date,serviceStart:date,serviceEnd:'2027-01-01',
+      currency:'EUR',amount:'123.45678',attested:true
+    },new Date(now)),true);
+    assert.ok(await claimContractReminderScan(db,now).first());
+    await queueContractReminders(db,now);
+    await drainNotificationOutbox(env,3,request,()=>now);
+    assert.equal(messages.length,2);
+    assert.match(messages[1]!,/\/costs\/contracts\/already-recorded$/);
+    assert.deepEqual(deliveries(),['sent']);
+  } finally {sqlite.close();}
+});

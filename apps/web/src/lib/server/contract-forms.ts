@@ -1,4 +1,4 @@
-import type { ContractInput } from './contracts.ts';
+import type { CloudflareFixedInvoiceInput, ContractInput } from './contracts.ts';
 
 export function readContractInput(form: FormData): ContractInput | null {
   const values = ['name','amount','currency','cadence','startsOn','endsOn','firstRenewalOn',
@@ -34,4 +34,18 @@ export function readContractMatch(form: FormData) {
   } catch {
     return null;
   }
+}
+
+const fixedInvoiceFields = ['invoiceNumber','lineNumber','issuedOn','serviceStart','serviceEnd','currency','amount','attested'] as const;
+
+export function readCloudflareFixedInvoice(form:FormData):{generation:number;input:CloudflareFixedInvoiceInput} | null {
+  const fields = [...fixedInvoiceFields,'renewalOn','revision','connectionGeneration'];
+  if ([...form].length !== fields.length || fields.some(field => form.getAll(field).length !== 1)) return null;
+  const values = fixedInvoiceFields.map(field => form.get(field));
+  if (!values.every(value => typeof value === 'string')) return null;
+  const [invoiceNumber,lineNumber,issuedOn,serviceStart,serviceEnd,currency,amount,attested] = values;
+  const generation = form.get('connectionGeneration');
+  if (attested !== 'yes' || typeof generation !== 'string' || !/^\d{1,15}(?![\s\S])/.test(generation)) return null;
+  return {generation:Number(generation),input:{invoiceNumber:invoiceNumber!,lineNumber:lineNumber!,issuedOn:issuedOn!,
+    serviceStart:serviceStart!,serviceEnd:serviceEnd!,currency:currency!,amount:amount!,attested:true}};
 }

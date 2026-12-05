@@ -1,5 +1,5 @@
-import { digestToken } from '../../../../../packages/core/src/security.ts';
-import { aimlapiWalletCharge, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { decryptCredentials, digestToken } from '../../../../../packages/core/src/security.ts';
+import { accountKey, aimlapiWalletCharge, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { currency as checkedCurrency } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import {
@@ -28,14 +28,20 @@ export interface ContractCharge {
   sourceType: 'provider_api' | 'native_focus';
   observedAt: string;
 }
-export interface ContractLink extends Omit<ContractCharge,'evidence'> {
+export interface ContractLink extends Omit<ContractCharge,'evidence'|'sourceType'> {
+  sourceType: ContractCharge['sourceType'] | 'manual_invoice';
+  invoiceNumber?: string | null;
+  invoiceLine?: number | null;
+  invoiceIssuedOn?: string | null;
+  invoiceServiceStart?: string | null;
+  invoiceServiceEnd?: string | null;
   id: string;
   contractId: string;
   contractName: string;
   projectId: string | null;
   connectionId: string;
   renewalOn: string;
-  status: 'paid' | 'changed' | 'missing' | 'unlinked';
+  status: 'paid' | 'recorded' | 'changed' | 'missing' | 'unlinked';
 }
 type SaveResult = {status:'saved'; id:string} | {status:'invalid'|'changed'|'locked'|'limit'};
 
@@ -64,8 +70,8 @@ export async function listActiveContracts(db: D1Database) {
     .bind(activeLimit).all<FixedContract>()).results;
 }
 
-function validFee(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 128 && /^\d+(?:\.\d+)?$/.test(value) && value.trim() === value;
+function validFee(value: unknown, maxLength=128): value is string {
+  return typeof value === 'string' && value.length <= maxLength && /^\d+(?:\.\d+)?$/.test(value) && value.trim() === value;
 }
 
 function normalizedInput(input: ContractInput): ContractInput | null {
@@ -153,7 +159,7 @@ const validBilledRecord = `m.billed_cost IS NOT NULL AND m.source_type IN ('prov
   AND m.billed_cost NOT LIKE '%.%.%' AND ${activeNovitaInvoice('m')}
   AND m.metric_id IS NOT '${aimlapiWalletCharge}'
   AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
-  AND (m.mapping_version <> 'cloudflare/1' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost')
+  AND (p.provider_id <> 'cloudflare' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost')
   AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
     'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
     'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded')`;
@@ -207,6 +213,9 @@ function unsafePeer(match: string) {
 const unambiguousCharge = `NOT ${unsafePeer('peer.source_record_key = m.source_record_key')}
   AND NOT ${unsafePeer(`peer.metric_id = m.metric_id AND peer.resource_id IS m.resource_id AND ${chargeKey('peer')} = ${nativeLine}`)}`;
 const sameEvidence = `${validBilledRecord} AND ${snapshot} = l.snapshot AND ${unambiguousCharge}`;
+const manualInvoiceType = "json_extract(l.snapshot,'$.sourceType') = 'manual_invoice'";
+const currentManualInvoice = `${manualInvoiceType} AND l.provider_id = 'cloudflare' AND p.provider_id = 'cloudflare'
+  AND p.generation = json_extract(l.snapshot,'$.generation') AND p.status <> 'paused'`;
 
 /** Inputs are trusted column/parameter SQL expressions supplied by server queries. */
 export function paidContractLinkExists(contractIdSql: string, renewalOnSql: string) {
@@ -222,7 +231,8 @@ async function linkTerms(db: D1Database, id: string, renewalOn: string) {
   if (!contract || contract.billingMode !== 'connection' || !contract.connectionId || contract.archivedAt ||
     nextContractRenewal(contract,renewalOn) !== renewalOn) return null;
   const payable = contractAmounts(contract,contract.cadence).payable;
-  return payable ? {revision:contract.revision,amount:addDecimal(payable.amount,'0')} : null;
+  return payable ? {revision:contract.revision,connectionId:contract.connectionId,
+    currency:payable.currency,amount:addDecimal(payable.amount,'0')} : null;
 }
 
 const eligibleFrom = `FROM fixed_contracts c JOIN connections p ON p.id = c.connection_id JOIN cost_records m ON m.connection_id = c.connection_id
@@ -262,6 +272,71 @@ export async function linkContractCharge(db: D1Database, id: string, revision: n
   return !!linked;
 }
 
+export interface CloudflareFixedInvoiceInput {
+  invoiceNumber: string;
+  lineNumber: string;
+  issuedOn: string;
+  serviceStart: string;
+  serviceEnd: string;
+  currency: string;
+  amount: string;
+  attested: boolean;
+}
+
+const cloudflareInvoiceGrant = `FROM connections p JOIN credentials k ON k.connection_id=p.id
+  WHERE p.id=? AND p.provider_id='cloudflare' AND p.status<>'paused'`;
+
+export function cloudflareFixedInvoiceGeneration(db:D1Database,connectionId:string) {
+  return db.prepare(`SELECT p.generation ${cloudflareInvoiceGrant}`).bind(connectionId).first<number>('generation');
+}
+
+export async function recordCloudflareFixedInvoice(db:D1Database,key:string,id:string,revision:number,renewalOn:string,
+  generation:number,input:CloudflareFixedInvoiceInput,now:Date) {
+  const capturedAt=now.toISOString();
+  const invoiceNumber=input.invoiceNumber.trim();
+  if (input.attested!==true || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}(?![\s\S])/.test(invoiceNumber) ||
+      !/^[1-9]\d{0,4}(?![\s\S])/.test(input.lineNumber) || !validFee(input.amount,256) ||
+      !isContractDate(input.issuedOn) || input.issuedOn>capturedAt.slice(0,10) ||
+      input.serviceStart!==renewalOn || !isContractDate(input.serviceEnd) || input.serviceEnd<input.serviceStart) return false;
+
+  const terms=await linkTerms(db,id,renewalOn);
+  if (!terms || terms.revision!==revision || terms.currency!==input.currency || subtractDecimal(terms.amount,input.amount)!=='0') {
+    return false;
+  }
+
+  const grant=await db.prepare(`SELECT k.encrypted ${cloudflareInvoiceGrant} AND p.generation=?`)
+    .bind(terms.connectionId,generation).first<{encrypted:string}>();
+  if (!grant) return false;
+  let accountId:string | undefined;
+  try {
+    ({accountId}=await decryptCredentials(key,terms.connectionId,grant.encrypted));
+  } catch {
+    return false;
+  }
+  if (!accountId || !/^[A-Fa-f0-9]{32}(?![\s\S])/.test(accountId)) return false;
+  const payer=await accountKey('cloudflare',accountId.toLowerCase());
+  const identifier=invoiceNumber.toUpperCase();
+  const line=Number(input.lineNumber);
+  const material=JSON.stringify({
+    sourceType:'manual_invoice',metricId:'cloudflare.fixed_invoice_fee',amount:terms.amount,currency:terms.currency,
+    invoiceNumber:identifier,invoiceLine:line,invoiceIssuedOn:input.issuedOn,
+    invoiceServiceStart:input.serviceStart,invoiceServiceEnd:input.serviceEnd,generation
+  });
+  const nativeLine=JSON.stringify(['cloudflare_invoice_fixed_fee',identifier,line]);
+
+  // The existing active-link indexes enforce one renewal and one charge across credentials for the same payer.
+  const linked=await db.prepare(`INSERT INTO contract_charge_links
+    (id,contract_id,renewal_on,connection_id,source_record_key,provider_id,payer_key,charge_key,snapshot,observed_at,linked_at)
+    SELECT ?,c.id,?,p.id,?,'cloudflare',?,?,?, ?,?
+    FROM fixed_contracts c JOIN connections p ON p.id=c.connection_id JOIN credentials k ON k.connection_id=p.id
+    WHERE c.id=? AND c.revision=? AND c.archived_at IS NULL AND c.billing_mode='connection'
+      AND p.id=? AND p.generation=? AND p.provider_id='cloudflare' AND p.status<>'paused' AND k.encrypted=?
+    ON CONFLICT DO NOTHING RETURNING id`)
+    .bind(crypto.randomUUID(),renewalOn,nativeLine,payer,nativeLine,material,capturedAt,capturedAt,id,revision,
+      terms.connectionId,generation,grant.encrypted).first();
+  return linked!==null;
+}
+
 export async function unlinkContractCharge(db: D1Database, id: string, revision: number, linkId: string) {
   return !!await db.prepare(`UPDATE contract_charge_links SET unlinked_at = ? WHERE id = ? AND contract_id = ? AND unlinked_at IS NULL
     AND EXISTS (SELECT 1 FROM fixed_contracts WHERE id = ? AND revision = ?) RETURNING id`)
@@ -272,11 +347,16 @@ const selectLinks = `SELECT l.id, l.contract_id AS contractId, c.name AS contrac
   l.renewal_on AS renewalOn, l.connection_id AS connectionId, l.source_record_key AS sourceRecordKey, l.observed_at AS observedAt,
   json_extract(l.snapshot,'$.amount') AS amount, json_extract(l.snapshot,'$.currency') AS currency,
   json_extract(l.snapshot,'$.sourceType') AS sourceType, json_extract(l.snapshot,'$.metricId') AS metricId,
-  CASE WHEN l.unlinked_at IS NOT NULL THEN 'unlinked' WHEN m.connection_id IS NULL THEN 'missing'
-    WHEN ${sameEvidence} THEN 'paid' ELSE 'changed' END AS status
+  json_extract(l.snapshot,'$.invoiceNumber') AS invoiceNumber, json_extract(l.snapshot,'$.invoiceLine') AS invoiceLine,
+  json_extract(l.snapshot,'$.invoiceIssuedOn') AS invoiceIssuedOn,
+  json_extract(l.snapshot,'$.invoiceServiceStart') AS invoiceServiceStart,
+  json_extract(l.snapshot,'$.invoiceServiceEnd') AS invoiceServiceEnd,
+  CASE WHEN l.unlinked_at IS NOT NULL THEN 'unlinked'
+    WHEN ${currentManualInvoice} THEN 'recorded' WHEN ${manualInvoiceType} THEN 'changed'
+    WHEN m.connection_id IS NULL THEN 'missing' WHEN ${sameEvidence} THEN 'paid' ELSE 'changed' END AS status
   FROM contract_charge_links l JOIN fixed_contracts c ON c.id = l.contract_id LEFT JOIN cost_records m
     ON m.connection_id = l.connection_id AND m.source_record_key = l.source_record_key
-  LEFT JOIN connections p ON p.id = m.connection_id`;
+  LEFT JOIN connections p ON p.id = l.connection_id`;
 
 export async function loadContractLinkForRenewal(db: D1Database, id: string, renewalOn: string) {
   if (!isContractDate(renewalOn)) return null;

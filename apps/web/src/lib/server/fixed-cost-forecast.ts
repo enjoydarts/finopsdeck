@@ -20,6 +20,7 @@ interface Occurrence {
   payable: Money | null;
   billed: Money | null;
   state: State;
+  recordedInvoice?: true;
 }
 
 interface Total {
@@ -27,6 +28,7 @@ interface Total {
   billed: Money;
   scheduled: Money;
   unresolved: number;
+  recordedInvoiceBilled?: Money;
 }
 
 interface FixedCostReport {
@@ -80,14 +82,19 @@ const supportsFixedCosts = (row:CurrentForecastRow) =>
 
 function totalsFor(currency: string, rows: Occurrence[]): Total {
   let billed = '0';
+  let recordedAmount: string | null = null;
   let scheduled = '0';
   let unresolved = 0;
   for (const row of rows) {
-    if (row.billed !== null) billed = addDecimal(billed,row.billed.amount);
+    if (row.billed !== null) {
+      billed = addDecimal(billed,row.billed.amount);
+      if (row.recordedInvoice) recordedAmount = addDecimal(recordedAmount ?? '0',row.billed.amount);
+    }
     else if (row.state === 'scheduled' && row.payable !== null) scheduled = addDecimal(scheduled,row.payable.amount);
     else unresolved++;
   }
-  return { currency,billed:money(currency,billed),scheduled:money(currency,scheduled),unresolved };
+  return { currency,billed:money(currency,billed),scheduled:money(currency,scheduled),unresolved,
+    ...(recordedAmount !== null && {recordedInvoiceBilled:money(currency,recordedAmount)}) };
 }
 
 export function summarizeFixedCosts(contracts: readonly FixedContract[], links: readonly ContractLink[],
@@ -105,21 +112,23 @@ export function summarizeFixedCosts(contracts: readonly FixedContract[], links: 
       const event = key(contractId,renewalOn);
       const link = byEvent.get(event);
       byEvent.delete(event);
-      const reconciled = link?.status === 'paid' && connectionId === link.connectionId &&
+      const reconciled = (link?.status === 'paid' || link?.status === 'recorded') && connectionId === link.connectionId &&
         payable?.currency === link.currency && subtractDecimal(payable.amount,link.amount) === '0';
       const billed = reconciled ? money(link.currency,link.amount) : null;
       const state = billed ? 'billed' : link ? 'review' : !payable ? 'unknown_tax' :
         contract.billingMode === 'connection' && !connectionId ? 'payer_missing' : 'scheduled';
-      rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted,payable,billed,state });
+      rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted,payable,billed,state,
+        ...(billed && link?.sourceType === 'manual_invoice' && {recordedInvoice:true}) });
     }
   }
 
   // Ending or archiving a contract does not remove an already matched billed charge.
   for (const link of byEvent.values()) {
-    const billed = link.status === 'paid' ? money(link.currency,link.amount) : null;
+    const billed = link.status === 'paid' || link.status === 'recorded' ? money(link.currency,link.amount) : null;
     const { contractId,contractName,connectionId,projectId,renewalOn } = link;
     rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted:money(link.currency,link.amount),
-      payable:billed,billed,state:billed ? 'billed' : 'review' });
+      payable:billed,billed,state:billed ? 'billed' : 'review',
+      ...(billed && link.sourceType === 'manual_invoice' && {recordedInvoice:true}) });
   }
   rows.sort((left,right) => left.renewalOn.localeCompare(right.renewalOn) ||
     left.contractName.localeCompare(right.contractName) || left.contractId.localeCompare(right.contractId));
@@ -128,16 +137,25 @@ export function summarizeFixedCosts(contracts: readonly FixedContract[], links: 
   return { periodStart,periodEnd,rows,totals,truncated:false };
 }
 
-export function addFixedCosts(row: VariableForecast, report: FixedCostReport) {
+interface CombinedFixedCosts {
+  billed: Money | null;
+  scheduled: Money | null;
+  recordedInvoiceBilled?: Money;
+  unresolved: number | null;
+  monthEndTotal: Money | null;
+  scenarioRange: VariableForecast['scenarioRange'];
+}
+
+export function addFixedCosts(row: VariableForecast, report: FixedCostReport): CombinedFixedCosts | null {
   if (report.truncated) return { billed:null,scheduled:null,unresolved:null,monthEndTotal:null,scenarioRange:null };
   const rows = report.rows.filter(occurrence => occurrence.connectionId === row.connectionId &&
     occurrence.quoted.currency === row.currency);
   if (!rows.length) return null;
-  const { billed,scheduled,unresolved } = totalsFor(row.currency,rows);
+  const { billed,scheduled,unresolved,recordedInvoiceBilled } = totalsFor(row.currency,rows);
   const fixed = addDecimal(billed.amount,scheduled.amount);
   const combine = (variable: Money) => money(row.currency,addDecimal(variable.amount,fixed));
   return {
-    billed,scheduled,unresolved,
+    billed,scheduled,unresolved,...(recordedInvoiceBilled && {recordedInvoiceBilled}),
     monthEndTotal: !unresolved && row.forecast ? combine(row.forecast) : null,
     scenarioRange: !unresolved && row.scenarioRange
       ? { low:combine(row.scenarioRange.low),high:combine(row.scenarioRange.high) } : null

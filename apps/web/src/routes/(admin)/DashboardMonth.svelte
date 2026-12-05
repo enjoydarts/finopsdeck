@@ -746,6 +746,12 @@
                           <span class="secondary">{t(locale, 'contracts.billed')} ·
                             {amount(row.fixedCosts.billed.amount, row.fixedCosts.billed.currency)}</span>
                         {/if}
+                        {#if row.fixedCosts.recordedInvoiceBilled}
+                          {@const recorded = row.fixedCosts.recordedInvoiceBilled}
+                          <span class="secondary" data-cloudflare-recorded-invoice-billed={recorded.amount}>
+                            {t(locale, 'cloudflareFixedInvoice.included', { amount: amount(recorded.amount, recorded.currency) })}
+                          </span>
+                        {/if}
                         {#if row.fixedCosts.scheduled}
                           <span class="secondary">{t(locale, 'contracts.scheduled')} ·
                             {amount(row.fixedCosts.scheduled.amount, row.fixedCosts.scheduled.currency)}</span>
@@ -802,7 +808,15 @@
                 <dl class="fact-grid figures">
                   <div>
                     <dt>{t(locale, 'contracts.billed')}</dt>
-                    <dd>{amount(total.billed.amount, total.currency)}</dd>
+                    <dd>
+                      {amount(total.billed.amount, total.currency)}
+                      {#if total.recordedInvoiceBilled}
+                        {@const recorded = total.recordedInvoiceBilled}
+                        <span class="secondary" data-cloudflare-recorded-invoice-billed={recorded.amount}>
+                          {t(locale, 'cloudflareFixedInvoice.included', { amount: amount(recorded.amount, recorded.currency) })}
+                        </span>
+                      {/if}
+                    </dd>
                   </div>
                   <div>
                     <dt>{t(locale, 'contracts.scheduled')}</dt>
