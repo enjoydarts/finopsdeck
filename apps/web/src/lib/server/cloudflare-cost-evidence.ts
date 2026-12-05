@@ -151,7 +151,7 @@ function productReadings(partition:Charge[],date:string,observedAt:string):Cloud
   return products;
 }
 
-function reading(partition:Charge[], date:string, observedAt:string, includeServices:boolean): CloudflareCostReading | undefined {
+function reading(partition:Charge[], date:string, observedAt:string, includeServices:boolean, requireAdjustmentProvenance:boolean): CloudflareCostReading | undefined {
   const [currency,,,anchor] = partition[0]!;
   const metrics = new Set(partition.map(([,metric]) => metric));
   const chargeStart = midnight(date);
@@ -165,6 +165,7 @@ function reading(partition:Charge[], date:string, observedAt:string, includeServ
     if (!label && metric !== aggregateMetric && metric !== unclassifiedMetric ||
       typeof value !== 'string' || !chargeAmount.test(value) || periodStart !== anchor) return;
     const state = chargeState(value,adjustment);
+    if (requireAdjustmentProvenance && state === 'unverified') return;
     if (state === 'adjustment' || receiptState === 'comparable') receiptState = state;
     amount = addDecimal(amount,value);
     if (includeServices && label) {
@@ -235,10 +236,11 @@ export function invalidCloudflareZoneReceiptDays(daysBinding:string) {
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
   start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
   includeServices?:boolean; includeResources?:boolean; includeIndependentProducts?:boolean;
-  rejectConflictingPeers?:boolean; ordinaryZoneResourcesOnly?:boolean; expectedBillingAnchor?:string;
+  rejectConflictingPeers?:boolean; requireAdjustmentProvenance?:boolean; allowOversizedGaps?:boolean;
+  ordinaryZoneResourcesOnly?:boolean; expectedBillingAnchor?:string;
 }) {
   const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeResources = false,includeIndependentProducts = false,
-    rejectConflictingPeers = false,ordinaryZoneResourcesOnly = false,expectedBillingAnchor} = options;
+    rejectConflictingPeers = false,requireAdjustmentProvenance = false,allowOversizedGaps = false,ordinaryZoneResourcesOnly = false,expectedBillingAnchor} = options;
   // Zone diagnosis needs matching account adjustment evidence, even if peer zone amounts agree.
   const zoneAccountPeers = includeResources && ordinaryZoneResourcesOnly && !rejectConflictingPeers;
   const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges') : "'[]'";
@@ -267,7 +269,9 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   if (!scope.connectionCount) return {...empty,state:'no_connection' as const};
   if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope' as const};
   const connection = {id:scope.id,label:scope.label};
-  if (results.length > dateLimit || results.some(row => row.date && row.charges === null)) return {...empty,connection,state:'too_many' as const};
+  if (results.length > dateLimit || (!allowOversizedGaps && results.some(row => row.date && row.charges === null))) {
+    return {...empty,connection,state:'too_many' as const};
+  }
   const accounts = new Set(results.flatMap(row => row.account ? [row.account] : []));
   if (accounts.size > 1) return {...empty,state:'ambiguous_scope' as const};
 
@@ -290,7 +294,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
       if ((rejectConflictingPeers && conflicts.has(currency)) || !receipt.account) continue;
       if (expectedBillingAnchor && partition.some(([,,,anchor]) => storedInstant(anchor) &&
         anchor <= midnight(receipt.date) && anchor !== expectedBillingAnchor)) misaligned.add(currency);
-      const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
+      const result = reading(partition,receipt.date,receipt.observedAt,includeServices,requireAdjustmentProvenance);
       if (result) {
         const ordinary = result.receiptState === 'comparable' && !conflicts.has(currency);
         if (receipt.zoneCharges && !zoneConflicts.has(currency) && (!ordinaryZoneResourcesOnly || ordinary)) {

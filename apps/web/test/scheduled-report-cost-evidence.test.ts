@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { accountKey, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { accountKey, moonshotDailyCharge, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { openRouterActivityMetric, openRouterActivitySourceRef } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 
@@ -51,11 +53,35 @@ function fixture() {
       VALUES ('vercel',?,'vercel/2','native_focus','1.3',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`)
       .run(JSON.stringify([vercelBilledMetric,resource,'USD',start,end]),vercelChargeDocs,payer,start,end,start.slice(0,10),amount,vercelBilledMetric,end);
   }
+  function cloudflare(date:string,charges:unknown[],payer:string|null='a'.repeat(64)) {
+    sql.prepare(`INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges)
+      VALUES ('cloudflare',?,?,?,?)`).run(date,next(date),payer,JSON.stringify(charges));
+  }
+  async function github(id:string,scope:'personal'|'organization',date:string,amount:string) {
+    const personal=scope==='personal', resource=personal?'user/123':'organization-id/123';
+    const metric='github.daily_metered_cost',start=midnight(date),end=next(date);
+    const payer=await accountKey('github',personal?resource:'123');
+    sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'github/1','provider_api',?,?,'USD',?,?,?,?,'daily','account','complete',?)`)
+      .run(id,JSON.stringify([metric,resource,'USD',start,end]),personal?githubPersonalSummaryUrl:githubOrganizationSummaryUrl,
+        payer,start,end,amount,metric,end);
+  }
+  function kimi(id:string,date:string,amount:string|null,currency:'CNY'|'USD',observedAt?:string) {
+    const {periodStart,periodEnd,readyAt}=moonshotReportingDay(date);
+    const payer='b'.repeat(64);
+    const ref=currency==='CNY'?'https://platform.kimi.com/docs/admin-api/billing-daily-bills':'https://platform.kimi.ai/docs/admin-api/billing-daily-bills';
+    sql.prepare(`INSERT OR REPLACE INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,
+      metric_id,grain,scope,completeness,observed_at) VALUES (?,?,?,'provider_api',?,?,?,?,?,?,?,?,'daily','account',?,?)`)
+      .run(id,JSON.stringify([moonshotDailyCharge,payer,date]),amount===null?'moonshot/empty_daily_bill':'moonshot/1',
+        ref,payer,currency,periodStart,periodEnd,date,amount,moonshotDailyCharge,amount===null?'unknown':'complete',observedAt??readyAt);
+  }
   async function read(window=november,through=asOf) {
     const {loadAdditionalScheduledCostEvidence} = await import('../src/lib/server/scheduled-report-cost-evidence.ts');
     return loadAdditionalScheduledCostEvidence(db,window,through);
   }
-  return {sql,plans,connect,openai,activity,billed,read,[Symbol.dispose]:()=>sql.close()};
+  return {sql,plans,connect,openai,activity,billed,cloudflare,github,kimi,read,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('an unrelated or empty workspace needs only the inventory read',async () => {
@@ -185,4 +211,122 @@ test('ambiguous accounts, a failed provider reader, and out-of-cadence ranges ca
   const oversized=await f.read({startAt:midnight('2026-01-01'),endAt:asOf});
   assert.ok(oversized.every(entry=>entry.evidence===null));
   assert.equal(f.plans.length-before,1);
+});
+
+test('Cloudflare reports each proven daily BilledCost partition once across different billing cycles',async () => {
+  using f=fixture();
+  f.connect('cloudflare');
+  const aggregate='cloudflare.daily_billed_usage_cost',workers='cloudflare.daily_workers_billed_usage_cost',d1='cloudflare.daily_d1_billed_usage_cost';
+  const old=midnight('2026-10-05'),current=midnight('2026-11-05');
+  f.cloudflare('2026-11-03',[['USD',aggregate,'999',old,false]]);
+  f.cloudflare('2026-11-04',[['USD',workers,'0.1',old,false],['USD',d1,'0.20000000000000001',old,false]]);
+  f.cloudflare('2026-11-05',[['USD',aggregate,'-1.12345678901234567',current,true],['EUR',aggregate,'0',current,false]]);
+  f.cloudflare('2026-11-06',[['USD',aggregate,'8',current]]); // Legacy receipt lacks adjustment provenance.
+  f.cloudflare('2026-11-07',[['USD',aggregate,'2',current,false],['USD',d1,'2',current,false]]);
+  f.cloudflare('2026-11-08',[['USD',workers,'2',old,false],['USD',d1,'3',current,false]]);
+  f.cloudflare('2026-11-09',[['USD',aggregate,'8',current,false]],null);
+  f.cloudflare('2026-11-10',[['USD',aggregate,'8',midnight('2026-12-01'),false]]);
+  f.cloudflare('2026-11-11',[['USD',aggregate,'99',current,false]]);
+  const [entry]=await f.read({startAt:midnight('2026-11-04'),endAt:midnight('2026-11-11')});
+  assert.equal(entry?.provider,'cloudflare');
+  assert.deepEqual(entry.window,{startDate:'2026-11-04',endDate:'2026-11-11',days:7,timeZone:'UTC'});
+  assert.deepEqual(entry.evidence?.rows.map(row=>[row.date,row.currency,row.amount]),[
+    ['2026-11-04','USD','0.30000000000000001'],['2026-11-05','EUR','0'],['2026-11-05','USD','-1.12345678901234567']
+  ]);
+  assert.equal(f.plans.length,2);
+  const plan=f.plans[1]!.join('\n');
+  assert.match(plan,/SEARCH r USING PRIMARY KEY \(connection_id=\? AND charge_date>\? AND charge_date<\?/);
+  assert.match(plan,/SEARCH peer (?:EXISTS )?USING INDEX cloudflare_billing_receipt_peers/);
+  f.connect('cloudflare','second');
+  assert.equal((await f.read())[0]?.evidence?.state,'ambiguous_scope');
+});
+
+test('GitHub reports one evidenced personal or organization payer with at most two source reads',async () => {
+  using f=fixture();
+  f.connect('github','app');
+  f.connect('github','personal');
+  assert.equal((await f.read())[0]?.evidence?.state,'no_connection');
+  await f.github('app','organization','2026-11-01','-0.00000000000000001');
+  await f.github('app','organization','2026-11-30','0');
+  await f.github('app','organization','2026-12-01','100');
+  const before=f.plans.length;
+  const [org]=await f.read();
+  assert.deepEqual(org?.evidence?.rows.map(row=>[row.date,row.currency,row.amount]),[
+    ['2026-11-01','USD','-0.00000000000000001'],['2026-11-30','USD','0']
+  ]);
+  assert.equal(f.plans.length-before,3);
+  assert.match(f.plans.at(-1)!.join('\n'),/cost_records_github_organization_connection_day/);
+  await f.github('personal','personal','2026-11-03','4');
+  const [both]=await f.read();
+  assert.equal(both?.evidence?.state,'ambiguous_scope');
+  assert.deepEqual(both.evidence.rows,[]);
+  f.sql.exec("DELETE FROM cost_records WHERE connection_id='app'");
+  const personalStart=f.plans.length;
+  assert.deepEqual((await f.read())[0]?.evidence?.rows.map(row=>row.amount),['4']);
+  assert.equal(f.plans.length-personalStart,2);
+  assert.match(f.plans.at(-1)!.join('\n'),/cost_records_github_personal_charge_days/);
+});
+
+test('Kimi uses Shanghai closing instants, published organization bills and an indexed as-of read',async () => {
+  using f=fixture();
+  f.connect('moonshot','inference');
+  f.connect('moonshot','admin');
+  f.connect('cloudflare');
+  const range={startAt:'2026-11-01T23:59:59.999+08:00',endAt:'2026-11-03T00:00:00.000+08:00'};
+  const [utc,empty]=await f.read(range);
+  assert.equal(utc?.window.days,1);
+  assert.deepEqual(empty?.window,{startDate:'2026-11-01',endDate:'2026-11-03',timeZone:'Asia/Shanghai',days:2});
+  assert.equal(empty.evidence?.state,'no_connection');
+  f.kimi('admin','2026-10-31','88','CNY');
+  f.kimi('admin','2026-11-01','92233720368547.75807','CNY');
+  f.kimi('admin','2026-11-02','0','CNY');
+  f.kimi('admin','2026-11-03','7','CNY');
+  const read=async (through:string) => (await f.read(range,through)).find(row=>row.provider==='moonshot')?.evidence;
+  const early=await read('2026-11-03T06:59:59.999+08:00');
+  assert.deepEqual(early?.rows.map(row=>row.amount),['92233720368547.75807']);
+  const before=f.plans.length;
+  const published=await read('2026-11-03T07:00:00.000+08:00');
+  assert.deepEqual(published?.rows.map(row=>[row.date,row.currency,row.amount]),[
+    ['2026-11-01','CNY','92233720368547.75807'],['2026-11-02','CNY','0']
+  ]);
+  assert.equal(f.plans.length-before,3);
+  assert.match(f.plans.slice(before).flat().join('\n'),/SEARCH m USING (?:COVERING )?INDEX moonshot_bill_observation/);
+  assert.match(f.plans.slice(before).flat().join('\n'),/SEARCH peer USING INDEX moonshot_bill_peer_revision/);
+  f.kimi('admin','2026-11-01',null,'CNY');
+  assert.deepEqual((await read(asOf))?.rows.map(row=>row.amount),['0']);
+  f.kimi('inference','2026-11-01','9','USD');
+  assert.equal((await read(asOf))?.state,'ambiguous_scope');
+  const tooLong=await f.read({startAt:midnight('2026-10-01'),endAt:midnight('2026-12-01')});
+  assert.ok(tooLong.every(entry=>entry.evidence===null));
+});
+
+test('Cloudflare withholds each mixed currency partition until every product has adjustment provenance',async () => {
+  using f=fixture();
+  f.connect('cloudflare');
+  const cycle=midnight('2026-11-01'),workers='cloudflare.daily_workers_billed_usage_cost',d1='cloudflare.daily_d1_billed_usage_cost';
+  f.cloudflare('2026-11-01',[
+    ['USD',workers,'-2',cycle,true],['USD',d1,'8',cycle,null],
+    ['EUR',workers,'4',cycle,false],['EUR',d1,'-5',cycle],
+    ['JPY',workers,'8',cycle],['JPY',d1,'9',cycle,true]
+  ]);
+  const [entry]=await f.read();
+  assert.deepEqual(entry?.evidence?.currencies,['EUR','JPY','USD']);
+  assert.deepEqual(entry?.evidence?.rows.map(row=>[row.currency,row.amount]),[['EUR','-1']]);
+});
+
+test('an oversized Cloudflare day leaves a weekly gap but still participates in payer validation',async () => {
+  using f=fixture();
+  f.connect('cloudflare');
+  const cycle=midnight('2026-11-01'),range={startAt:cycle,endAt:midnight('2026-11-08')};
+  for (let day=1;day<=7;day++) {
+    f.cloudflare('2026-11-0'+day,[['USD','cloudflare.daily_billed_usage_cost',String(day),cycle,false]]);
+  }
+  f.sql.exec("UPDATE cloudflare_daily_billing_receipts SET charges=NULL WHERE charge_date='2026-11-03'");
+  const [partial]=await f.read(range);
+  assert.equal(partial?.window.days,7);
+  assert.deepEqual(partial?.evidence?.rows.map(row=>row.amount),['1','2','4','5','6','7']);
+  f.sql.prepare("UPDATE cloudflare_daily_billing_receipts SET billing_account_key=? WHERE charges IS NULL").run('c'.repeat(64));
+  const [ambiguous]=await f.read(range);
+  assert.equal(ambiguous?.evidence?.state,'ambiguous_scope');
+  assert.deepEqual(ambiguous?.evidence?.rows,[]);
 });

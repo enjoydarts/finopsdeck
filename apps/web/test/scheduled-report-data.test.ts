@@ -110,6 +110,26 @@ test('snapshots supplemental cost coverage, exact native amounts, and ambiguous 
   assert.deepEqual(report.additionalCosts?.find(row => row.provider === 'vercel'),
     {provider:'vercel',currency:'USD',amount:null,observedDays:0,window:{...utc,timeZone:'America/Los_Angeles'},status:'unavailable'});
   assert.ok(report.costs.every(row => row.provider === 'anthropic' || row.provider === 'oci'));
+  assert.equal(Object.hasOwn(report,'billingCosts'),false);
+  assert.doesNotMatch(JSON.stringify(report),/private|https:\/\//i);
+});
+
+test('stores the three new billing providers in a separate optional snapshot field', async () => {
+  const {loadScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  using f = fixture();
+  for (const provider of ['cloudflare','github','moonshot']) f.connect('private-' + provider,provider);
+  f.connect('oci');
+  f.reading('oci','2026-11-29','1');
+  const report = await loadScheduledReport(f.db,window,'critical',now);
+  assert.equal(Object.hasOwn(report,'additionalCosts'),false);
+  assert.deepEqual(report.billingCosts?.map(({provider,status,window:{timeZone},observedDays}) =>
+    [provider,status,timeZone,observedDays]),[
+    ['cloudflare','unavailable','UTC',0],
+    ['github','unavailable','UTC',0],
+    ['moonshot','unavailable','Asia/Shanghai',0]
+  ]);
+  assert.deepEqual(report.costs.find(row => row.provider === 'oci'),
+    {provider:'oci',currency:'USD',amount:'1',observedDays:1});
   assert.doesNotMatch(JSON.stringify(report),/private|https:\/\//i);
 });
 
@@ -135,6 +155,15 @@ const queuedReport: ReportSnapshot = JSON.parse(`{
   "moreCosts":false,"counts":{"failures":{"count":1,"atLeast":false}}
 }`);
 
+const billingRows = [
+  {provider:'cloudflare',currency:'EUR',amount:'-0.1234',observedDays:7,status:'complete',
+    window:{startDate:'2026-11-29',endDate:'2026-12-06',timeZone:'UTC',days:7}},
+  {provider:'github',currency:'USD',amount:'0',observedDays:2,status:'partial',
+    window:{startDate:'2026-11-29',endDate:'2026-12-06',timeZone:'UTC',days:7}},
+  {provider:'moonshot',currency:'CNY',amount:'12.34',observedDays:7,status:'complete',
+    window:{startDate:'2026-11-30',endDate:'2026-12-07',timeZone:'Asia/Shanghai',days:7}}
+] as const satisfies NonNullable<ReportSnapshot['billingCosts']>;
+
 test('replays the saved legacy payload in its original message format', async () => {
   const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
   assert.equal(formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',queuedReport),[
@@ -146,6 +175,52 @@ test('replays the saved legacy payload in its original message format', async ()
     'https://example.invalid/alerts',
     'https://example.invalid/costs'
   ].join('\n'));
+});
+
+test('replays the previous queued layout with only its original supplemental providers', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  const report: ReportSnapshot = JSON.parse(`{
+    "startDate":"2026-11-30","endDate":"2026-12-07","costStartDate":"2026-11-29","costEndDate":"2026-12-06",
+    "costDays":7,"costs":[{"provider":"oci","currency":"EUR","amount":"1.2","observedDays":7}],
+    "moreCosts":false,"counts":{"failures":{"count":1,"atLeast":false}},
+    "additionalCosts":[{"provider":"openai","currency":"USD","amount":"-0.1","observedDays":1,"status":"partial",
+      "window":{"startDate":"2026-11-29","endDate":"2026-12-06","timeZone":"UTC","days":7}}]
+  }`);
+  assert.equal(formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',report),[
+    'FinOpsDeck scheduled report · Weekly',
+    'Report period · Nov 30, 2026 – Dec 6, 2026 (Asia/Tokyo)',
+    'OpenAI Costs API · Nov 29, 2026 – Dec 5, 2026 (UTC) · -USD 0.10 · Partial coverage (1/7 days)',
+    'OCI · Nov 29, 2026 – Dec 5, 2026 (UTC) · EUR 1.20 · 7/7 days covered',
+    'Connection failures · 1',
+    'https://example.invalid/alerts',
+    'https://example.invalid/costs'
+  ].join('\n'));
+});
+
+test('renders the new billing lines in all locales using the provider dates and native amounts', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  const report = {...queuedReport,billingCosts:billingRows};
+  const englishLines = [
+    'Cloudflare daily metered BilledCost · Nov 29, 2026 – Dec 5, 2026 (UTC) · -EUR 0.1234 · 7/7 days covered',
+    'GitHub net metered cost · Nov 29, 2026 – Dec 5, 2026 (UTC) · USD 0.00 · Partial coverage (2/7 days)',
+    'Kimi organization usage cost · Nov 30, 2026 – Dec 6, 2026 (Asia/Shanghai) · CNY 12.34 · 7/7 days covered'
+  ];
+  const bases = englishLines.map(line => line.split(' · ')[0]!);
+  for (const locale of locales) {
+    const message = formatScheduledReport(locale,'https://example.invalid','weekly','Asia/Tokyo',report);
+    const lines = message.split('\n');
+    if (locale === 'en') {
+      for (const line of englishLines) assert.ok(lines.includes(line),message);
+    } else {
+      for (const basis of bases) assert.equal(message.includes(basis),false,locale);
+    }
+    for (const [provider,timeZone] of [['Cloudflare','UTC'],['GitHub','UTC'],['Kimi','Asia/Shanghai']] as const) {
+      const line = lines.find(line => line.includes(provider));
+      assert.ok(line?.includes(timeZone),message);
+    }
+    assert.doesNotMatch(message,/\{(?:start|end|basis|period|amount|coverage|observed|days|timeZone)\}/);
+    assert.equal(message.includes(t(locale,'scheduledReports.moreCosts')),false);
+  }
 });
 
 test('labels supplemental native amounts, partial zero, unavailable and no closed days in the delivery', async () => {
@@ -178,7 +253,8 @@ test('includes every mixed-source line at 1999 UTF-16 code units and marks a one
     additionalCosts:[
       {provider:'vercel',currency:'USD',amount:'2',observedDays:7,status:'complete',
         window:{startDate:'2026-11-28',endDate:'2026-12-05',timeZone:'America/Los_Angeles',days:7}}
-    ]
+    ],
+    billingCosts:billingRows
   });
   const format = (digits: number) => formatScheduledReport('en','https://example.invalid','weekly','Asia/Tokyo',report(digits));
   const base = format(309);
@@ -187,27 +263,50 @@ test('includes every mixed-source line at 1999 UTF-16 code units and marks a one
   const exact = format(exactDigits);
   assert.equal(exact.length,1999);
   assert.ok(exact.includes('9'.repeat(exactDigits)));
+  assert.ok(exact.includes('Kimi organization usage cost'));
   assert.doesNotMatch(exact,/omitted/i);
   const over = format(exactDigits + 1);
   assert.ok(over.length <= 1999);
   assert.ok(over.includes('Vercel FOCUS BilledCost'));
+  assert.ok(over.includes('Kimi organization usage cost'));
   assert.ok(over.includes('Additional cost lines omitted.'));
   assert.equal(over.includes('9'.repeat(exactDigits)),false);
 });
 
-test('accounts for both cost arrays at exactly 8 KiB and drops a row on a one-byte overflow', async () => {
+test('gives each provider room before a second currency when the delivery limit binds', async () => {
+  const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
+  const [cloudflare,github,kimi] = billingRows;
+  const report: ReportSnapshot = {...queuedReport,billingCosts:[
+    {...cloudflare,amount:'9'.repeat(500)},
+    {...cloudflare,currency:'USD',amount:'8'.repeat(500)},
+    github,
+    kimi
+  ]};
+  const origin = 'https://' + ['a'.repeat(63),'b'.repeat(63),'c'.repeat(63),'d'.repeat(61)].join('.');
+  const message = formatScheduledReport('en',origin,'weekly','Asia/Tokyo',report);
+  assert.ok(message.length <= 1999);
+  assert.ok(message.includes('9'.repeat(500)));
+  assert.ok(message.includes('GitHub net metered cost'));
+  assert.ok(message.includes('Kimi organization usage cost'));
+  assert.ok(message.includes('OCI ·'));
+  assert.ok(message.includes(t('en','scheduledReports.moreCosts')));
+  assert.equal(message.includes('8'.repeat(500)),false);
+});
+
+test('accounts for all cost arrays at exactly 8 KiB and drops a row on a one-byte overflow', async () => {
   const {loadScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
   using f = fixture();
-  for (const provider of ['oci','openai','openrouter','vercel']) f.connect(provider);
+  for (const provider of ['oci','openai','openrouter','vercel','moonshot']) f.connect(provider);
   for (const currency of ['AUD','CAD','EUR','GBP','JPY','USD']) {
     f.reading('oci','2026-11-29','9'.repeat(511),{key:currency,currency});
     f.reading('oci','2026-11-30','0.'+'9'.repeat(510),{key:currency+'-second',currency});
   }
-  f.reading('oci','2026-11-29','9'.repeat(511),{key:'adjustable-integer',currency:'ZAR'});
+  f.reading('oci','2026-11-29','9'.repeat(300),{key:'adjustable-integer',currency:'ZAR'});
   f.reading('oci','2026-11-30','0.1',{key:'adjustable-fraction',currency:'ZAR'});
   const snapshot = () => loadScheduledReport(f.db,window,'critical',now);
   const baseline = await snapshot();
   assert.equal(baseline.moreCosts,false);
+  assert.deepEqual(baseline.billingCosts?.map(row => row.provider),['moonshot']);
   const decimals = 1 + 8192 - Buffer.byteLength(JSON.stringify(baseline));
   assert.ok(decimals > 1 && decimals < 510);
   const update = (digits: number) => f.sql.prepare("UPDATE cost_records SET reported_cost=? WHERE source_record_key='adjustable-fraction'")
@@ -224,6 +323,7 @@ test('accounts for both cost arrays at exactly 8 KiB and drops a row on a one-by
   assert.ok(over.moreCosts);
   assert.equal(over.costs.some(row => row.currency === 'ZAR'),false);
   assert.deepEqual(over.additionalCosts,exact.additionalCosts);
+  assert.deepEqual(over.billingCosts,exact.billingCosts);
 });
 
 test('counts created and opened events within the local window, excluding fixtures and omitting warnings in critical mode', async () => {
@@ -331,7 +431,7 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
   const {loadScheduledReport,formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
   using f = fixture();
   f.connect('oci');
-  for (const provider of ['openai','openrouter','vercel']) f.connect(provider);
+  for (const provider of ['openai','openrouter','vercel','cloudflare','github','moonshot']) f.connect(provider);
   for (const currency of ['USD','EUR','JPY','GBP','AUD','CAD','CHF','CNY','DKK','INR','KRW','MXN','NOK','NZD','PLN','SEK','SGD','ZAR']) {
     f.reading('oci','2026-11-29','9'.repeat(511),{key:currency,currency});
     f.reading('oci','2026-11-30','0.'+'9'.repeat(510),{key:currency+'-second',currency});
@@ -340,6 +440,7 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
   assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 8192);
   assert.ok(report.moreCosts);
   for (const provider of ['openai','openrouter','vercel']) assert.ok(report.additionalCosts?.some(row => row.provider === provider));
+  for (const provider of ['cloudflare','github','moonshot']) assert.ok(report.billingCosts?.some(row => row.provider === provider));
   assert.ok(report.costs.some(row => row.amount === '9'.repeat(511) + '.' + '9'.repeat(510)));
   const origin = 'https://' + ['a'.repeat(63),'b'.repeat(63),'c'.repeat(63),'d'.repeat(61)].join('.') + ':65535';
   for (const locale of locales) {
@@ -352,6 +453,7 @@ test('bounds snapshot bytes and Discord UTF-16 length while localizing the amoun
       start:formatCalendarDate(locale,'2026-11-29'),end:formatCalendarDate(locale,'2026-12-05'),timeZone:'UTC'
     })));
     assert.ok(message.includes('America/Los_Angeles'));
+    assert.ok(message.includes('Asia/Shanghai'));
     assert.doesNotMatch(message,/\{(?:start|end|provider|amount|observed|days|cadence|timeZone|basis|period|coverage)\}/);
   }
 });

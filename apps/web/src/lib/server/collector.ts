@@ -61,7 +61,7 @@ import { installationTransferCleanup } from './workspace-installation-transfer.t
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
-const scheduledReportCollectionLimit = 7;
+const scheduledReportCollectionLimit = 6;
 const processingSeconds = 60;
 const extendedProcessingProviders = "'aimlapi','aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','dynadot','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','mailtrap','posthog','railway','sendgrid','sentry','sumologic','venice'";
 export const collectionRetrySeconds = 90;
@@ -187,7 +187,7 @@ export async function runScheduler(env: Env): Promise<void> {
   const pending = anomaly && 'provider' in anomaly ? anomaly : undefined;
   const digest = housekeeping[4]?.results?.[0];
   const dueReport = digest && 'cadence' in digest && !pending ? digest : undefined;
-  // The digest can use one inventory lookup and three additional ledger reads.
+  // Keep capacity for the digest's bounded billing reads and failed queue sends.
   const scheduledReport = results.length <= scheduledReportCollectionLimit ? dueReport : undefined;
   await drainNotificationOutbox(env, results.length >= 9 || (pending && pending.provider !== 'anthropic') || dueReport ? 1 : 3);
   if (scheduledReport) {

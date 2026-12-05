@@ -20,16 +20,25 @@ const additionalCostSourceKeys = {
   openrouter:'scheduledReports.costSourceOpenRouter',
   vercel:'scheduledReports.costSourceVercel'
 } as const;
+const billingCostSourceKeys = {
+  cloudflare:'scheduledReports.costSourceCloudflare',
+  github:'scheduledReports.costSourceGitHub',
+  moonshot:'scheduledReports.costSourceKimi'
+} as const;
+const costSourceKeys = {...additionalCostSourceKeys,...billingCostSourceKeys};
 const eventCategories = ['anomalies','budgets','allowances','balances','failures'] as const;
 type EventCategory = typeof eventCategories[number];
 type ReportCategory = EventCategory | 'renewals';
 type ReportCount = {count: number; atLeast: boolean};
 type ReportAmount = {currency: string | null; amount: string | null; observedDays: number};
-type AdditionalReportCost = ReportAmount & Pick<AdditionalScheduledCostEvidence,'provider'|'window'> & {
+type SourceReportCost<Source extends AdditionalScheduledCostEvidence['provider']> = ReportAmount & Pick<AdditionalScheduledCostEvidence,'window'> & {
+  provider: Source;
   status: 'complete' | 'partial' | 'unavailable' | 'ambiguous_scope' | 'no_closed_days';
 };
+type AdditionalReportCost = SourceReportCost<keyof typeof additionalCostSourceKeys>;
+type BillingReportCost = SourceReportCost<keyof typeof billingCostSourceKeys>;
 type LegacyReportCost = ReportAmount & {provider: Provider};
-type ReportCost = LegacyReportCost | AdditionalReportCost;
+type ReportCost = LegacyReportCost | AdditionalReportCost | BillingReportCost;
 
 export interface ReportSnapshot {
   // End labels are exclusive. Date-only labels are formatted without a timezone conversion.
@@ -39,8 +48,9 @@ export interface ReportSnapshot {
   costEndDate: string;
   costDays: number;
   costs: LegacyReportCost[];
-  // Keep the original array readable by workers that predate extended cost coverage.
+  // Each addition keeps queued snapshots readable by workers that render the earlier arrays.
   additionalCosts?: AdditionalReportCost[];
+  billingCosts?: BillingReportCost[];
   moreCosts: boolean;
   renewalStartDate?: string;
   renewalEndDate?: string;
@@ -133,7 +143,7 @@ function reportAmounts(evidence: DailyCostEvidenceReport | null): ReportAmount[]
   return costs.length ? costs : [{currency:null,amount:null,observedDays:0}];
 }
 
-function additionalReportCosts({provider,window,evidence}: AdditionalScheduledCostEvidence): AdditionalReportCost[] {
+function sourceReportCosts({provider,window,evidence}: AdditionalScheduledCostEvidence): (AdditionalReportCost | BillingReportCost)[] {
   if (!window.days || evidence?.state === 'ambiguous_scope') {
     return [{provider,currency:null,amount:null,observedDays:0,window,status:window.days ? 'ambiguous_scope' : 'no_closed_days'}];
   }
@@ -159,17 +169,17 @@ function fitSnapshotCosts(snapshot: ReportSnapshot, costs: ReportCost[]): Report
   // The snapshot contains only ASCII date labels, enumerated labels/currency codes, and exact numbers.
   let remaining = snapshotLimit - JSON.stringify(snapshot).length;
   for (const cost of costs) {
-    const additional = 'window' in cost;
-    let overhead = Number(snapshot.costs.length > 0);
-    if (additional) overhead = snapshot.additionalCosts ? 1 : ',"additionalCosts":[]'.length;
+    const key = !('window' in cost) ? 'costs' : Object.hasOwn(billingCostSourceKeys,cost.provider) ? 'billingCosts' : 'additionalCosts';
+    const rows: ReportCost[] | undefined = snapshot[key];
+    const overhead = rows ? Number(rows.length > 0) : `,"${key}":[]`.length;
     const size = JSON.stringify(cost).length + overhead;
     if (size > remaining) {
       if (!snapshot.moreCosts) remaining += 1; // JSON encodes true with one fewer byte than false.
       snapshot.moreCosts = true;
       continue;
     }
-    if (additional) (snapshot.additionalCosts ??= []).push(cost);
-    else snapshot.costs.push(cost);
+    const destination: ReportCost[] = snapshot[key] ??= [];
+    destination.push(cost);
     remaining -= size;
   }
   return snapshot;
@@ -199,9 +209,9 @@ export async function loadScheduledReport(db: D1Database, window: ScheduledRepor
     costs:[],moreCosts:additionalEvidence === null,counts:renewals ? {...counts,renewals} : counts,
     ...(renewals && {renewalStartDate,renewalEndDate})
   };
-  const additional = additionalEvidence?.flatMap(additionalReportCosts) ?? [];
-  const allCosts = [...additional,...costs.flat()];
-  return fitSnapshotCosts(snapshot,additional.length ? prioritizeProviders(allCosts) : allCosts);
+  const sourceCosts = additionalEvidence?.flatMap(sourceReportCosts) ?? [];
+  const allCosts = [...sourceCosts,...costs.flat()];
+  return fitSnapshotCosts(snapshot,sourceCosts.length ? prioritizeProviders(allCosts) : allCosts);
 }
 
 function costValue(locale: Locale, amount: string | null, currency: string | null) {
@@ -225,8 +235,8 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
     if (atLeast) number = count === 0 ? t(locale,'common.unknown') : t(locale,'scheduledReports.atLeast',{count:number});
     return `${t(locale,`scheduledReports.${category}`)} · ${number}`;
   };
-  const additionalCosts = snapshot.additionalCosts ?? [];
-  const expanded = additionalCosts.length > 0;
+  const sourceCosts = [...(snapshot.additionalCosts ?? []),...(snapshot.billingCosts ?? [])];
+  const expanded = sourceCosts.length > 0;
   const fixedStart = [
     t(locale,'scheduledReports.messageTitle',{cadence:t(locale,`scheduledReports.${cadence}`)}),
     t(locale,'scheduledReports.period',{...dateRange(snapshot.startDate,snapshot.endDate),timeZone})
@@ -249,10 +259,10 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
   }
 
   const legacyWindow = {startDate:snapshot.costStartDate,endDate:snapshot.costEndDate,timeZone:'UTC',days:snapshot.costDays};
-  const allCostLines = expanded ? prioritizeProviders([...additionalCosts,...snapshot.costs]).map(cost => {
+  const allCostLines = expanded ? prioritizeProviders([...sourceCosts,...snapshot.costs]).map(cost => {
     const additional = 'window' in cost;
     const window = additional ? cost.window : legacyWindow;
-    const basis = additional ? t(locale,additionalCostSourceKeys[cost.provider]) : providers[cost.provider];
+    const basis = additional ? t(locale,costSourceKeys[cost.provider]) : providers[cost.provider];
     const {currency,amount,observedDays} = cost;
     if (additional && cost.status === 'no_closed_days') {
       return t(locale,'scheduledReports.costSourceNoDays',{basis,timeZone:window.timeZone});

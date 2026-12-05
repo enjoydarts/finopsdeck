@@ -1,20 +1,23 @@
 import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
+import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { connectionLimit } from './connection-limit.ts';
 import { loadDailyCostEvidence, type DailyCostEvidenceReport } from './daily-cost-evidence.ts';
+import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
+import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount } from './openrouter-activity-evidence.ts';
 import type { ScheduledReportWindow } from './scheduled-reports.ts';
 import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 
 const dayMs = 86_400_000;
 const maxDays = 32; // A monthly cadence can cross an extra native midnight when time zones change offset.
-const providers = ['openai','openrouter','vercel'] as const;
+const providers = ['openai','openrouter','vercel','cloudflare','github','moonshot'] as const;
 type Provider = typeof providers[number];
 type Boundaries = Pick<ScheduledReportWindow,'startAt'|'endAt'>;
 interface NativeWindow {
   startDate:string;
   endDate:string;
-  timeZone:'UTC'|'America/Los_Angeles';
+  timeZone:'UTC'|'America/Los_Angeles'|'Asia/Shanghai';
   days:number;
 }
 export interface AdditionalScheduledCostEvidence {
@@ -26,7 +29,12 @@ export interface AdditionalScheduledCostEvidence {
 function nativeWindow({startAt,endAt}:Boundaries,timeZone:NativeWindow['timeZone']):NativeWindow {
   // The charge dates closing in (startAt,endAt] form [nativeDate(startAt),nativeDate(endAt)).
   // A Pacific midnight always has the same UTC date label as the Pacific date it opens.
-  const date = (at:string) => (timeZone==='UTC' ? new Date(at).toISOString() : previousPacificDay(at).periodEnd).slice(0,10);
+  const date = (at:string) => {
+    if (timeZone==='America/Los_Angeles') return previousPacificDay(at).periodEnd.slice(0,10);
+    // The Kimi daily-bill API defines its reporting calendar at UTC+08:00.
+    const offset = timeZone==='Asia/Shanghai' ? 8*3_600_000 : 0;
+    return new Date(Date.parse(at)+offset).toISOString().slice(0,10);
+  };
   const startDate=date(startAt),endDate=date(endAt);
   return {startDate,endDate,timeZone,days:(Date.parse(endDate)-Date.parse(startDate))/dayMs};
 }
@@ -62,6 +70,12 @@ async function openRouterEvidence(db:D1Database,window:NativeWindow,asOf:string)
 async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,observedThrough:string) {
   if (!(window.days>0 && window.days<=maxDays)) return null;
   const start=window.startDate,end=window.endDate;
+  const range={start,end,observedThrough};
+  if (provider==='cloudflare') {
+    return loadCloudflareCostEvidence(db,{...range,rejectConflictingPeers:true,requireAdjustmentProvenance:true,allowOversizedGaps:true});
+  }
+  if (provider==='github') return loadGitHubOverviewCostEvidence(db,range);
+  if (provider==='moonshot') return loadMoonshotCostEvidence(db,range);
   if (provider==='vercel') return loadVercelCostEvidence(db,{start,end},observedThrough);
   if (provider==='openrouter') return openRouterEvidence(db,window,observedThrough);
   const evidence=await loadDailyCostEvidence(db,{provider,start,end,observedThrough,canonicalObservedAt:true,limitReportedAmount:true});
@@ -80,10 +94,11 @@ Promise<AdditionalScheduledCostEvidence[]> {
   const {results}=await db.prepare(`SELECT provider_id AS provider FROM connections LIMIT ${connectionLimit+1}`).all<{provider:string}>();
   if (results.length>connectionLimit) throw new RangeError('connection_limit_exceeded');
   const existing=new Set(results.map(row=>row.provider));
+  const through=new Date(observedThrough).toISOString();
   return Promise.all(providers.filter(provider=>existing.has(provider)).map(async provider=>{
-    const window=nativeWindow(boundaries,provider==='vercel' ? 'America/Los_Angeles' : 'UTC');
+    const window=nativeWindow(boundaries,provider==='vercel' ? 'America/Los_Angeles' : provider==='moonshot' ? 'Asia/Shanghai' : 'UTC');
     try {
-      const evidence=await readProvider(db,provider,window,observedThrough);
+      const evidence=await readProvider(db,provider,window,through);
       return {provider,window,evidence};
     } catch {
       return {provider,window,evidence:null};
