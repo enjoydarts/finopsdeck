@@ -156,6 +156,7 @@
     <a class="button button-secondary" href="/costs/openrouter-unit-cost" data-sveltekit-preload-data="false">{t(data.locale, 'unitCost.title')}</a>
     <a class="button button-secondary" href="/costs/business-unit-costs" data-sveltekit-preload-data="false">{t(data.locale, 'businessCost.title')}</a>
     <a class="button button-secondary" href="/costs/openrouter-prices" data-sveltekit-preload-data="false">{t(data.locale, 'catalogPrice.title')}</a>
+    <a class="button button-secondary" href="/costs/aws-s3-prices" data-sveltekit-preload-data="false">{t(data.locale, 'awsS3Price.title')}</a>
     <a class="button button-secondary" href="/costs/what-if">{t(data.locale, 'whatIf.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>

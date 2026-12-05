@@ -62,6 +62,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/imports/vercel',financialImport],
   ['/(admin)/costs/imports/vercel/[id]/export',sourceDownload],
   ['/(admin)/costs/openai-review',page('viewer')],
+  ['/(admin)/costs/aws-s3-prices',page('viewer',adminActions('refresh','monitor'))],
   ['/(admin)/costs/openrouter-prices',page('viewer',adminActions('refresh','monitor'))],
   ['/(admin)/costs/openrouter-unit-cost',page('viewer')],
   ['/(admin)/costs/upstash-review',page('viewer')],

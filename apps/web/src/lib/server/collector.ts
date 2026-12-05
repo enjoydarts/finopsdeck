@@ -33,6 +33,7 @@ import { captureOpenRouterForecast } from './openrouter-forecast-samples.ts';
 import { loadOpenAICostIncidentAssessment, openAICostAnomalyPendingWrites } from './openai-cost-anomaly-tracking.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { runOpenRouterCatalogMonitor } from './openrouter-catalog-prices.ts';
+import { runAwsS3CatalogMonitor } from './aws-s3-catalog-monitor.ts';
 import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
 import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
 import { loadMoonshotCostIncidentAssessment } from './moonshot-cost-anomalies.ts';
@@ -276,7 +277,13 @@ export async function runScheduler(env: Env): Promise<void> {
     }
   }
   if (results.length < 9 && !pending && !dueReport) {
-    await runOpenRouterCatalogMonitor(env.DB).catch(() => console.warn('openrouter_catalog_monitor_failed'));
+    const openRouterUsedSlot = await runOpenRouterCatalogMonitor(env.DB).catch(() => {
+      console.warn('openrouter_catalog_monitor_failed');
+      return true;
+    });
+    if (!openRouterUsedSlot && scheduledAt.getUTCMinutes() < 10) {
+      await runAwsS3CatalogMonitor(env.DB).catch(() => console.warn('aws_s3_catalog_monitor_failed'));
+    }
   }
 }
 

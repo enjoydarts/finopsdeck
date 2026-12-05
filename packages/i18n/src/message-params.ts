@@ -23,6 +23,8 @@ export const messageParamNames = {
   "awsNativeExport.selectBatch": ["execution","month"],
   "awsNativeExport.selectHelp": ["count"],
   "awsReconcile.unassigned": ["count"],
+  "awsS3Price.bandAbove": ["begin"],
+  "awsS3Price.bandRange": ["begin","end"],
   "azureFocus.comparisonOther": ["count"],
   "azureFocus.limits": ["columns","manifest","parts","rows","size"],
   "azureFocus.previewRows": ["shown","total"],
