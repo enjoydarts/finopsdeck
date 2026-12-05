@@ -25,7 +25,7 @@ const billingCostSourceKeys = {
   github:'scheduledReports.costSourceGitHub',
   moonshot:'scheduledReports.costSourceKimi'
 } as const;
-const costSourceKeys = {...additionalCostSourceKeys,...billingCostSourceKeys};
+const costSourceKeys = {...additionalCostSourceKeys,...billingCostSourceKeys,aimlapi:'scheduledReports.costSourceAimlapi'} as const;
 const eventCategories = ['anomalies','budgets','allowances','balances','failures'] as const;
 type EventCategory = typeof eventCategories[number];
 type ReportCategory = EventCategory | 'renewals';
@@ -37,8 +37,10 @@ type SourceReportCost<Source extends AdditionalScheduledCostEvidence['provider']
 };
 type AdditionalReportCost = SourceReportCost<keyof typeof additionalCostSourceKeys>;
 type BillingReportCost = SourceReportCost<keyof typeof billingCostSourceKeys>;
+type AimlapiReportCost = SourceReportCost<'aimlapi'>;
+type NativeReportCost = AdditionalReportCost | BillingReportCost | AimlapiReportCost;
 type LegacyReportCost = ReportAmount & {provider: Provider};
-type ReportCost = LegacyReportCost | AdditionalReportCost | BillingReportCost;
+type ReportCost = LegacyReportCost | NativeReportCost;
 
 export interface ReportSnapshot {
   // End labels are exclusive. Date-only labels are formatted without a timezone conversion.
@@ -51,6 +53,7 @@ export interface ReportSnapshot {
   // Each addition keeps queued snapshots readable by workers that render the earlier arrays.
   additionalCosts?: AdditionalReportCost[];
   billingCosts?: BillingReportCost[];
+  aimlapiCosts?: AimlapiReportCost[];
   moreCosts: boolean;
   renewalStartDate?: string;
   renewalEndDate?: string;
@@ -143,7 +146,7 @@ function reportAmounts(evidence: DailyCostEvidenceReport | null): ReportAmount[]
   return costs.length ? costs : [{currency:null,amount:null,observedDays:0}];
 }
 
-function sourceReportCosts({provider,window,evidence}: AdditionalScheduledCostEvidence): (AdditionalReportCost | BillingReportCost)[] {
+function sourceReportCosts({provider,window,evidence}: AdditionalScheduledCostEvidence): NativeReportCost[] {
   if (!window.days || evidence?.state === 'ambiguous_scope') {
     return [{provider,currency:null,amount:null,observedDays:0,window,status:window.days ? 'ambiguous_scope' : 'no_closed_days'}];
   }
@@ -169,7 +172,8 @@ function fitSnapshotCosts(snapshot: ReportSnapshot, costs: ReportCost[]): Report
   // The snapshot contains only ASCII date labels, enumerated labels/currency codes, and exact numbers.
   let remaining = snapshotLimit - JSON.stringify(snapshot).length;
   for (const cost of costs) {
-    const key = !('window' in cost) ? 'costs' : Object.hasOwn(billingCostSourceKeys,cost.provider) ? 'billingCosts' : 'additionalCosts';
+    const key = !('window' in cost) ? 'costs' : cost.provider==='aimlapi' ? 'aimlapiCosts'
+      : Object.hasOwn(billingCostSourceKeys,cost.provider) ? 'billingCosts' : 'additionalCosts';
     const rows: ReportCost[] | undefined = snapshot[key];
     const overhead = rows ? Number(rows.length > 0) : `,"${key}":[]`.length;
     const size = JSON.stringify(cost).length + overhead;
@@ -235,7 +239,7 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
     if (atLeast) number = count === 0 ? t(locale,'common.unknown') : t(locale,'scheduledReports.atLeast',{count:number});
     return `${t(locale,`scheduledReports.${category}`)} · ${number}`;
   };
-  const sourceCosts = [...(snapshot.additionalCosts ?? []),...(snapshot.billingCosts ?? [])];
+  const sourceCosts = [...(snapshot.additionalCosts ?? []),...(snapshot.billingCosts ?? []),...(snapshot.aimlapiCosts ?? [])];
   const expanded = sourceCosts.length > 0;
   const fixedStart = [
     t(locale,'scheduledReports.messageTitle',{cadence:t(locale,`scheduledReports.${cadence}`)}),

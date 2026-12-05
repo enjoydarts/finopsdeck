@@ -197,13 +197,17 @@ test('replays the previous queued layout with only its original supplemental pro
   ].join('\n'));
 });
 
-test('renders the new billing lines in all locales using the provider dates and native amounts', async () => {
+test('renders billing and posted wallet costs in all locales using their native dates and amounts', async () => {
   const {formatScheduledReport} = await import('../src/lib/server/scheduled-report-data.ts');
-  const report = {...queuedReport,billingCosts:billingRows};
+  const report:ReportSnapshot = {...queuedReport,billingCosts:billingRows,aimlapiCosts:[{
+    provider:'aimlapi',currency:'USD',amount:'0',observedDays:2,status:'partial',
+    window:{startDate:'2026-11-29',endDate:'2026-12-06',timeZone:'UTC',days:7}
+  }]};
   const englishLines = [
     'Cloudflare daily metered BilledCost · Nov 29, 2026 – Dec 5, 2026 (UTC) · -EUR 0.1234 · 7/7 days covered',
     'GitHub net metered cost · Nov 29, 2026 – Dec 5, 2026 (UTC) · USD 0.00 · Partial coverage (2/7 days)',
-    'Kimi organization usage cost · Nov 30, 2026 – Dec 6, 2026 (Asia/Shanghai) · CNY 12.34 · 7/7 days covered'
+    'Kimi organization usage cost · Nov 30, 2026 – Dec 6, 2026 (Asia/Shanghai) · CNY 12.34 · 7/7 days covered',
+    'AI/ML API posted model usage charges · Nov 29, 2026 – Dec 5, 2026 (UTC) · USD 0.00 · Partial coverage (2/7 days)'
   ];
   const bases = englishLines.map(line => line.split(' · ')[0]!);
   for (const locale of locales) {
@@ -214,7 +218,7 @@ test('renders the new billing lines in all locales using the provider dates and 
     } else {
       for (const basis of bases) assert.equal(message.includes(basis),false,locale);
     }
-    for (const [provider,timeZone] of [['Cloudflare','UTC'],['GitHub','UTC'],['Kimi','Asia/Shanghai']] as const) {
+    for (const [provider,timeZone] of [['Cloudflare','UTC'],['GitHub','UTC'],['Kimi','Asia/Shanghai'],['AI/ML API','UTC']] as const) {
       const line = lines.find(line => line.includes(provider));
       assert.ok(line?.includes(timeZone),message);
     }

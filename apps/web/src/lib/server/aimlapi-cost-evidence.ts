@@ -13,9 +13,9 @@ export const maximumModelTuples=1024;
 const dollars=/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 export const validAimlapiAmount=(value:unknown):value is string=>typeof value==='string' && value.length<=228 && dollars.exec(value)?.[0]===value;
 
-function comparisonDates(windows:CostChangeWindows) {
+function evidenceDates(windows:readonly CostChangeWindows['current'][]) {
   const dates:string[]=[];
-  for (const {start,end} of [windows.previous,windows.current]) {
+  for (const {start,end} of windows) {
     const until=Date.parse(end);
     for (let time=Date.parse(start);time<until;time+=86_400_000) {
       if (dates.length===62) throw new RangeError('Invalid cost comparison windows');
@@ -71,9 +71,8 @@ interface EvidenceRow {
   charges?:string|null;
 }
 
-export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,
+async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
   connectionId?:string,includeModels=false):Promise<AimlapiCostEvidence> {
-  const dates=comparisonDates(windows);
   const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges('?3') : undefined});
   const {results}=await db.prepare(`WITH ${ctes}
     SELECT scope.n AS accounts,c.id,c.label,w.payer,e.date,e.observedAt,e.amount,d.chargeEnd
@@ -104,6 +103,14 @@ export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWi
     else modelCoverage='unavailable';
   }
   return {state:'ready',connection:{id:scope.id,label:scope.label},currencies:['USD'],rows,...(modelCoverage && {modelCoverage})};
+}
+
+export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,connectionId?:string,includeModels=false) {
+  return readAimlapiCostEvidence(db,evidenceDates([windows.previous,windows.current]),asOf,connectionId,includeModels);
+}
+
+export async function loadAimlapiPostedCostEvidence(db:D1Database,start:string,end:string,asOf:string) {
+  return readAimlapiCostEvidence(db,evidenceDates([{start,end}]),asOf);
 }
 
 type AnomalyEvidenceRow = Pick<EvidenceRow,'accounts'|'id'|'label'|'date'|'amount'|'observedAt'|'charges'> & {

@@ -1907,6 +1907,7 @@
   "scheduledReports.budgets": "예산 알림",
   "scheduledReports.costLine": "{provider} · 보고 금액 {amount} · 데이터가 있는 날짜 {observed}/{days}일",
   "scheduledReports.costPeriod": "보고된 비용 · {start}~{end}(UTC)",
+  "scheduledReports.costSourceAimlapi": "AI/ML API 모델 사용 요금(거래 기록 기준)",
   "scheduledReports.costSourceAmbiguous": "사용할 수 없음(연결 또는 결제 계정이 여러 개임)",
   "scheduledReports.costSourceCloudflare": "Cloudflare 일일 종량 비용(BilledCost)",
   "scheduledReports.costSourceCoverage": "{days}일 중 {observed}일 수집",

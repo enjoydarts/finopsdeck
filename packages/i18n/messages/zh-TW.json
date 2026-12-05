@@ -1907,6 +1907,7 @@
   "scheduledReports.budgets": "預算提醒",
   "scheduledReports.costLine": "{provider} · 回報金額 {amount} · 資料涵蓋 {observed}/{days} 天",
   "scheduledReports.costPeriod": "回報費用 · {start} 至 {end}（UTC）",
+  "scheduledReports.costSourceAimlapi": "AI/ML API 已入帳的模型使用費用",
   "scheduledReports.costSourceAmbiguous": "無法取得（有多個連線或帳單帳戶）",
   "scheduledReports.costSourceCloudflare": "Cloudflare 每日按量費用（BilledCost）",
   "scheduledReports.costSourceCoverage": "已涵蓋 {observed}/{days} 天",

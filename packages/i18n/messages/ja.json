@@ -1907,6 +1907,7 @@
   "scheduledReports.budgets": "予算アラート",
   "scheduledReports.costLine": "{provider} · 報告額 {amount} · データ取得日数 {observed}/{days} 日",
   "scheduledReports.costPeriod": "報告コスト · {start} ～ {end}（UTC）",
+  "scheduledReports.costSourceAimlapi": "AI/ML API の計上済みモデル利用料",
   "scheduledReports.costSourceAmbiguous": "未取得（接続または請求先が複数あります）",
   "scheduledReports.costSourceCloudflare": "Cloudflare の日次従量費（BilledCost）",
   "scheduledReports.costSourceCoverage": "{days} 日中 {observed} 日取得",

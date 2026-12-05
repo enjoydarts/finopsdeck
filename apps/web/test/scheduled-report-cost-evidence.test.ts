@@ -4,7 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
-import { accountKey, moonshotDailyCharge, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, aimlapiWalletCharge, moonshotDailyCharge, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { openRouterActivityMetric, openRouterActivitySourceRef } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 
@@ -30,6 +31,24 @@ function fixture() {
   function connect(provider:string,id=provider) {
     sql.prepare("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'paused','2026-01-01',0)")
       .run(id,provider,'private label');
+  }
+  function wallet(id:string,payer:string,observedAt=asOf) {
+    connect('aimlapi',id);
+    sql.prepare(`UPDATE connections SET status='connected',last_collected_at=?,collection_sources=? WHERE id=?`)
+      .run(observedAt,JSON.stringify([{id:'aimlapi-wallet',status:'available'}]),id);
+    sql.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,collected_at,posting_date)
+      VALUES (?,0,?,?,?,'2026-12-01')`).run(id,payer,observedAt,observedAt);
+    sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES (?,'account','aimlapi.wallet_balance','balance','789','money','USD','api','actual','account','complete',?)`).run(id,observedAt);
+  }
+  function posted(id:string,payer:string,date:string,amount:string,proof:string|null=amount,observedAt=next(date)) {
+    sql.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
+      VALUES (?,0,?,?,?,?)`).run(id,payer,date,observedAt,proof);
+    sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'aimlapi/2','provider_api',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`)
+      .run(id,JSON.stringify([aimlapiWalletCharge,payer,date]),aimlapiWalletTransactionsSourceRef,payer,date,midnight(date),next(date),
+        amount,aimlapiWalletCharge,observedAt);
   }
   function openai(date:string,amount:string,observedAt:string,currency='USD',completeness='complete') {
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
@@ -81,8 +100,37 @@ function fixture() {
     const {loadAdditionalScheduledCostEvidence} = await import('../src/lib/server/scheduled-report-cost-evidence.ts');
     return loadAdditionalScheduledCostEvidence(db,window,through);
   }
-  return {sql,plans,connect,openai,activity,billed,cloudflare,github,kimi,read,[Symbol.dispose]:()=>sql.close()};
+  return {sql,plans,connect,wallet,posted,openai,activity,billed,cloudflare,github,kimi,read,[Symbol.dispose]:()=>sql.close()};
 }
+
+test('AI/ML API scheduled evidence counts exact posted charges and zero in the same verified USD wallet only',async()=>{
+  using f=fixture();
+  const payer='a'.repeat(64),other='b'.repeat(64);
+  f.wallet('aimlapi',payer);
+  f.wallet('paused-alias',payer);
+  f.sql.exec("UPDATE connections SET status='paused' WHERE id='paused-alias'");
+  f.posted('aimlapi',payer,'2026-10-31','999');
+  f.posted('aimlapi',payer,'2026-11-01','10.125000000000000001');
+  f.posted('aimlapi',payer,'2026-11-02','0');
+  f.posted('aimlapi',payer,'2026-11-03','99',null);
+  f.posted('aimlapi',payer,'2026-11-04','99','98');
+  f.posted('aimlapi',other,'2026-11-05','99');
+  f.posted('aimlapi',payer,'2026-11-06','99','99','2026-12-02T00:00:00.001Z');
+  f.posted('aimlapi',payer,'2026-11-07','99');
+  f.posted('paused-alias',payer,'2026-11-07','98','98','2026-11-08T00:00:00.001Z');
+  f.posted('aimlapi',payer,'2026-12-01','999');
+  const [report]=await f.read();
+  assert.equal(report?.provider,'aimlapi');
+  assert.deepEqual(report?.window,{startDate:'2026-11-01',endDate:'2026-12-01',timeZone:'UTC',days:30});
+  assert.deepEqual(report?.evidence?.rows.map(row=>[row.date,row.currency,row.amount]),[
+    ['2026-11-01','USD','10.125000000000000001'],['2026-11-02','USD','0']
+  ]);
+  assert.equal(f.plans.length,2);
+  f.sql.exec("UPDATE connections SET status='connected' WHERE id='paused-alias'");
+  assert.equal((await f.read())[0]?.evidence?.state,'ambiguous_scope');
+  f.sql.exec("UPDATE connections SET status='paused' WHERE id='paused-alias'; UPDATE connections SET generation=1 WHERE id='aimlapi'");
+  assert.deepEqual((await f.read())[0]?.evidence?.rows,[]);
+});
 
 test('an unrelated or empty workspace needs only the inventory read',async () => {
   using f=fixture();

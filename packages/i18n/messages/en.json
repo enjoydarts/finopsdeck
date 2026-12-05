@@ -1907,6 +1907,7 @@
   "scheduledReports.budgets": "Budget alerts",
   "scheduledReports.costLine": "{provider} · Reported amount {amount} · {observed}/{days} days covered",
   "scheduledReports.costPeriod": "Reported costs · {start} – {end} (UTC)",
+  "scheduledReports.costSourceAimlapi": "AI/ML API posted model usage charges",
   "scheduledReports.costSourceAmbiguous": "Unavailable (multiple connections or billing accounts)",
   "scheduledReports.costSourceCloudflare": "Cloudflare daily metered BilledCost",
   "scheduledReports.costSourceCoverage": "{observed}/{days} days covered",

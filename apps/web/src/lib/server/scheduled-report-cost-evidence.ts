@@ -1,5 +1,6 @@
 import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
+import { loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { connectionLimit } from './connection-limit.ts';
 import { loadDailyCostEvidence, type DailyCostEvidenceReport } from './daily-cost-evidence.ts';
@@ -11,7 +12,7 @@ import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 
 const dayMs = 86_400_000;
 const maxDays = 32; // A monthly cadence can cross an extra native midnight when time zones change offset.
-const providers = ['openai','openrouter','vercel','cloudflare','github','moonshot'] as const;
+const providers = ['openai','openrouter','vercel','cloudflare','github','moonshot','aimlapi'] as const;
 type Provider = typeof providers[number];
 type Boundaries = Pick<ScheduledReportWindow,'startAt'|'endAt'>;
 interface NativeWindow {
@@ -78,6 +79,7 @@ async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,
   if (provider==='moonshot') return loadMoonshotCostEvidence(db,range);
   if (provider==='vercel') return loadVercelCostEvidence(db,{start,end},observedThrough);
   if (provider==='openrouter') return openRouterEvidence(db,window,observedThrough);
+  if (provider==='aimlapi') return loadAimlapiPostedCostEvidence(db,start,end,observedThrough);
   const evidence=await loadDailyCostEvidence(db,{provider,start,end,observedThrough,canonicalObservedAt:true,limitReportedAmount:true});
   const lag=utcDailyReportedCostSources.openai.maturityDays*dayMs;
   const asOf=Date.parse(observedThrough);

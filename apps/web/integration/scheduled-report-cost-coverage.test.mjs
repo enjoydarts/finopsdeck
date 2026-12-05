@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { encryptCredentials } from '../../../packages/core/src/security.ts';
-import { accountKey, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, aimlapiWalletCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { githubOrganizationSummaryUrl } from '../../../packages/providers/github/billing.ts';
 
 const built = new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url);
@@ -33,7 +34,8 @@ const connections = {
   cloudflare: 'c0110000-0000-4000-8000-000000000004',
   github: 'c0110000-0000-4000-8000-000000000005',
   moonshot: 'c0110000-0000-4000-8000-000000000006',
-  oci: 'c0110000-0000-4000-8000-000000000007'
+  oci: 'c0110000-0000-4000-8000-000000000007',
+  aimlapi: 'c0110000-0000-4000-8000-000000000008'
 };
 const webhooks = {
   slack: 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/synthetic-slack-test-token',
@@ -88,12 +90,13 @@ function utcBounds(date) {
 }
 
 async function seedCostEvidence(db, encryptionKey) {
-  const [vercelPayer, cloudflarePayer, githubPayer, kimiPayer, ociPayer] = await Promise.all([
+  const [vercelPayer, cloudflarePayer, githubPayer, kimiPayer, ociPayer, aimlapiPayer] = await Promise.all([
     accountKey('vercel', vercelScope),
     accountKey('cloudflare', cloudflareAccount),
     accountKey('github', githubOrganization),
     accountKey('moonshot', kimiOrganization),
-    accountKey('oci', 'synthetic-oci-tenancy')
+    accountKey('oci', 'synthetic-oci-tenancy'),
+    accountKey('aimlapi', 'synthetic-aimlapi-wallet')
   ]);
   const connectionRows = [];
   for (const [provider, id] of Object.entries(connections)) {
@@ -176,9 +179,31 @@ async function seedCostEvidence(db, encryptionKey) {
       .bind(connections.moonshot, JSON.stringify([kimiMetric, kimiPayer, date]), kimiSource,
         kimiPayer, start, end, date, amount, kimiMetric, observedAt);
   };
+  const walletAt='2026-03-09T06:00:00.000Z';
+  const aimlapiDay=(date,amount,proof=amount,at=utcBounds(date)[1])=>[
+    db.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
+      VALUES (?,0,?,?,?,?)`).bind(connections.aimlapi,aimlapiPayer,date,at,proof),
+    db.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'aimlapi/2','provider_api',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`)
+      .bind(connections.aimlapi,JSON.stringify([aimlapiWalletCharge,aimlapiPayer,date]),aimlapiWalletTransactionsSourceRef,
+        aimlapiPayer,date,...utcBounds(date),amount,aimlapiWalletCharge,at)
+  ];
   // A Phoenix week contains 7 UTC closes and 8 Pacific closes at the spring DST transition.
   await db.batch([
     ...connectionRows,
+    db.prepare('UPDATE connections SET last_collected_at=?,collection_sources=? WHERE id=?')
+      .bind(walletAt,JSON.stringify([{id:'aimlapi-wallet',status:'available'}]),connections.aimlapi),
+    db.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,collected_at,posting_date)
+      VALUES (?,0,?,?,?,'2026-03-08')`).bind(connections.aimlapi,aimlapiPayer,walletAt,walletAt),
+    db.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES (?,'account','aimlapi.wallet_balance','balance','987','money','USD','api','actual','account','complete',?)`)
+      .bind(connections.aimlapi,walletAt),
+    ...aimlapiDay('2026-03-01','900'),
+    ...aimlapiDay('2026-03-02','3.125000000000000009'),
+    ...aimlapiDay('2026-03-03','0'),
+    ...aimlapiDay('2026-03-04','902',null),
+    ...aimlapiDay('2026-03-08','903','903','2026-03-09T07:01:00.000Z'),
     db.prepare(`INSERT INTO cost_records
       (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
        charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
@@ -212,8 +237,14 @@ async function seedCostEvidence(db, encryptionKey) {
     kimiDay('2026-03-08', '1.23456', '2026-03-08T23:00:00.000Z')
   ]);
   return {
-    payers: [vercelPayer, cloudflarePayer, githubPayer, kimiPayer, ociPayer],
-    replaceOpenAIDay: () => openaiDay('2026-03-02', '22.5', '2026-03-09T07:01:00.000Z').run()
+    payers: [vercelPayer, cloudflarePayer, githubPayer, kimiPayer, ociPayer, aimlapiPayer],
+    replaceOpenAIDay: () => openaiDay('2026-03-02', '22.5', '2026-03-09T07:01:00.000Z').run(),
+    replaceAimlapiDay: () => db.batch([
+      db.prepare('UPDATE aimlapi_model_cost_days SET amount=? WHERE connection_id=? AND posting_date=?')
+        .bind('22.5',connections.aimlapi,'2026-03-02'),
+      db.prepare('UPDATE cost_records SET reported_cost=? WHERE connection_id=? AND reported_date=?')
+        .bind('22.5',connections.aimlapi,'2026-03-02')
+    ])
   };
 }
 
@@ -271,7 +302,7 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
     const schedule = () => DB.prepare(`SELECT next_run_at AS nextRunAt,last_period_end AS lastPeriodEnd
       FROM scheduled_report_settings WHERE cadence='weekly'`).first();
     assert.deepEqual(await schedule(), { nextRunAt: Date.parse(boundary), lastPeriodEnd: null });
-    const { payers, replaceOpenAIDay } = await seedCostEvidence(DB, encryptionKey);
+    const { payers, replaceOpenAIDay, replaceAimlapiDay } = await seedCostEvidence(DB, encryptionKey);
     const rows = () => DB.prepare(`SELECT id,channel,state,attempts,scheduled_report_payload AS payload,
       scheduled_report_period_end AS periodEnd FROM notification_outbox WHERE scheduled_report_cadence='weekly'
       ORDER BY channel`).all().then(({ results }) => results);
@@ -321,10 +352,14 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
       { provider: 'github', currency: 'USD', amount: '2.123456789012345678', observedDays: 2, window: utc, status: 'partial' },
       { provider: 'moonshot', currency: 'CNY', amount: '1.23456', observedDays: 2, window: shanghai, status: 'partial' }
     ]);
+    assert.deepEqual(snapshot.aimlapiCosts,[
+      {provider:'aimlapi',currency:'USD',amount:'3.125000000000000009',observedDays:2,window:utc,status:'partial'}
+    ]);
     assert.ok(Buffer.byteLength(queued[0].payload) <= 8192);
     assert.deepEqual(await schedule(), { nextRunAt: Date.parse('2026-03-16T07:00:00.000Z'), lastPeriodEnd: '2026-03-09' });
 
     assert.equal((await replaceOpenAIDay()).meta.changes, 1);
+    assert.deepEqual((await replaceAimlapiDay()).map(result=>result.meta.changes),[1,1]);
     await runCron(deliveryAt);
     const sent = queued.map(row => ({ ...row, state: 'sent', attempts: 1 }));
     assert.deepEqual(await rows(), sent);
@@ -344,6 +379,7 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
     const cloudflare = sourceLine('Cloudflare daily metered BilledCost');
     const github = sourceLine('GitHub net metered cost');
     const kimi = sourceLine('Kimi organization usage cost');
+    const aimlapi=sourceLine('AI/ML API posted model usage charges');
     for (const line of [openai, openRouter, github]) {
       assert.match(line, /Mar(?:ch)? 2\b.*Mar(?:ch)? 8\b.*UTC/u);
       assert.match(line, /2\s*(?:\/|of)\s*7/u);
@@ -364,6 +400,10 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
     assert.match(kimi, /2\s*(?:\/|of)\s*7/u);
     assert.match(kimi, /CNY\s+1\.23456(?![\d.])/u);
     assert.match(kimi, /partial/iu);
+    assert.match(aimlapi,/Mar(?:ch)? 2\b.*Mar(?:ch)? 8\b.*UTC/u);
+    assert.match(aimlapi,/USD\s+3\.125000000000000009(?![\d.])/u);
+    assert.match(aimlapi,/2\s*(?:\/|of)\s*7/u);
+    assert.match(aimlapi,/partial/iu);
     assert.match(sourceLine('OCI'), /USD\s+3\.25/u);
     for (const secret of [...payers, vercelScope, cloudflareAccount, githubOrganization, kimiOrganization, setupToken, encryptionKey, 'Private inference provider',
       ...Object.values(webhooks).map(endpoint => endpoint.split('/').at(-1)),
