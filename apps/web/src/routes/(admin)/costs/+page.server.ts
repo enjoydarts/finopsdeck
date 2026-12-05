@@ -15,6 +15,8 @@ import { githubPersonalCostAnomalyDate, loadGitHubCostAnomalies } from '$lib/ser
 import { githubCostComparisonConnections } from '$lib/server/github-manual-cost-comparison';
 import { moonshotCostAnomalyDate, loadMoonshotCostAnomalies } from '$lib/server/moonshot-cost-anomalies';
 import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
+import { vercelCostAnomalyDate, loadVercelCostAnomalies } from '$lib/server/vercel-cost-anomalies';
+import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { connection, providerConnections } from '$lib/server/data';
 import { connectionLimit } from '$lib/server/connection-limit';
 import { loadConnectionCapabilities } from '$lib/server/capabilities';
@@ -138,6 +140,40 @@ async function loadGitHubPanel(db: D1Database, params: URLSearchParams, now: Dat
   return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id};
 }
 
+async function loadVercelPanel(db: D1Database, params: URLSearchParams, now: Date,
+  canImportHistory: boolean, connections: () => ReturnType<typeof providerConnections>) {
+  const intent = params.getAll('vercelAnomaly');
+  if (!intent.includes('1')) return null;
+
+  const {selected,invalid: invalidConnection} = readForecastScope(params,'vercelConnection');
+  const dateValues = params.getAll('vercelDate');
+  const date = dateValues.length <= 1 ? vercelCostAnomalyDate(dateValues[0],now) : null;
+  const latestDate = vercelCostAnomalyDate(undefined,now)!;
+  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const [accounts,report] = await Promise.all([
+    connections(),
+    !invalid && date !== null ? loadVercelCostAnomalies(db,now,{connectionId:selected,date}) : null
+  ]);
+  const choices = accounts.map(({id,label}) => ({id,label}));
+  const account = accounts.find(({id}) => id === report?.connection?.id);
+  let historyHref: string | null = null;
+  if (canImportHistory && account && account.status !== 'paused' && report?.state === 'assessed' &&
+    report.series.some(({receiptState,assessment}) => {
+      if (receiptState === 'missing' || receiptState === 'unclassified') {
+        return historyRange(report.date,report.date,'vercel',now.getTime());
+      }
+      if (assessment.reason !== 'insufficient_baseline') return false;
+      const lastBaselineDate = new Date(Date.parse(assessment.baseline.end) - 86_400_000).toISOString().slice(0,10);
+      return historyRange(assessment.baseline.start,lastBaselineDate,'vercel',now.getTime());
+    })) {
+    const historicalUsage = (await loadConnectionCapabilities(db,account.id))?.historicalUsage;
+    if (historicalUsage === undefined || historicalUsage === 'unknown' || historicalUsage === 'supported') {
+      historyHref = '/connections/' + encodeURIComponent(account.id) + '#history-import-title';
+    }
+  }
+  return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
+}
+
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const filterState = await loadDashboardFilterState(DB, url.searchParams);
@@ -162,8 +198,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const githubComparisonConnections = () => githubAccounts ??= githubCostComparisonConnections(DB,now.toISOString());
   let openrouterAccounts: ReturnType<typeof providerConnections> | undefined;
   const openrouterConnections = () => openrouterAccounts ??= providerConnections(DB,'openrouter');
+  let vercelAccounts: ReturnType<typeof providerConnections> | undefined;
+  const vercelConnections = () => vercelAccounts ??= providerConnections(DB,'vercel');
   const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts,
-    cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel] = await Promise.all([
+    cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel, vercelPanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
@@ -185,7 +223,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     loadCloudflarePanel(DB,url.searchParams,now),
     loadOpenRouterPanel(DB,url.searchParams,now,openrouterConnections),
     loadMoonshotPanel(DB,url.searchParams,now),
-    loadGitHubPanel(DB,url.searchParams,now,githubComparisonConnections)
+    loadGitHubPanel(DB,url.searchParams,now,githubComparisonConnections),
+    loadVercelPanel(DB,url.searchParams,now,hasWorkspacePermission(locals.member?.role,'admin'),vercelConnections)
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
@@ -217,7 +256,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit).all<{id:string;label:string}>().then(result => result.results) : [],
     showGitHubChoices ? githubComparisonConnections().then(({accounts}) => accounts) : [],
     showOpenRouterChoices ? openrouterConnections() : [],
-    showVercelChoices ? providerConnections(DB,'vercel') : []
+    showVercelChoices ? vercelConnections() : []
   ]);
   const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
@@ -267,7 +306,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     vercelForecastScope, vercelForecastChoices, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
-    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel };
+    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel,
+    vercelPanel };
 };
 
 export const actions: Actions = {

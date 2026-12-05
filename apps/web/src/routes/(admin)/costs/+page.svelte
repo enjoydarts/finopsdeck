@@ -82,6 +82,13 @@
   });
   let githubAnomalyHref = $derived(data.githubPanel ? '#github-cost-anomaly-title' : '/costs?' +
     new URLSearchParams([['githubAnomaly','1'],...githubScopeParams]) + '#github-cost-anomaly-title');
+  let vercelScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    for (const field of ['vercelAnomaly','vercelConnection','vercelDate']) params.delete(field);
+    return [...params];
+  });
+  let vercelAnomalyHref = $derived(data.vercelPanel ? '#vercel-cost-anomaly-title' : '/costs?' +
+    new URLSearchParams([['vercelAnomaly','1'],...vercelScopeParams]) + '#vercel-cost-anomaly-title');
 
   function incidentPageHref(index: number, cursor?: string | null) {
     const query = new URLSearchParams(costsQuery);
@@ -123,6 +130,8 @@
       data-moonshot-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.moonshotTitle')}</a>
     <a class="button button-secondary" href={githubAnomalyHref}
       data-github-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.githubTitle')}</a>
+    <a class="button button-secondary" href={vercelAnomalyHref}
+      data-vercel-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.vercelTitle')}</a>
     <a class="button button-secondary" href="/costs/openai-review" data-sveltekit-preload-data="false">{t(data.locale, 'openaiReview.title')}</a>
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/openrouter-unit-cost" data-sveltekit-preload-data="false">{t(data.locale, 'unitCost.title')}</a>
@@ -154,6 +163,11 @@
     {@const {report,choices,selected,...scope} = data.githubPanel}
     <AccountCostAnomalies locale={data.locale} timeZone={data.settings.timeZone} {report} {choices} {selected}
       github={{...scope,scopeParams:githubScopeParams}} />
+  {/if}
+  {#if data.vercelPanel}
+    {@const {report,choices,selected,...scope} = data.vercelPanel}
+    <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
+      vercel={{...scope,scopeParams:vercelScopeParams}} />
   {/if}
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />

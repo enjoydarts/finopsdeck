@@ -571,7 +571,7 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. Vercel reviews one closed Pacific day of saved native USD FOCUS BilledCost for one organization or directly billed team. Only receipts with confirmed nonnegative usage on every source row can enter the review. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
@@ -1667,7 +1667,8 @@
             "openrouter",
             "moonshot",
             "github",
-            "openai"
+            "openai",
+            "vercel"
           ],
           "default": "oci"
         },
@@ -1680,7 +1681,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI, Cloudflare, OpenAI, OpenRouter, or Moonshot connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
+        "description": "Select one saved OCI, Cloudflare, OpenAI, OpenRouter, Moonshot, or Vercel connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
       },
       "CostAnomalyDate": {
         "name": "date",
@@ -1689,7 +1690,7 @@
           "type": "string",
           "format": "date"
         },
-        "description": "Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date."
+        "description": "Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. Vercel accepts closed America/Los_Angeles billing dates and defaults to the previous Pacific date. OCI and Anthropic requests must omit date."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -4104,6 +4105,160 @@
         },
         "additionalProperties": false
       },
+      "VercelCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "reportedAmount",
+          "observedAt",
+          "readings",
+          "assessment"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "adjustment",
+              "non_usage",
+              "unclassified",
+              "missing"
+            ]
+          },
+          "reportedAmount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation.",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native USD BilledCost of the verified candidate, including amounts excluded from assessment."
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "amount",
+                "observedAt"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation.",
+                  "maxLength": 128
+                },
+                "observedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 29,
+            "description": "Comparable usage-only USD BilledCost in ascending Pacific date order, including explicit zero. Excluded dates are omitted."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly",
+            "properties": {
+              "currency": {
+                "const": "USD"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "VercelCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "reportingTimeZone",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "vercel"
+          },
+          "reportingTimeZone": {
+            "const": "America/Los_Angeles"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "too_many",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VercelCostAnomalySeries"
+            },
+            "maxItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "BusinessUnitCount": {
         "type": "object",
         "required": [
@@ -4341,6 +4496,9 @@
           },
           {
             "$ref": "#/components/schemas/OpenAICostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/VercelCostAnomalyReport"
           }
         ]
       },

@@ -40,7 +40,7 @@ test('Vercel reads the standalone team FOCUS window once and identifies the paye
     ['vercel.daily_consumed_quantity','team/team_fixture/transfer/GB','resource','-1.5']
   ])
   assert.deepEqual(current.observations[0]?.costEvidence,{
-    billingAccountId:'team_fixture',billedCost:'-0.000000000000000123',effectiveCost:'0',focusInputVersion:'1.3'
+    vercelChargeKind:'adjustment',billingAccountId:'team_fixture',billedCost:'-0.000000000000000123',effectiveCost:'0',focusInputVersion:'1.3'
   })
   const observedAt = '2026-11-30T12:00:00.000Z'
   const historical = await collectProviderHistory('vercel',vercelTeam,'2026-11-28',observedAt,fetcher)
@@ -255,7 +255,7 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
     metricId:'vercel.daily_billed_cost',kind:'cost',unit:'money',value:'16.900000000000000123',currency:'USD',
     resourceId:'organization/org_example',observedAt:'2026-11-29T11:00:00.000Z',source:'api',quality:'actual',
     coverage:'account',completeness:'complete',reportedDate:'2026-11-28',periodStart:vercelStart,periodEnd:vercelEnd,
-    costEvidence:{billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3'}
+    costEvidence:{vercelChargeKind:'adjustment',billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3'}
   })
   const [charge] = await mapCostRecords('vercel','connection',rows)
   assert.equal(charge?.sourceType,'native_focus')
@@ -301,6 +301,33 @@ test('Vercel separates billed and effective dollars and retains native quantitie
   assert.equal(missing.some(r=>r.metricId==='vercel.daily_effective_cost'),false)
   assert.equal((await mapCostRecords('vercel','connection',missing))[0]?.effectiveCost,null)
   await assert.rejects(collectProviderHistory('vercel',vercel,'2026-11-29',asOf,async()=>assert.fail()),{code:'invalid_timestamp'})
+})
+
+test('Vercel classifies the complete daily BilledCost from every contributing FOCUS row', async () => {
+  const base = {...directTeamCharge,BilledCost:'0',ChargeCategory:'Usage',ChargeClass:null}
+  for (const [patch,amount,kind] of [
+    [{},'0','usage'],
+    [{BilledCost:'5'},'5','usage'],
+    [{ChargeClass:'Correction',BilledCost:'5'},'5','adjustment'],
+    [{ChargeCategory:'Credit',BilledCost:'5'},'5','adjustment'],
+    [{ChargeCategory:'Adjustment',ChargeClass:undefined},'0','adjustment'],
+    [{ChargeCategory:'Purchase'},'0','non_usage'],
+    [{ChargeCategory:'Tax'},'0','non_usage'],
+    [{ChargeCategory:'Discount'},'0','unclassified'],
+    [{ChargeCategory:undefined},'0','unclassified'],
+    [{ChargeClass:undefined},'0','unclassified'],
+    [{ChargeClass:'null'},'0','unclassified'],
+    [{ChargeClass:'Future'},'0','unclassified']
+  ] as const) {
+    const rows = await collectProvider('vercel',vercelTeam,asOf,async()=>jsonl(
+      [base,{...base,...patch}].map(row=>JSON.stringify(row)).join('\n')))
+    assert.deepEqual([rows[0]?.value,rows[0]?.costEvidence?.vercelChargeKind],[amount,kind],JSON.stringify(patch))
+  }
+  const mixed = [{...base,BilledCost:'-1'}, {...base,ChargeClass:undefined,BilledCost:'4'}]
+  for (const rows of [mixed,[...mixed].reverse()]) {
+    const [total] = await collectProvider('vercel',vercelTeam,asOf,async()=>jsonl(rows.map(row=>JSON.stringify(row)).join('\n')))
+    assert.deepEqual([total?.value,total?.costEvidence?.vercelChargeKind],['3','adjustment'])
+  }
 })
 
 test('Vercel rejects a malformed charge anywhere in a daily report', async () => {

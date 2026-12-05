@@ -23,8 +23,9 @@ const token = () => randomBytes(32).toString('base64url');
 const dayArgs = { provider:'vercel', period:'day', connectionId:team.id };
 const api = args => '/api/v1/cost-changes?' + new URLSearchParams(args);
 const comparisonPage = args => '/costs/changes?' + new URLSearchParams(args);
+const anomalyApi = args => '/api/v1/cost-anomalies?' + new URLSearchParams(args);
 
-test('Vercel native BilledCost comparisons and forecasts follow closed Pacific dates across browser, REST and MCP', { timeout:40_000 }, async () => {
+test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific dates across browser, REST and MCP', { timeout:40_000 }, async () => {
   const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
   const config = JSON.parse(await readFile(built, 'utf8'));
   config.assets.directory = resolve(dirname(built), config.assets.directory);
@@ -107,6 +108,19 @@ test('Vercel native BilledCost comparisons and forecasts follow closed Pacific d
       assert.deepEqual((await mcpResponse.json()).result?.structuredContent, {data:{rows:data,...meta},asOf});
       return {rows:data.filter(row => row.providerId === 'vercel'),coverage:meta.vercelCoverage};
     };
+    const anomaly = async args => {
+      const selection = {provider:'vercel',...args};
+      const restResponse = await request(anomalyApi(selection),{headers:bearer});
+      if (restResponse.status !== 200) assert.equal(restResponse.status,200,await restResponse.text());
+      const {data,meta} = await restResponse.json();
+      assert.deepEqual(meta,{asOf:now});
+      const mcpResponse = await request('/mcp',{method:'POST',
+        headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'get_cost_anomalies',arguments:selection}})});
+      assert.equal(mcpResponse.status,200);
+      assert.deepEqual((await mcpResponse.json()).result?.structuredContent,{data,asOf:now});
+      return data;
+    };
     const html = async path => {
       const response = await request(path, {headers:{cookie, accept:'text/html'}});
       assert.equal(response.status, 200);
@@ -144,6 +158,49 @@ test('Vercel native BilledCost comparisons and forecasts follow closed Pacific d
         VALUES ('a8090000-0000-4000-8000-000000000004','Synthetic Vercel renewal','connection',?,
           'monthly','2026-03-01','2026-03-20','25','USD','included')`).bind(team.id)
     ]);
+    const publishKind = (kind,date) => DB.prepare(`INSERT INTO vercel_daily_charge_provenance
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,charge_kind)
+      SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,?
+      FROM cost_records WHERE connection_id=? AND mapping_version='vercel/2' AND reported_date=?
+      ON CONFLICT(connection_id,source_record_key) DO UPDATE SET
+        observed_at=excluded.observed_at,billed_cost=excluded.billed_cost,charge_kind=excluded.charge_kind`)
+      .bind(kind,team.id,date);
+
+    assert.equal((await request(anomalyApi({provider:'vercel'}))).status,401);
+    const unclassified = await anomaly({});
+    assert.equal(unclassified.series[0].receiptState,'unclassified');
+    assert.equal(unclassified.series[0].assessment.kind,'unavailable');
+    await DB.batch(march.map(day => publishKind('usage',day.date)));
+    const spike = await anomaly({});
+    assert.equal(spike.provider,'vercel');
+    assert.equal(spike.state,'assessed');
+    assert.equal(spike.reportingTimeZone,'America/Los_Angeles');
+    assert.equal(spike.date,'2026-03-08');
+    const [spendAnomaly] = spike.series;
+    assert.equal(spendAnomaly.receiptState,'comparable');
+    assert.deepEqual(
+      [spendAnomaly.assessment.kind,spendAnomaly.assessment.expected,spendAnomaly.assessment.observed,spendAnomaly.assessment.delta,
+        spendAnomaly.assessment.baseline.usableDays],
+      ['spike','1','2','1',7]);
+    assert.ok(spendAnomaly.readings.some(({date,amount}) => date === '2026-03-07' && amount === '0'));
+    assert.ok(!JSON.stringify(spike).includes(teamHash));
+    const anomalyPage = '/costs?' + new URLSearchParams({vercelAnomaly:'1',vercelConnection:team.id,vercelDate:'2026-03-08'});
+    const spikePage = await html(anomalyPage);
+    assert.match(spikePage,/data-vercel-anomaly-state="assessed"/);
+    assert.match(spikePage,/data-vercel-anomaly-receipt="comparable"/);
+    assert.match(spikePage,/data-vercel-anomaly-reason="thresholds_exceeded"/);
+    assert.match(spikePage,/data-vercel-anomaly-source/);
+    assert.match(spikePage,/America\/Los_Angeles/);
+    assert.equal((await request(anomalyApi({provider:'vercel',date:'2026-03-09'}),{headers:bearer})).status,400);
+
+    // A non-usage row can be hidden by the daily sum. The booked total remains intact.
+    await publishKind('non_usage','2026-03-08').run();
+    const fee = await anomaly({connectionId:team.id,date:'2026-03-08'});
+    assert.equal(fee.series[0].receiptState,'non_usage');
+    assert.equal(fee.series[0].reportedAmount,'2');
+    assert.equal(fee.series[0].assessment.kind,'unavailable');
+    assert.equal(fee.series[0].assessment.observed,null);
+    assert.ok(!fee.series[0].readings.some(({date}) => date === '2026-03-08'));
 
     assert.equal((await request('/api/v1/forecast')).status, 401);
     const reportingPeriod = {timeZone:'America/Los_Angeles',periodStart:'2026-03-01',periodEnd:'2026-04-01'};
@@ -168,6 +225,12 @@ test('Vercel native BilledCost comparisons and forecasts follow closed Pacific d
     const {periodStart:start,periodEnd:end} = march[7];
     await DB.prepare(`UPDATE cost_records SET billed_cost=? WHERE connection_id=? AND source_record_key=?`)
       .bind(signed,team.id,JSON.stringify([metricId,team.scope,'USD',start,end])).run();
+    await publishKind('adjustment','2026-03-08').run();
+    const credit = await anomaly({connectionId:team.id});
+    assert.equal(credit.series[0].receiptState,'adjustment');
+    assert.equal(credit.series[0].reportedAmount,signed);
+    assert.equal(credit.series[0].assessment.kind,'unavailable');
+    assert.match(await html(anomalyPage),/data-vercel-anomaly-receipt="adjustment"/);
     const adjusted = await forecast(team.id);
     assert.deepEqual(adjusted.coverage.adjustmentDates,['2026-03-08']);
     assert.deepEqual(adjusted.rows.map(({reason,forecast}) => [reason,forecast]),[['adjustments_present',null]]);
@@ -224,6 +287,8 @@ test('Vercel native BilledCost comparisons and forecasts follow closed Pacific d
     assert.deepEqual(ambiguousForecast.rows,[]);
     assert.equal((await forecast(team.id.toUpperCase())).rows[0].connectionId,team.id);
     assert.equal((await forecast(projectId)).coverage.state,'no_connection');
+    assert.equal((await anomaly({})).state,'ambiguous_scope');
+    assert.equal((await anomaly({connectionId:team.id.toUpperCase()})).series[0].receiptState,'adjustment');
     assert.match(await html('/costs?vercelForecastConnection='+team.id), /name="vercelForecastConnection"/);
     const scopedOverview = await html('/?vercelForecastConnection='+team.id);
     assert.match(scopedOverview, /data-vercel-forecast-state="ready"/);
@@ -239,6 +304,9 @@ test('Vercel native BilledCost comparisons and forecasts follow closed Pacific d
     assert.deepEqual(withdrawn.comparisons, []);
     assert.deepEqual(withdrawn.gaps, [{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
     assert.equal((await compare({...dayArgs,connectionId:org.id})).state, 'ready');
+    const absentAnomaly = (await anomaly({connectionId:team.id})).series[0];
+    assert.equal(absentAnomaly.receiptState,'missing');
+    assert.equal(absentAnomaly.reportedAmount,null);
     const missing = await forecast(team.id);
     assert.deepEqual(missing.coverage.missingDates,['2026-03-08']);
     assert.deepEqual(missing.coverage.adjustmentDates,[]);

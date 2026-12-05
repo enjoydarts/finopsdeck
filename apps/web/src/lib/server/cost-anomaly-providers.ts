@@ -5,15 +5,17 @@ import { loadMoonshotCostAnomalies, moonshotCostAnomalyDate } from './moonshot-c
 import { loadOciCostAnomalies } from './oci-cost-anomalies.ts';
 import { loadOpenAICostAnomalies, openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from './openrouter-cost-anomalies.ts';
+import { loadVercelCostAnomalies, vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 
-export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github', 'openai'] as const;
+export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github', 'openai', 'vercel'] as const;
 
 const datedReaders = [
   { provider: 'cloudflare', parseDate: cloudflareCostAnomalyDate, load: loadCloudflareCostAnomalies },
   { provider: 'openrouter', parseDate: openRouterCostAnomalyDate, load: loadOpenRouterCostAnomalies },
   { provider: 'moonshot', parseDate: moonshotCostAnomalyDate, load: loadMoonshotCostAnomalies },
   { provider: 'github', parseDate: githubPersonalCostAnomalyDate, load: loadGitHubCostAnomalies },
-  { provider: 'openai', parseDate: openAICostAnomalyDate, load: loadOpenAICostAnomalies }
+  { provider: 'openai', parseDate: openAICostAnomalyDate, load: loadOpenAICostAnomalies },
+  { provider: 'vercel', parseDate: vercelCostAnomalyDate, load: loadVercelCostAnomalies }
 ] as const;
 
 export async function loadSelectedCostAnomalies(db: D1Database, now: Date, selection: {

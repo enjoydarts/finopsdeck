@@ -34,7 +34,7 @@ import { githubCostProductReceiptWrites } from './github-cost-product-receipts.t
 import { githubPersonalCostAnomalyPendingWrites, isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
 import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
-import { activeVercelTeamObservation, vercelBillingDayMarkerWrites } from './vercel-billing-coverage.ts';
+import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
 import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-allowance-forecast.ts';
@@ -531,7 +531,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(target.providerId === 'github' ? await githubOrganizationCoverageWrites(DB,job,page,records) : []),
     ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
-    ...(target.providerId === 'vercel' ? await vercelBillingDayMarkerWrites(DB,job,page) : []),
+    ...(target.providerId === 'vercel' ? [
+      ...vercelDailyChargeProvenanceWrites(DB,job,page,records),...await vercelBillingDayMarkerWrites(DB,job,page)
+    ] : []),
     ...preparedCloudflareBillingReceiptWrites(DB,job,cloudflareReceipt),
     ...await cloudflareBudgetAlertWrites(DB,job,cloudflareReceipt),
     ...(cloudflareReceipt ? cloudflareCostAnomalyPendingWrites(DB,job,receivedAt) : []),
@@ -832,7 +834,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'github' ? await githubAnomalyWrites(DB,job,page,records,job.observedAt) : []),
-    ...(target.providerId === 'vercel' ? await vercelBillingDayMarkerWrites(DB,job,page) : []),
+    ...(target.providerId === 'vercel' ? [
+      ...vercelDailyChargeProvenanceWrites(DB,job,page,records),...await vercelBillingDayMarkerWrites(DB,job,page)
+    ] : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),
       ...ociCostAnomalyPendingWrite(DB,job,records),

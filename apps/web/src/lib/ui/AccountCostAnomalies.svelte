@@ -7,6 +7,7 @@
   import type { MoonshotCostAnomalyReport } from '$lib/server/moonshot-cost-anomalies';
   import type { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
   import type { OpenRouterAnomalyGroupReport, OpenRouterCostAnomalyReport } from '$lib/server/openrouter-cost-anomalies';
+  import type { VercelCostAnomalyReport } from '$lib/server/vercel-cost-anomalies';
   import MetricTimeSeries from './MetricTimeSeries.svelte';
 
   type OciReport = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
@@ -18,7 +19,8 @@
     CloudflareCostAnomalyReport['series'][number]['receiptState'] |
     GitHubPersonalCostAnomalyReport['series'][number]['receiptState'] |
     MoonshotCostAnomalyReport['series'][number]['receiptState'] |
-    OpenRouterCostAnomalyReport['series'][number]['receiptState'], 'comparable'>;
+    OpenRouterCostAnomalyReport['series'][number]['receiptState'] |
+    VercelCostAnomalyReport['series'][number]['receiptState'], 'comparable'>;
   type ManualScope = {
     date: string | null;
     latestDate: string;
@@ -27,27 +29,30 @@
     historyHref: string | null;
   };
 
-  let {locale,timeZone = 'UTC',report,choices,selected,cloudflare,openrouter,moonshot,github}: {
+  let {locale,timeZone = 'UTC',report,choices,selected,cloudflare,openrouter,moonshot,github,vercel}: {
     locale: Locale;
     timeZone?: string;
     report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | MoonshotCostAnomalyReport |
-      GitHubPersonalCostAnomalyReport | null;
+      GitHubPersonalCostAnomalyReport | VercelCostAnomalyReport | null;
     choices: readonly {id:string;label:string}[];
     selected?: string;
     cloudflare?: ManualScope;
     openrouter?: ManualScope;
     moonshot?: ManualScope;
     github?: Omit<ManualScope,'historyHref'>;
+    vercel?: ManualScope;
   } = $props();
 
-  let manualScope = $derived(github ?? moonshot ?? openrouter ?? cloudflare);
-  let scopeName = $derived(github ? 'github' : moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
-  let dateKey: PlainMessageKey = $derived(github ? 'anomaly.githubDate' : moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate');
+  let manualScope = $derived(vercel ?? github ?? moonshot ?? openrouter ?? cloudflare);
+  let scopeName = $derived(vercel ? 'vercel' : github ? 'github' : moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
+  let dateKey: PlainMessageKey = $derived(vercel ? 'anomaly.vercelDate'
+    : github ? 'anomaly.githubDate' : moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate');
   let reportedAmountKey: PlainMessageKey = $derived(github ? 'anomaly.githubReportedAmount' : moonshot ? 'anomaly.moonshotReportedUsage'
     : openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed');
   let titleId = $derived((manualScope ? scopeName : 'oci') + '-cost-anomaly-title');
   let date = $derived(report?.date ?? manualScope?.date);
-  let reportingTimeZone = $derived(report?.provider === 'moonshot' ? report.reportingTimeZone : moonshot ? 'Asia/Shanghai' : 'UTC');
+  let reportingTimeZone = $derived(report?.provider === 'moonshot' || report?.provider === 'vercel' ? report.reportingTimeZone
+    : vercel ? 'America/Los_Angeles' : moonshot ? 'Asia/Shanghai' : 'UTC');
   let panelState = $derived(manualScope?.invalid === 'scope' ? 'invalid_scope'
     : manualScope?.invalid === 'date' ? 'invalid_date' : report?.state);
   let needsReimport = $derived(report?.provider === 'cloudflare' &&
@@ -102,6 +107,12 @@
       partial: 'anomaly.githubPartial',
       conflicting: 'anomaly.githubConflicting',
       unverified: 'anomaly.githubUnverified'
+    },
+    vercel: {
+      adjustment: 'anomaly.vercelAdjustment',
+      non_usage: 'anomaly.vercelNonUsage',
+      unclassified: 'anomaly.vercelUnclassified',
+      missing: 'anomaly.vercelMissing'
     }
   };
 
@@ -120,8 +131,9 @@
   function source(result: Assessment, resource?: string) {
     if (!report?.connection) return undefined;
     const query = new URLSearchParams({
-      connection:report.connection.id,from:result.baseline.start,to:result.date
+      connection:report.connection.id,from:report.provider === 'vercel' ? result.date : result.baseline.start,to:result.date
     });
+    if (report.provider === 'vercel') query.set('section','billing');
     if (resource && resource.length <= 512) query.set('resource',resource);
     if (report.provider === 'cloudflare' || report.provider === 'openrouter') query.set('currency',result.currency);
     return '/dashboards/' + report.provider + '?' + query;
@@ -134,7 +146,7 @@
 
 {#snippet evidence(result: Assessment)}
   {#if result.evidence.length > 1}
-    <ul class="evidence" aria-label={t(locale,github ? 'anomaly.githubReadings'
+    <ul class="evidence" aria-label={t(locale,vercel ? 'anomaly.vercelReadings' : github ? 'anomaly.githubReadings'
       : manualScope ? 'anomaly.cloudflareEvidenceDates' : 'anomaly.evidence')}>
       {#each result.evidence as reading (reading.date)}
         <li>
@@ -228,12 +240,14 @@
 <section class="panel" aria-labelledby={titleId} data-cloudflare-anomaly-state={cloudflare ? panelState : undefined}
   data-openrouter-cost-anomaly={openrouter ? panelState : undefined}
   data-moonshot-cost-anomaly={moonshot ? panelState : undefined}
-  data-github-cost-anomaly={github ? panelState : undefined}>
+  data-github-cost-anomaly={github ? panelState : undefined}
+  data-vercel-anomaly-state={vercel ? panelState : undefined}>
   <header class="panel-heading">
     <div>
-      <h2 id={titleId}>{t(locale,github ? 'anomaly.githubTitle' : moonshot ? 'anomaly.moonshotTitle'
+      <h2 id={titleId}>{t(locale,vercel ? 'anomaly.vercelTitle' : github ? 'anomaly.githubTitle' : moonshot ? 'anomaly.moonshotTitle'
         : openrouter ? 'anomaly.openRouterTitle' : cloudflare ? 'anomaly.cloudflareTitle' : 'anomaly.ociTitle')}</h2>
-      <p>{t(locale,github ? 'anomaly.githubDescription' : moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
+      <p>{t(locale,vercel ? 'anomaly.vercelDescription'
+        : github ? 'anomaly.githubDescription' : moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
         : cloudflare ? 'anomaly.cloudflareDescription' : 'anomaly.ociDescription')}</p>
     </div>
     {#if date}<time datetime={date}>{formatCalendarDate(locale,date)} · <span>{reportingTimeZone}</span></time>{/if}
@@ -265,7 +279,14 @@
       </label>
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
-    {#if github}
+    {#if vercel}
+      <p class="panel-note">
+        {t(locale,'anomaly.vercelEvidenceHelp')}
+        {#if report?.provider === 'vercel' && report.connection}
+          <a href={report.sourceRef}>{t(locale,'anomaly.vercelSource')}</a>
+        {/if}
+      </p>
+    {:else if github}
       <p class="panel-note">
         {t(locale,'anomaly.githubEvidenceHelp')}
         {#if report?.provider === 'github' && report.connection}
@@ -302,7 +323,25 @@
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
   {/if}
-  {#if github}
+  {#if vercel}
+    {#if vercel.invalid}
+      <p class="panel-empty" role="alert">{t(locale,vercel.invalid === 'scope'
+        ? 'anomaly.vercelChooseConnection' : 'anomaly.vercelInvalidDate')}</p>
+    {:else if report?.state === 'no_connection'}
+      <p class="panel-empty" role="status">{t(locale,choices.length
+        ? 'anomaly.vercelChooseConnection' : 'anomaly.vercelNoConnection')}</p>
+    {:else if report?.state === 'ambiguous_scope'}
+      <p class="panel-empty" role="status">{t(locale,selected
+        ? 'anomaly.vercelChangedScope' : 'anomaly.vercelChooseConnection')}</p>
+    {:else if report?.state === 'too_many'}
+      <p class="panel-empty" role="status">{t(locale,'anomaly.vercelAccountLimit')}</p>
+    {/if}
+    {#if vercel.historyHref}
+      <p class="panel-note">{t(locale,'anomaly.vercelHistoryHint')}
+        <a href={vercel.historyHref} data-vercel-anomaly-history>{t(locale,'history.title')}</a>
+      </p>
+    {/if}
+  {:else if github}
     {#if github.invalid}
       <p class="panel-empty" role="alert">{t(locale,github.invalid === 'scope'
         ? 'anomaly.githubChooseConnection' : 'anomaly.cloudflareInvalidDate')}</p>
@@ -402,10 +441,16 @@
         data-github-anomaly-currency={github ? currency : undefined}
         data-github-anomaly-receipt={github ? receiptState : undefined}
         data-github-anomaly-reason={github ? assessment.reason : undefined}
-        data-github-anomaly-details={github && 'details' in series ? series.details.state : undefined}>
+        data-github-anomaly-details={github && 'details' in series ? series.details.state : undefined}
+        data-vercel-anomaly-currency={vercel ? currency : undefined}
+        data-vercel-anomaly-receipt={vercel ? receiptState : undefined}
+        data-vercel-anomaly-reason={vercel ? assessment.reason : undefined}>
         <h3 id={id}>{currency}</h3>
         <div class="summary">
-          {#if moonshot || github}
+          {#if vercel}
+            <bdi>{report.connection.label}</bdi>
+            <a href={source(assessment)} data-vercel-anomaly-source>{t(locale,'anomaly.vercelDashboard')}</a>
+          {:else if moonshot || github}
             <bdi>{report.connection.label}</bdi>
           {:else}
             <a href={source(assessment)}>{report.connection.label} · {t(locale,cloudflare
@@ -434,7 +479,7 @@
             </dl>
           {/if}
         {/if}
-        {#if (openrouter || moonshot || github) && 'observedAt' in series && series.observedAt}
+        {#if (openrouter || moonshot || github || vercel) && 'observedAt' in series && series.observedAt}
           {@const observationTimeZone = github ? timeZone : reportingTimeZone}
           <p>{t(locale,'metric.observed')} ·
             <time datetime={series.observedAt}>{formatDateTime(locale,observationTimeZone,series.observedAt)}</time> ·
@@ -446,15 +491,22 @@
           assessment.thresholds.minimumRelativeIncreaseBps)}</p>
         <dl class="totals">
           <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{amount(assessment.expected,currency)}</dd></div>
-          <div><dt>{t(locale,reportedAmountKey)}</dt>
-            <dd>{amount(assessment.observed,currency)}</dd></div>
+          {#if 'reportedAmount' in series}
+            <div><dt>{metricName(locale,{providerId:'vercel',metricId:'vercel.daily_billed_cost'})}</dt>
+              <dd>{amount(series.reportedAmount,currency)}</dd></div>
+          {:else}
+            <div><dt>{t(locale,reportedAmountKey)}</dt>
+              <dd>{amount(assessment.observed,currency)}</dd></div>
+          {/if}
           <div><dt>{t(locale,'metric.delta')}</dt><dd>{amount(assessment.delta,currency)}</dd></div>
         </dl>
         {@render evidence(assessment)}
         {#if 'readings' in series && series.readings.length}
-          {@const chartLabel = [t(locale,github ? 'anomaly.githubReadings' : 'anomaly.moonshotReadings'),currency,reportingTimeZone].join(' · ')}
+          {@const chartLabel = [t(locale,vercel ? 'anomaly.vercelReadings' : github ? 'anomaly.githubReadings' : 'anomaly.moonshotReadings'),
+            currency,reportingTimeZone].join(' · ')}
           <div data-moonshot-anomaly-readings={moonshot ? '' : undefined}
-            data-github-anomaly-readings={github ? '' : undefined}>
+            data-github-anomaly-readings={github ? '' : undefined}
+            data-vercel-anomaly-readings={vercel ? '' : undefined}>
             <MetricTimeSeries {locale} timeZone={reportingTimeZone} label={chartLabel} disclosureLabel={chartLabel}
               dateLabel={t(locale,dateKey)} mode="bar" grain="daily"
               samples={series.readings.map(({date,amount}) => ({at:date + 'T00:00:00.000Z',calendarDate:true,value:amount}))}

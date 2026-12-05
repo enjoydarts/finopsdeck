@@ -1,3 +1,4 @@
+import type { VercelChargeKind } from '../../../../../packages/plugin-sdk/src/cost.ts';
 import { pacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import type { CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
@@ -5,10 +6,12 @@ import { resolveVercelBillingScope } from '../../../../../packages/providers/ver
 import { dailyCostReportLimit, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelBillingDayMarker, vercelChargeDocs, vercelTeamScopeChangeVersion } from './vercel-billing-coverage.ts';
 
+type VercelEvidence = DailyCostEvidenceReport & {chargeKinds?:Map<string,VercelChargeKind>};
+
 interface Receipt {
   connections:number; connectionId:string|null; label:string|null; total:number;
   own:number; version:string; date:string|null; chargeStart:string; chargeEnd:string; observedAt:string;
-  payer:string|null; sourceKey:string|null; resource:string|null; amount:string|null; active:number;
+  payer:string|null; sourceKey:string|null; resource:string|null; amount:string|null; active:number; chargeKind?:VercelChargeKind|null;
 }
 
 type EvidenceWindow = CostChangeWindows | CostChangeWindows['current'];
@@ -53,7 +56,17 @@ function markerPayer(order:'ASC'|'DESC') {
 }
 
 export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindow,observedThrough:string,
-  connectionId?:string):Promise<DailyCostEvidenceReport> {
+  connectionId?:string, options:{includeChargeKind?:boolean}={}):Promise<VercelEvidence> {
+  // This indexed lookup is needed only for anomalies. A classification describes
+  // one exact revision; older receipts remain valid for the other billing reports.
+  const classification = options.includeChargeKind ? `CASE WHEN m.mapping_version='vercel/2'
+    AND length(CAST(m.source_record_key AS BLOB))<=384 AND length(CAST(m.billed_cost AS BLOB)) BETWEEN 1 AND 128
+    AND length(CAST(m.billing_account_key AS BLOB))=64 THEN
+    (SELECT CASE WHEN provenance.charge_kind IN ('usage','adjustment','non_usage') THEN provenance.charge_kind END
+     FROM vercel_daily_charge_provenance provenance
+     WHERE provenance.connection_id=m.connection_id AND provenance.source_record_key=m.source_record_key
+       AND provenance.observed_at=m.observed_at AND provenance.billing_account_key=m.billing_account_key
+       AND provenance.billed_cost=m.billed_cost) END AS chargeKind,` : '';
   // Join the indexed charge starts to both true Pacific midnights, including 23/25-hour days.
   // Only the selected connection supplies money. Same-payer peers can contradict a local receipt.
   const {results}=await db.prepare(`WITH accounts AS MATERIALIZED (
@@ -100,6 +113,7 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
           AND m.estimated_cost IS NULL AND m.manual_cost IS NULL AND typeof(m.billed_cost)='text'
           AND length(CAST(m.billed_cost AS BLOB)) BETWEEN 1 AND 128
           THEN m.billed_cost END AS amount,
+        ${classification}
         CASE WHEN c.own AND m.mapping_version='vercel/2' THEN ${activeVercelTeamLedgerDay('?','m')} END AS active
       FROM stats CROSS JOIN candidates c CROSS JOIN cost_records m WHERE stats.total<=${dailyCostReportLimit}
         AND m.rowid=c.receipt AND m.observed_at=strftime('%Y-%m-%dT%H:%M:%fZ',m.observed_at,'+0 days')
@@ -117,12 +131,14 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
   const hashes=new Map<string,string>();
   const payers=new Set<string>();
   const rows:DailyCostReading[]=[];
+  const chargeKinds=options.includeChargeKind ? new Map<string,VercelChargeKind>() : undefined;
   for (const [date,day] of Map.groupBy(results,row=>row.date)) {
     if (!date) continue;
     // Rows are ordered newest first. A partial or conflicting local revision leaves a gap.
     const latest=day.find(row=>row.own);
     if (!latest) continue;
     let eligible=true;
+    let kind=latest.chargeKind ?? 'unclassified';
     let newestVerifiedAt:string|undefined;
     for (const row of day) {
       const identity=scopeIdentity(row);
@@ -132,16 +148,20 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
       if (row.observedAt<latest.observedAt) continue;
       if (row.own && (!verified || !row.active)) eligible=false;
       if (verified) {
+        // A newer or tied verified peer can invalidate the local charge category,
+        // even when the two connections agree on the exact billed amount.
+        if (chargeKinds && row.chargeKind!==latest.chargeKind) kind='unclassified';
         newestVerifiedAt ??= row.observedAt;
         if (row.observedAt===newestVerifiedAt && row.amount!==latest.amount) eligible=false;
       }
     }
     if (eligible && latest.sourceKey && latest.amount!==null && latest.amount!=='-0' &&
         /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(latest.amount)) {
+      chargeKinds?.set(date,kind);
       rows.push({date,amount:latest.amount,currency:'USD',sourceRecordKey:latest.sourceKey,chargeStart:latest.chargeStart,
         chargeEnd:latest.chargeEnd,observedAt:latest.observedAt,projects:[]});
     }
   }
   if (payers.size>1) return empty('ambiguous_scope');
-  return {state:'ready',connection,rows,currencies:['USD']};
+  return {state:'ready',connection,rows,currencies:['USD'],...(chargeKinds && {chargeKinds})};
 }

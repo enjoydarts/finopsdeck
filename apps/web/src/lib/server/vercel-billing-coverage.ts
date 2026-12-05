@@ -1,4 +1,4 @@
-import { previousPacificDay, type CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { previousPacificDay, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { isVercelOrganizationScope, vercelTeamBillingSource, vercelTeamIdPattern } from '../../../../../packages/providers/vercel/billing.ts';
 import type { CollectionJob } from './collector.ts';
@@ -75,4 +75,47 @@ export async function vercelBillingDayMarkerWrites(db: D1Database, job: Collecti
     ON CONFLICT (connection_id,source_record_key) DO NOTHING`)
     .bind(sourceKey,version,vercelChargeDocs,payerKey,periodStart,periodEnd,resourceId,vercelBilledMetric,
       observedAt,job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : []))];
+}
+
+export function vercelDailyChargeProvenanceWrites(db:D1Database, job:CollectionJob, page:CollectionPage,
+  records:readonly CostRecord[]):D1PreparedStatement[] {
+  const [record] = records;
+  if (!record || records.length !== 1 || record.connectionId !== job.connectionId || record.mappingVersion !== 'vercel/2' ||
+      record.metricId !== vercelBilledMetric || !record.billingAccountKey || record.billedCost === null ||
+      record.reportedDate !== (job.historyDate ?? previousPacificDay(job.observedAt).date) ||
+      page.nextCursor || page.error || page.teamBillingScopeChange || page.vercelEmptyBillingDay) return [];
+  const billed = page.observations.filter(point => point.metricId === vercelBilledMetric);
+  const point = billed[0];
+  if (billed.length !== 1 || !point || point.observedAt !== record.observedAt ||
+      point.costEvidence?.billedCost !== record.billedCost || point.value !== record.billedCost ||
+      record.sourceRecordKey !== JSON.stringify([point.metricId,point.resourceId,'USD',point.periodStart,point.periodEnd])) return [];
+
+  const kind = point.costEvidence.vercelChargeKind;
+  const chargeKind = record.billedCost.startsWith('-') ? 'adjustment' :
+    kind === 'usage' || kind === 'adjustment' || kind === 'non_usage' ? kind : 'unclassified';
+  const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
+    WHERE h.connection_id=c.id AND h.status='pending' AND h.next_date=?)` : '';
+  // The ledger keeps the first copy at a tied receipt time. Conflicting amounts or classes at
+  // that time invalidate its classification until a strictly newer complete receipt arrives.
+  return [db.prepare(`INSERT INTO vercel_daily_charge_provenance AS prior
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,charge_kind)
+    SELECT c.id,m.source_record_key,m.observed_at,m.billing_account_key,m.billed_cost,
+      CASE WHEN m.billed_cost=? AND m.billing_account_key=? THEN ? ELSE 'unclassified' END
+    FROM connections c JOIN cost_records m ON m.connection_id=c.id
+    WHERE c.id=? AND c.provider_id='vercel' AND c.generation=? AND c.lease_token=? AND c.status<>'paused'
+      AND m.source_record_key=? AND m.observed_at=? AND m.source_revision IS NULL
+      AND m.mapping_version='vercel/2' AND m.source_type='native_focus' AND m.source_ref=? AND m.focus_input_version='1.3'
+      AND m.metric_id=? AND m.resource_id IS NULL AND m.scope='account' AND m.grain='daily' AND m.completeness='complete'
+      AND m.billing_currency='USD' AND m.billed_cost IS NOT NULL AND m.billing_account_key IS NOT NULL
+      AND m.reported_cost IS NULL AND m.estimated_cost IS NULL AND m.manual_cost IS NULL
+      AND m.charge_period_start=? AND m.charge_period_end=? AND m.reported_date=? ${historyGuard}
+    ON CONFLICT (connection_id,source_record_key) DO UPDATE SET
+      observed_at=excluded.observed_at,billing_account_key=excluded.billing_account_key,billed_cost=excluded.billed_cost,
+      charge_kind=CASE WHEN prior.observed_at=excluded.observed_at AND
+        (prior.charge_kind<>excluded.charge_kind OR prior.billed_cost<>excluded.billed_cost
+          OR prior.billing_account_key<>excluded.billing_account_key) THEN 'unclassified' ELSE excluded.charge_kind END
+    WHERE excluded.observed_at>=prior.observed_at`)
+    .bind(record.billedCost,record.billingAccountKey,chargeKind,job.connectionId,job.generation,job.leaseToken,
+      record.sourceRecordKey,record.observedAt,vercelChargeDocs,vercelBilledMetric,record.chargePeriodStart,record.chargePeriodEnd,
+      record.reportedDate,...(job.historyDate ? [job.historyDate] : []))];
 }

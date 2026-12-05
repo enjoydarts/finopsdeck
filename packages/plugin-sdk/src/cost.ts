@@ -11,7 +11,11 @@ export interface OpenRouterActivityBreakdown {
   readonly models: readonly {label: string; amount: string}[];
 }
 
+export type VercelChargeKind = 'usage' | 'adjustment' | 'non_usage' | 'unclassified';
+
 export interface CostEvidence extends CostAmounts {
+  /** Classification of all BilledCost rows in a single Vercel FOCUS daily report. */
+  vercelChargeKind?: VercelChargeKind;
   /** Whether the complete source rows behind this amount identify a correction or a signed adjustment. */
   adjustment?: boolean;
   /** The billed amount covers one product's closed day even when the overall account partition is partial. */

@@ -71,7 +71,9 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
         SubAccountId: teamId,
         BillingCurrency: 'USD',
         ChargePeriodStart: from,
-        ChargePeriodEnd: to
+        ChargePeriodEnd: to,
+        ChargeCategory: 'Usage',
+        ChargeClass: null
       };
       if (payer === 'zero') return new Response(JSON.stringify({...data,BilledCost:'-0',EffectiveCost:0}),
         {headers:{'content-type':'application/jsonl'}});
@@ -137,6 +139,17 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
       billing_currency: 'USD', billed_cost: billed, effective_cost: '6.3', list_cost: '8.7',
       contracted_cost: '9.04', reported_cost: null
     }]);
+    const readProvenance = id => DB.prepare(`SELECT p.charge_kind AS kind,p.observed_at AS observedAt,
+      p.billed_cost AS billedCost,p.billing_account_key AS payer,m.observed_at AS ledgerAt
+      FROM vercel_daily_charge_provenance p JOIN cost_records m
+        ON m.connection_id=p.connection_id AND m.source_record_key=p.source_record_key
+      WHERE p.connection_id=?`).bind(id).first();
+    const adjustedProvenance = await readProvenance(exact.id);
+    assert.equal(adjustedProvenance.kind,'adjustment');
+    assert.equal(adjustedProvenance.observedAt,adjustedProvenance.ledgerAt);
+    assert.equal(adjustedProvenance.billedCost,billed);
+    assert.equal(adjustedProvenance.payer,await accountKey('vercel','team/team_exact'));
+    assert.equal(await readProvenance(child.id),null);
     const directDetail = await request('/connections/' + exact.id + '?view=billing', { headers });
     assert.equal(directDetail.status, 200);
     const billing = await directDetail.text();
@@ -182,6 +195,9 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     await submit('team_zero','team_exact');
     const zero = (await settledConnections(DB,4)).find(row => row.label === 'team_zero');
     assert.deepEqual(costRows(await readMetrics('costs', zero.id)),[['vercel.daily_billed_cost','team/team_exact','0','USD']]);
+    const zeroProvenance = await readProvenance(zero.id);
+    assert.equal(zeroProvenance.kind,'usage');
+    assert.equal(zeroProvenance.billedCost,'0');
     await submit('team_empty','team_exact');
     const empty = (await settledConnections(DB,5)).find(row => row.label === 'team_empty');
     const receipt = await DB.prepare(`SELECT charge_period_start,charge_period_end,resource_id,billing_account_key,
@@ -190,6 +206,7 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     assert.deepEqual([receipt.charge_period_start,receipt.charge_period_end,receipt.resource_id,receipt.billing_account_key,
       receipt.billed_cost,receipt.reported_cost],['2026-11-26T08:00:00.000Z','2026-11-27T08:00:00.000Z','team/team_exact',
       await accountKey('vercel','team/team_exact'),null,null]);
+    assert.equal(await readProvenance(empty.id),null);
     assert.deepEqual(costRows(await readMetrics('costs',zero.id)),[]);
     assert.deepEqual(costRows(await readMetrics('usage',zero.id)),[]);
     assert.deepEqual(costRows(await readMetrics('exports',zero.id)),[
@@ -216,6 +233,11 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     assert.equal(await DB.prepare("SELECT COUNT(*) AS n FROM cost_records WHERE connection_id=? AND mapping_version='vercel/empty-report' AND observed_at>?")
       .bind(empty.id,receipt.observed_at).first('n'),1);
     await backfill(zero.id);
+    const refreshed = await readProvenance(zero.id);
+    assert.equal(refreshed.kind,'usage');
+    assert.equal(refreshed.billedCost,'0');
+    assert.equal(refreshed.observedAt,refreshed.ledgerAt);
+    assert.ok(refreshed.observedAt > zeroProvenance.observedAt);
     const latest = await DB.prepare(`SELECT mapping_version,billed_cost FROM cost_records WHERE billing_account_key=?
       ORDER BY observed_at DESC LIMIT 1`).bind(receipt.billing_account_key).first();
     assert.deepEqual(latest,{mapping_version:'vercel/2',billed_cost:'0'});

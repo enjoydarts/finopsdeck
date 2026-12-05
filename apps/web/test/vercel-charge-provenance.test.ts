@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import type { VercelChargeKind } from '../../../packages/plugin-sdk/src/cost.ts';
+import type { CollectionJob } from '../src/lib/server/collector.ts';
+import { vercelDailyChargeProvenanceWrites } from '../src/lib/server/vercel-billing-coverage.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts } from '../src/lib/server/cost-records.ts';
@@ -109,4 +112,61 @@ test('a Pacific replay replaces legacy UTC evidence in active reports while pres
   }
   const project = await loadProjectHistory(db,new URLSearchParams('from=2026-11-01&to=2026-11-03'),new Date(now));
   assert.deepEqual(project.costs.map(row=>row.unallocated.amount),['-0.5001']);
+});
+
+test('Vercel daily charge provenance follows the exact ledger revision, lease and pending history day', async () => {
+  using sql = new DatabaseSync(':memory:');
+  const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+  const upgrade = '0119_vercel_daily_charge_provenance.sql';
+  for (const file of readdirSync(migrations).filter(file=>file < upgrade && file.endsWith('.sql')).sort()) {
+    sql.exec(readFileSync(new URL(file,migrations),'utf8'));
+  }
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('v','vercel','fixture','connected','2026-11-01',0,'lease');
+    INSERT INTO connection_backfills(connection_id,next_date,end_date,status)
+    VALUES ('v','2026-11-01','2026-11-01','pending')`);
+  const db = {prepare(query:string) {return {bind(...args:SQLInputValue[]) {
+    return {run:() => sql.prepare(query).run(...args)};
+  }}}} as unknown as D1Database;
+  const job = {connectionId:'v',generation:0,leaseToken:'lease',observedAt:point.periodEnd!};
+  const usage = {...point,value:'0',costEvidence:{...point.costEvidence,billedCost:'0',vercelChargeKind:'usage' as const}};
+  const legacyRecords = await mapCostRecords('vercel','v',[usage]);
+  for (const statement of costRecordWrites(db,job,legacyRecords)) await statement.run();
+  sql.exec(readFileSync(new URL(upgrade,migrations),'utf8'));
+  const state = () => sql.prepare(`SELECT m.billed_cost,m.observed_at,k.charge_kind,k.billed_cost AS proof_amount,
+      k.observed_at AS proof_at,k.billing_account_key=m.billing_account_key AS same_payer
+    FROM cost_records m LEFT JOIN vercel_daily_charge_provenance k USING (connection_id,source_record_key)`).all().map(Object.values);
+  assert.deepEqual(state(),[['0',now,null,null,null,null]]);
+  async function collect(billedCost:string,vercelChargeKind:VercelChargeKind|undefined,observedAt:string,
+    lease:CollectionJob=job) {
+    const report = {...point,value:billedCost,observedAt,costEvidence:{...point.costEvidence,billedCost,vercelChargeKind}};
+    const records = await mapCostRecords('vercel','v',[report]);
+    sql.exec('BEGIN');
+    try {
+      for (const statement of [...costRecordWrites(db,lease,records),
+        ...vercelDailyChargeProvenanceWrites(db,lease,{observations:[report]},records)]) await statement.run();
+      sql.exec('COMMIT');
+    } catch (error) {sql.exec('ROLLBACK'); throw error;}
+  }
+  const updated = '2026-11-03T19:00:00.000Z';
+  for (const lease of [{...job,generation:1},{...job,leaseToken:'expired'},{...job,historyDate:'2026-11-02'}]) {
+    await collect('1','usage',updated,lease);
+  }
+  assert.deepEqual(state(),[['0',now,null,null,null,null]]);
+  await collect('0','usage',now,{...job,historyDate:'2026-11-01'});
+  await collect('0','usage',now);
+  assert.deepEqual(state(),[['0',now,'usage','0',now,1]]);
+  await collect('0','adjustment',now);
+  await collect('0','usage',now);
+  assert.deepEqual(state(),[['0',now,'unclassified','0',now,1]]);
+  await collect('2','usage',updated);
+  await collect('0','adjustment',now);
+  assert.deepEqual(state(),[['2',updated,'usage','2',updated,1]]);
+  await collect('3','usage',updated);
+  assert.deepEqual(state(),[['2',updated,'unclassified','2',updated,1]]);
+  const fresh = '2026-11-03T20:00:00.000Z';
+  await collect('2',undefined,fresh);
+  assert.deepEqual(state(),[['2',fresh,'unclassified','2',fresh,1]]);
+  sql.exec("DELETE FROM connections WHERE id='v'");
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM vercel_daily_charge_provenance').get()?.n,0);
 });

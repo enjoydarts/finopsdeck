@@ -48,6 +48,8 @@ The **GitHub cost anomalies** panel evaluates saved net metered USD for one veri
 
 Verified GitHub App organization usage follows the immutable payer across login changes. A newer empty or partial report or a conflicting amount can withhold the affected day in the ledger, charts and budget assessment. The next eligible complete receipt restores the amount, including an explicit zero. [GitHub organization charge revisions](audits/github.md#verified-organization-charge-revisions)
 
+Under **Costs → Vercel daily cost anomalies**, choose one saved billing connection and a completed Pacific date. The USD baseline uses only dates with confirmed usage charges. A day with purchase, tax, a correction, or an unidentified charge type remains visible on the provider billing dashboard and is excluded from anomaly calculations. Import the selected date and its lookback through the connection's history form to classify older stored amounts. [Vercel anomaly evidence](audits/vercel.md#pacific-daily-usage-cost-anomalies)
+
 ### Uploaded invoices
 
 Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)

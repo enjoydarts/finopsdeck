@@ -1,5 +1,5 @@
 import { combineDecimals, createProviderHttp, decimal, instant, object, previousPacificDay, ProviderError,
-  type CollectionPage, type Manifest } from '../../plugin-sdk/src/index.ts'
+  type CollectionPage, type Manifest, type VercelChargeKind } from '../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext } from '../src/collectors.ts'
 import { observations } from '../src/observations.ts'
 import { addValue, dimensionId } from '../src/usage-quantities.ts'
@@ -31,6 +31,15 @@ function vercelDayBoundary(value: unknown, expected: string): boolean {
   return typeof value === 'string' && !/\.\d*[1-9]/.test(value) && instant(value) === expected
 }
 
+function classifyCharge(day: VercelChargeKind, row: Record<string,unknown>, amount: string): VercelChargeKind {
+  const {ChargeCategory,ChargeClass} = row
+  if (day === 'adjustment' || amount.startsWith('-') || ChargeClass === 'Correction' ||
+      ChargeCategory === 'Adjustment' || ChargeCategory === 'Credit') return 'adjustment'
+  if (day === 'unclassified' || ChargeClass !== null) return 'unclassified'
+  if (ChargeCategory === 'Purchase' || ChargeCategory === 'Tax') return 'non_usage'
+  return ChargeCategory === 'Usage' ? day : 'unclassified'
+}
+
 function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
   if (!payload.rows.length) return []
@@ -39,6 +48,7 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
   const team = ctx.resourceId.startsWith('team/')
   const billingAccountId = ctx.resourceId.slice(team ? 'team/'.length : 'organization/'.length)
   let billedCost = '0'
+  let vercelChargeKind: VercelChargeKind = 'usage'
   const costTotals: Record<(typeof optionalCostFields)[number],string | undefined> = {
     EffectiveCost:'0',ListCost:'0',ContractedCost:'0'
   }
@@ -62,7 +72,9 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
       throw new ProviderError('invalid_response')
     }
     if (row.BillingCurrency !== 'USD') throw new ProviderError('invalid_response')
-    billedCost = combineDecimals(billedCost,decimal(row.BilledCost),'add')
+    const amount = decimal(row.BilledCost)
+    vercelChargeKind = classifyCharge(vercelChargeKind,row,amount)
+    billedCost = combineDecimals(billedCost,amount,'add')
     for (const field of optionalCostFields) {
       const amount = row[field] == null ? undefined : decimal(row[field])
       const total = costTotals[field]
@@ -79,7 +91,7 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
   const {EffectiveCost:effectiveCost,ListCost:listCost,ContractedCost:contractedCost} = costTotals
   const money = {...window,currency:'USD'}
   const metrics: RawMetric[] = [['daily_billed_cost',billedCost,{
-    ...money,costEvidence:{billedCost,billingAccountId,focusInputVersion:'1.3',
+    ...money,costEvidence:{billedCost,vercelChargeKind,billingAccountId,focusInputVersion:'1.3',
       ...(effectiveCost === undefined ? {} : {effectiveCost}),
       ...(listCost === undefined ? {} : {listCost}),
       ...(contractedCost === undefined ? {} : {contractedCost})}
