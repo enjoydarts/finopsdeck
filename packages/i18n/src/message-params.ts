@@ -82,6 +82,8 @@ export const messageParamNames = {
   "dashboardLayout.moveDown": ["widget"],
   "dashboardLayout.moveUp": ["widget"],
   "dashboardLayout.moved": ["position","total","widget"],
+  "focusCostUsage.limits": ["columns","rows","size"],
+  "focusCostUsage.validationRevision": ["revision"],
   "focusInvoice.deliveryHelp": ["format"],
   "focusInvoice.detailCount": ["rows"],
   "focusInvoice.exportCount": ["count"],

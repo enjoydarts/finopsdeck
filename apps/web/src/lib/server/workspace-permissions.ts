@@ -58,6 +58,8 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/imports/azure/cost-usage/export',sourceDownload],
   ['/(admin)/costs/imports/focus',page('viewer',adminActions('prepareExport','preview','confirm','undo'))],
   ['/(admin)/costs/imports/focus/[id]/export',sourceDownload],
+  ['/(admin)/costs/imports/focus/cost-usage',financialImport],
+  ['/(admin)/costs/imports/focus/cost-usage/[id]/export',sourceDownload],
   ['/(admin)/costs/imports/focus/export',sourceDownload],
   ['/(admin)/costs/imports/google-cloud',financialImport],
   ['/(admin)/costs/imports/google-cloud/[id]/export',sourceDownload],

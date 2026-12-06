@@ -7,6 +7,7 @@
   const importsPath = '/costs/imports';
   const focusPath = importsPath + '/focus';
   const awsPath = importsPath + '/aws';
+  const deliveryPattern = '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{3})?Z';
   type Batch = NonNullable<PageProps['data']['batch']>['batch'];
   type Preview = NonNullable<NonNullable<PageProps['form']>['preview']>;
   const errors = {
@@ -144,7 +145,7 @@
         <input
           type="text"
           name="deliveredAt"
-          pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{3})?Z"
+          pattern={deliveryPattern}
           autocomplete="off"
           spellcheck="false"
           aria-describedby="focus-invoice-delivery-help"

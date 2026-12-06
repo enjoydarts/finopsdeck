@@ -1,3 +1,4 @@
+import {focusCsvFormula as formula} from './focus-csv-syntax.ts';
 import {combineDecimals} from '../../../../../packages/plugin-sdk/src/validation.ts';
 import {parseFocusInvoiceSource} from './focus-invoice-format.ts';
 
@@ -10,9 +11,6 @@ export type FocusInvoiceExportResult =
     issuer: string; accountId: string; periods: Period[]; rowCount: number; totals: {currency: string; amount: string}[]
   }};
 
-// CSV readers can treat any of these delimiters as a new cell, even inside a quoted value.
-// Exclude delimiters from the prefix so each segment is scanned at most once.
-const formula = /(?:^|[;,\t\r\n])(?:(?![\t\r\n])[\s\p{Cc}\p{Cf}"'])*[=+@\-＝＋＠－]/u;
 const encoder = new TextEncoder();
 const alphabetical = new Intl.Collator('en');
 

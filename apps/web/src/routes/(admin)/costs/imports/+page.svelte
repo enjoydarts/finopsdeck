@@ -72,6 +72,7 @@
     <a class="button button-secondary" href="/costs/imports/google-cloud/focus">{t(locale, 'gcpFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/vercel">{t(locale, 'vercelUsage.title')}</a>
     <a class="button button-secondary" href="/costs/imports/focus">{t(locale, 'focusInvoice.title')}</a>
+    <a class="button button-secondary" href="/costs/imports/focus/cost-usage">{t(locale, 'focusCostUsage.title')}</a>
     <a class="button button-secondary" href="/costs">{t(locale, 'costs.title')}</a>
   </div>
 </header>

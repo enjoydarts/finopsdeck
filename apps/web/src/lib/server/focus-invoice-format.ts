@@ -1,3 +1,4 @@
+import {readFocusCsvRecords, type RecordLine} from './focus-csv-syntax.ts';
 import { combineDecimals, decimal, JsonNumber, parseLosslessJson } from '../../../../../packages/plugin-sdk/src/validation.ts';
 
 export const focusInvoiceLimits = {bytes: 131072, rows: 250} as const;
@@ -39,39 +40,6 @@ const maxIssues = 50;
 
 function invalid(code: FocusInvoiceIssue['code'], row: number | null = null, column?: string): Invalid {
   return {state: 'invalid', issues: [{row, code, ...(column === undefined ? {} : {column})}]};
-}
-
-interface RecordLine {row: number; cells: string[]}
-
-function readRecords(text: string): RecordLine[] | Invalid {
-  const records: RecordLine[] = [];
-  // Consume a complete cell and its separator. An absolute end check also rejects bare trailing CR.
-  const cell = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\n|(?![\s\S]))/y;
-  let line = 1;
-  let position = 0;
-  while (position < text.length) {
-    const row = line;
-    if (records.length > focusInvoiceLimits.rows) return invalid('limit', row);
-    const cells: string[] = [];
-    let delimiter: string;
-    do {
-      cell.lastIndex = position;
-      const match = cell.exec(text);
-      if (!match) return invalid(records.length ? 'value' : 'header', row);
-      const quoted = match[1];
-      if (quoted === undefined) cells.push(match[2]!);
-      else {
-        cells.push(quoted.replaceAll('""', '"'));
-        for (let i = quoted.indexOf('\n'); i >= 0; i = quoted.indexOf('\n', i + 1)) line++;
-      }
-      delimiter = match[3]!;
-      position = cell.lastIndex;
-      if (delimiter === '\n' || delimiter === '\r\n') line++;
-      if (delimiter === ',' && cells.length >= 64) return invalid('limit', row);
-    } while (delimiter === ',');
-    records.push({row, cells});
-  }
-  return records;
 }
 
 function validInstant(value: string): boolean {
@@ -135,7 +103,7 @@ export function parseFocusInvoiceSource(text: string, formulaPattern: RegExp): I
   if (text.length > focusInvoiceLimits.bytes || new TextEncoder().encode(text).length > focusInvoiceLimits.bytes) return invalid('limit');
   const body = text.replace(/^\uFEFF/, '');
   if (!body.trim()) return invalid('empty');
-  const records = readRecords(body);
+  const records = readFocusCsvRecords(body, focusInvoiceLimits.rows, 64);
   if (!Array.isArray(records)) return records;
   const headers = records.shift()!.cells;
   const headerIssue = headerError(headers);
