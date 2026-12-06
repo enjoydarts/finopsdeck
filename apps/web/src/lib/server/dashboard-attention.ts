@@ -21,6 +21,7 @@ import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { loadMoonshotBudgetEvidence, moonshotBudgetMonth, previousMoonshotBudgetMonth } from './moonshot-budget-evidence.ts';
+import { activeMoonshotBalanceEpisode } from './moonshot-wallet-alert-epoch.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
@@ -192,6 +193,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       CROSS JOIN alerts a INDEXED BY open_alert ON a.connection_id = c.id AND a.kind = 'low_balance'
         AND a.resolved_at IS NULL AND a.created_at <= ?2
       LEFT JOIN balance_alert_details d ON d.alert_id = a.id
+      WHERE ${activeMoonshotBalanceEpisode('c','a','d')}
       ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
     db.prepare(`SELECT ${accountIncidentFields},c.label AS connectionLabel
       ${eligibleCollectors}

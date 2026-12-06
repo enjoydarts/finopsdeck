@@ -20,6 +20,8 @@ import { loadMoonshotBudgetEvidence, moonshotBudgetMonth,
 import { moonshotCostAnomalyDate } from './moonshot-cost-anomalies.ts';
 import { loadMoonshotProductIncidentEvidence, moonshotProductIncidentProofCtes,
   moonshotProductIncidentProofCurrent } from './moonshot-product-incident-evidence.ts';
+import { activeMoonshotBalanceEpisode } from './moonshot-wallet-alert-epoch.ts';
+import { moonshotAdminWalletMetric } from './moonshot-wallet-visibility.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth,
   vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
@@ -743,6 +745,23 @@ export async function drainNotificationOutbox(
         }
         message=deliveryMessage({...job,amount:budget.amount});
         if (clock()>=Math.min(budget.validUntil,budget.leaseExpiresAt)) throw new Error('moonshot_budget_evidence_pending');
+      }
+      if (job.alertKind==='low_balance' && job.providerId==='moonshot' && job.metricId===moonshotAdminWalletMetric) {
+        const deliverable = await db.prepare(`SELECT o.due_at AS leaseExpiresAt FROM notification_outbox o
+          JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+          JOIN alerts a ON a.id=o.alert_id AND a.kind='low_balance' AND a.resolved_at IS NULL
+          JOIN connections c ON c.id=a.connection_id AND c.provider_id='moonshot' AND c.status<>'paused'
+          JOIN balance_alert_details d ON d.alert_id=a.id AND d.metric_id='${moonshotAdminWalletMetric}'
+          JOIN balance_rules r ON r.connection_id=c.id AND r.active_alert_id=a.id AND r.notify=1
+            AND r.resource_id=d.resource_id AND r.metric_id=d.metric_id AND r.currency=d.currency
+          WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending' AND ${activeMoonshotBalanceEpisode('c','a','d')}
+        `).bind(id,token,job.revision).first<{leaseExpiresAt:number}>();
+        if (!deliverable) {
+          await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending' AND due_at>?")
+            .bind(id,token,clock()).run();
+          continue;
+        }
+        if (deliverable.leaseExpiresAt<=clock()) continue;
       }
       if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);

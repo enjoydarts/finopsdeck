@@ -85,9 +85,17 @@ function workerFixture(entrypoint) {
       await db.prepare('INSERT INTO fixture_requests VALUES (?,?,?)').bind(credential.id,url.pathname,url.search).run();
       if (!url.search) {
         switch (url.pathname) {
-          case admin: return Response.json({id:'fixture-org',group_id:'tier-4',auth_type:'enterprise',name:'Synthetic organization',creator_uid:'fixture'});
-          case admin + '/account': return Response.json({available_balance:1000125,total_consume:500000,
-            total_recharge_amount:1500125,total_voucher_amount:0});
+          case admin: {
+            const payer = await db.prepare('SELECT organization_id FROM fixture_wallets WHERE connection_id=?')
+              .bind(credential.id).first('organization_id');
+            return Response.json({id:payer ?? 'fixture-org',group_id:'tier-4',auth_type:'enterprise',name:'Synthetic organization',creator_uid:'fixture'});
+          }
+          case admin + '/account': {
+            const balance = await db.prepare('SELECT balance FROM fixture_wallets WHERE connection_id=?').bind(credential.id).first();
+            if (balance?.balance === null) return Response.json({error:'Synthetic account failure'},{status:503});
+            return Response.json({available_balance:balance?.balance ?? 1000125,total_consume:500000,
+              total_recharge_amount:1500125,total_voucher_amount:0});
+          }
           case admin + '/rate_limits': return Response.json({max_concurrency:10,max_requests_per_minute:100,
             max_token_per_minute:1000,max_token_per_day:10000});
           case admin + '/projects': return Response.json({data:[]});
@@ -158,6 +166,7 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_bills (region TEXT NOT NULL,date TEXT NOT NULL,minor_units TEXT,PRIMARY KEY (region,date))'),
       DB.prepare('CREATE TABLE fixture_products (region TEXT NOT NULL,date TEXT NOT NULL,search_units INTEGER,PRIMARY KEY (region,date))'),
+      DB.prepare('CREATE TABLE fixture_wallets (connection_id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,balance INTEGER)'),
       DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(setupAt)),
       DB.prepare('INSERT INTO fx_ecb_refresh (id,next_at) VALUES (1,?)').bind(future)
     ]);
@@ -209,7 +218,7 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
       const result = await worker.scheduled({cron:'*/5 * * * *',scheduledTime:new Date(at)});
       assert.equal(result.outcome,'ok');
     };
-    const collect = async (at,id,manual = false) => {
+    const collect = async (at,id,manual = false,expectedError = null) => {
       const due = DB.prepare('UPDATE connections SET due_at=? WHERE id=?');
       if (manual) {
         await setClock(at);
@@ -222,7 +231,7 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
       for (let attempt=0;attempt<80 && !await job.first();attempt++) await delay(100);
       assert.ok(await job.first(),'Routine collection finished at '+at);
       assert.deepEqual(await DB.prepare(`SELECT status,last_error,last_collected_at FROM connections WHERE id=?`).bind(id).first(),
-        {status:'connected',last_error:null,last_collected_at:at});
+        {status:expectedError ? 'partial' : 'connected',last_error:expectedError,last_collected_at:at});
       await due.bind(future,id).run();
     };
     const importDay = async (id,at,date) => {
@@ -555,34 +564,77 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
     };
     const overviewWallet = html => html.match(new RegExp(`<li\\b(?=[^>]*data-resource-connection="${china.id}")[^>]*>[\\s\\S]*?</li>`))?.[0] ?? '';
     const organizationHeadline = /<h2>Organization balance<\/h2>/;
-    const currentWallet = {value:'10.00125',currency:'CNY',observedAt:productDates.at(-1)+'T23:00:00.000Z'};
+    const openedAt = '2026-04-21T23:30:00.000Z';
+    await action('/alerts/rules?/save',{connectionId:china.id,target:JSON.stringify(['account',balanceMetric,'CNY']),
+      revision:'',threshold:'20',notify:'on'});
+    const noticesBeforeSwitch = (await deliveries()).length;
+    await collect(openedAt,china.id,true);
+    const balanceEpisodes = () => rows(`SELECT a.id,a.created_at,a.resolved_at,d.amount,d.currency,d.threshold
+      FROM alerts a JOIN balance_alert_details d ON d.alert_id=a.id
+      WHERE a.connection_id=? AND a.kind='low_balance' ORDER BY a.created_at`,china.id);
+    const balanceOutbox = id => rows('SELECT state FROM notification_outbox WHERE alert_id=? ORDER BY channel',id);
+    const [previous] = await balanceEpisodes();
+    assert.ok(previous);
+    assert.deepEqual([previous.created_at,previous.resolved_at,previous.amount,previous.currency,previous.threshold],
+      [openedAt,null,'10.00125','CNY','20']);
+    assert.deepEqual(await balanceOutbox(previous.id),[{state:'pending'}]);
+    const previousAttention = 'data-attention-id="balance:'+previous.id+'"';
+    assert.ok((await browser('/')).includes(previousAttention));
+    const currentWallet = {value:'10.00125',currency:'CNY',observedAt:openedAt};
+    const historicalWallet = {...currentWallet,observedAt:productDates.at(-1)+'T23:00:00.000Z'};
     const readsBeforeWalletViews = await readCount();
     assert.deepEqual(await balances(),[currentWallet]);
     assert.deepEqual(await mcpBalances(),[currentWallet]);
     assert.match(await browser(connectionPage),organizationHeadline);
     assert.match(overviewWallet(await browser('/')), /10\.00125/);
     assert.match((await browser(providerPage)).match(providerWallet)?.[0] ?? '', /10\.00125/);
+    assert.equal(await readCount(),readsBeforeWalletViews,'wallet views use stored evidence');
 
-    const changedAt = '2026-04-22T00:30:00.000Z';
-    const switched = await DB.prepare(`UPDATE moonshot_forecast_payers SET billing_account_key = ?,observed_at = ?
-      WHERE connection_id = ?`).bind('f'.repeat(64),changedAt,china.id).run();
-    assert.equal(switched.meta.changes,1);
-    await setClock(changedAt);
+    const changeWallet = DB.prepare(`INSERT INTO fixture_wallets VALUES (?,?,?) ON CONFLICT(connection_id)
+      DO UPDATE SET organization_id=excluded.organization_id,balance=excluded.balance`);
+    await changeWallet.bind(china.id,'fixture-org',null).run();
+    await collect('2026-04-22T00:15:00.000Z',china.id,true,'upstream_error');
+    assert.deepEqual(await balanceEpisodes(),[previous],'same payer keeps the active episode through a partial refresh');
+    assert.deepEqual(await balanceOutbox(previous.id),[{state:'pending'}]);
 
-    const oldWindow = {from:currentWallet.observedAt,to:'2026-04-22T00:00:00.000Z'};
-    assert.deepEqual(await balances(oldWindow),[currentWallet]);
-    assert.deepEqual(await mcpBalances(oldWindow),[currentWallet]);
+    const changedAt = '2026-04-22T00:45:00.000Z';
+    await changeWallet.bind(china.id,'replacement-fixture-org',null).run();
+    await collect(changedAt,china.id,true,'upstream_error');
+    const readsAfterSwitch = await readCount();
+    assert.deepEqual(await balanceEpisodes(),[{...previous,resolved_at:changedAt}],'confirmed change retires the old episode');
+    assert.deepEqual(await balanceOutbox(previous.id),[],'retiring the episode cancels its pending delivery');
+
+    // The unchanged balance refresh advances the current reading while history keeps its first sample of the day.
+    const oldWindow = {from:historicalWallet.observedAt,to:'2026-04-22T00:00:00.000Z'};
+    assert.deepEqual(await balances(oldWindow),[historicalWallet]);
+    assert.deepEqual(await mcpBalances(oldWindow),[historicalWallet]);
     assert.deepEqual(await balances(),[],'the previous payer wallet is not a current balance');
     assert.deepEqual(await mcpBalances(),[]);
     assert.doesNotMatch(await browser(connectionPage),organizationHeadline);
     const switchedOverview = await browser('/');
+    assert.ok(!switchedOverview.includes(previousAttention));
     assert.doesNotMatch(overviewWallet(switchedOverview),/10\.00125/);
     assert.doesNotMatch(switchedOverview,new RegExp(`data-overview-balance-connection="${china.id}"`));
     assert.doesNotMatch(await browser(providerPage),providerWallet);
     const oldDate = currentWallet.observedAt.slice(0,10);
     const historicalProvider = await browser(providerPage+'&from='+oldDate+'&to='+oldDate);
     assert.match(historicalProvider.match(providerWallet)?.[0] ?? '',/10\.00125/);
-    assert.equal(await readCount(),readsBeforeWalletViews,'wallet views use stored evidence');
+    assert.equal(await readCount(),readsAfterSwitch,'wallet views use stored evidence');
+
+    await changeWallet.bind(china.id,'replacement-fixture-org',125001).run();
+    const recoveredAt = '2026-04-22T01:15:00.000Z';
+    await collect(recoveredAt,china.id,true);
+    const [past,replacement] = await balanceEpisodes();
+    assert.deepEqual(past,{...previous,resolved_at:changedAt},'the original alert stays in history');
+    assert.ok(replacement && replacement.id !== previous.id);
+    assert.deepEqual([replacement.created_at,replacement.resolved_at,replacement.amount,replacement.currency,replacement.threshold],
+      [recoveredAt,null,'1.25001','CNY','20']);
+    assert.ok((await browser('/')).includes('data-attention-id="balance:'+replacement.id+'"'));
+    await runCron('2026-04-22T01:25:00.000Z');
+    assert.deepEqual(await balanceOutbox(replacement.id),[{state:'sent'}]);
+    const newMessages=(await deliveries()).slice(noticesBeforeSwitch);
+    assert.equal(newMessages.filter(message=>message.includes('1.25001')).length,1);
+    assert.ok(newMessages.every(message=>!message.includes('10.00125')),'former balance is absent from delivered notices');
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

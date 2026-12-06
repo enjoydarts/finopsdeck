@@ -77,6 +77,26 @@ test('collection freshness uses two snapshot intervals and suppresses conflictin
 const budgetId = '10000000-0000-4000-8000-000000000001';
 const balanceId = '10000000-0000-4000-8000-000000000002';
 
+test('Kimi balance Attention keeps an open episode through a transient failure but hides it after a payer switch', async () => {
+  using f = fixture();
+  f.connect('kimi',{providerId:'moonshot',status:'partial',lastError:'timeout'});
+  const payer = 'a'.repeat(64);
+  f.sqlite.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+    VALUES ('kimi',?,'CNY',?)`).run(payer,observedAt);
+  f.sqlite.prepare(`INSERT INTO moonshot_wallet_receipts(connection_id,generation,billing_account_key,currency,observed_at,latest_bill_day)
+    SELECT id,generation,?,'CNY',?,'2026-01-27' FROM connections WHERE id='kimi'`).run(payer,observedAt);
+  f.sqlite.prepare("INSERT INTO alerts (id,connection_id,kind,created_at) VALUES (?,'kimi','low_balance',?)").run(balanceId,observedAt);
+  f.sqlite.prepare(`INSERT INTO balance_alert_details (alert_id,resource_id,metric_id,currency,amount,threshold)
+    VALUES (?,'account','moonshot.admin_available_balance','CNY','1','10')`).run(balanceId);
+
+  const active = async () => (await f.load()).items.filter(item=>item.category==='balance').map(item=>item.id);
+  assert.deepEqual(await active(),['balance:'+balanceId]);
+  f.sqlite.prepare(`UPDATE moonshot_forecast_payers SET billing_account_key=?,observed_at=? WHERE connection_id='kimi'`)
+    .run('b'.repeat(64),'2026-01-28T11:30:00.000Z');
+  assert.deepEqual(await active(),[]);
+  assert.equal(f.sqlite.prepare('SELECT resolved_at FROM alerts WHERE id=?').get(balanceId)?.resolved_at,null);
+});
+
 function insertBudget(sqlite: DatabaseSync, id: string, connectionId: string, options: {
   createdAt?: string; resolvedAt?: string | null; kind?: string;
 } = {}) {

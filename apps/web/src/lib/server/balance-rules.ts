@@ -122,7 +122,8 @@ export async function balanceAlertWrites(
     if (recovery === '0' || recovery.startsWith('-')) return [];
   }
 
-  // The metric write precedes these statements. A changed rule, new sample or stale collection cannot open or close an episode.
+  // The metric and wallet receipt writes precede these statements. The opening trigger records the payer epoch.
+  // A changed rule, new sample or stale collection cannot open or close an episode.
   const guardedRule = `SELECT r.* FROM balance_rules r JOIN connections c ON c.id = r.connection_id
     JOIN metric_current m USING (connection_id, resource_id, metric_id, currency)
     WHERE ${realConnection} AND c.id = ?2 AND c.generation = ?3 AND c.lease_token = ?4 AND c.status <> 'paused'

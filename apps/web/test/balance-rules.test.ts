@@ -4,19 +4,24 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { formatNumber, t } from '../../../packages/i18n/src/index.ts';
+import { moonshotDailyPeriod } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import type { CollectionPage, ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { balanceAlertWrites, balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '../src/lib/server/balance-rules.ts';
 import { runCollection } from '../src/lib/server/collector.ts';
 import { countMetrics, queryMetrics } from '../src/lib/server/data.ts';
+import { moonshotBillingWrites } from '../src/lib/server/moonshot-wallet-receipts.ts';
 import { drainNotificationOutbox, saveNotificationChannel } from '../src/lib/server/notifications.ts';
 
 const target = { resourceId: 'account', metricId: 'digitalocean.account_balance', currency: 'USD' };
 const start = Date.parse('2026-11-29T10:00:00.000Z');
 
-async function fixture() {
+async function fixture({ beforeWalletAlertEpochs = false } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
   for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    if (beforeWalletAlertEpochs && migration === walletAlertEpochMigration) break;
     sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {
@@ -299,5 +304,252 @@ test('a newly measured Kimi balance can trigger an alert only after its payer re
     assert.equal(alertCount(), 1);
   } finally {
     sqlite.close();
+  }
+});
+
+const walletAlertEpochMigration = '0155_moonshot_wallet_alert_epochs.sql';
+const initialAt = '2026-12-02T10:00:00.000Z';
+const openedAt = '2026-12-02T11:00:00.000Z';
+const unchangedAt = '2026-12-02T12:00:00.000Z';
+const switchedAt = '2026-12-02T13:00:00.000Z';
+const recoveredAt = '2026-12-02T14:00:00.000Z';
+const originalAccount = 'global/old-wallet';
+const replacementAccount = 'global/new-wallet';
+
+async function kimiAlertFixture(options?: Parameters<typeof fixture>[0]) {
+  const { sqlite, db, env } = await fixture(options);
+  const connectionId = 'kimi';
+  const wallet = { resourceId: 'account', metricId: 'moonshot.admin_available_balance', currency: 'USD' };
+  sqlite.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'moonshot','Kimi','connected',?,0)`).run(connectionId, initialAt);
+  await saveNotificationChannel(env, 'slack', '', 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repeat(24), true);
+
+  function balancePoint(observedAt: string, currency: 'USD' | 'CNY', value: string): ProviderObservation {
+    return { ...wallet, currency, observedAt, value, kind: 'balance', unit: 'money',
+      source: 'api', quality: 'actual', coverage: 'account', completeness: 'complete' };
+  }
+
+  function metricWrite(point: ProviderObservation) {
+    return db.prepare(`INSERT OR REPLACE INTO metric_current(
+      connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES (?,'account',?,'balance',?,'money',?,'api','actual','account','complete',?)`)
+      .bind(connectionId, point.metricId, point.value, point.currency, point.observedAt);
+  }
+
+  function claim(observedAt: string) {
+    const job = { connectionId, observedAt, generation: 0, leaseToken: crypto.randomUUID() };
+    sqlite.prepare('UPDATE connections SET lease_token=? WHERE id=?').run(job.leaseToken, connectionId);
+    return job;
+  }
+
+  async function collect(observedAt: string, billingAccountId: string, currency: 'USD' | 'CNY', value?: string) {
+    const job = claim(observedAt);
+    const observations = value === undefined ? [] : [balancePoint(observedAt, currency, value)];
+    const page: CollectionPage = {
+      observations,
+      moonshotBillingEvidence: { billingAccountId, currency, reportedDate: moonshotDailyPeriod(observedAt).reportedDate },
+      sources: [
+        { id: 'moonshot-admin-organization', status: 'available' },
+        { id: 'moonshot-admin-account', status: value === undefined ? 'unavailable' : 'available' },
+        { id: 'moonshot-admin-daily-bills', status: 'unavailable' }
+      ]
+    };
+    await db.batch([
+      ...observations.map(metricWrite),
+      ...await moonshotBillingWrites(db, job, page, [], observedAt, observedAt),
+      ...await balanceAlertWrites(db, job, observations),
+      db.prepare(`UPDATE connections SET last_collected_at=MAX(COALESCE(last_collected_at,''),?),
+        lease_token=NULL WHERE id=?`).bind(observedAt, connectionId)
+    ]);
+  }
+
+  const lowAlerts = () => sqlite.prepare(`SELECT a.id,a.created_at AS createdAt,a.resolved_at AS resolvedAt,d.amount,d.currency
+    FROM alerts a JOIN balance_alert_details d ON d.alert_id=a.id
+    WHERE a.connection_id=? AND a.kind='low_balance' ORDER BY a.created_at`).all(connectionId);
+  const storedRule = () => ({ ...sqlite.prepare(`SELECT currency,threshold,notify,active_alert_id AS active
+    FROM balance_rules WHERE connection_id=?`).get(connectionId) });
+  const pending = () => sqlite.prepare(`SELECT o.alert_id AS id FROM notification_outbox o JOIN alerts a ON a.id=o.alert_id
+    WHERE a.connection_id=? AND o.state='pending' ORDER BY a.created_at`).all(connectionId).map(row => row.id);
+  const payer = () => ({ ...sqlite.prepare(`SELECT billing_account_key AS account,currency,observed_at AS observedAt
+    FROM moonshot_forecast_payers WHERE connection_id=?`).get(connectionId) });
+
+  async function setRule() {
+    assert.equal(await saveBalanceRule(db, connectionId, '', wallet, '5', true), 'saved');
+  }
+
+  async function openAlert() {
+    await collect(initialAt, originalAccount, 'USD', '9');
+    await setRule();
+    await collect(openedAt, originalAccount, 'USD', '2');
+    const [original] = lowAlerts();
+    assert.ok(original);
+    assert.equal(storedRule().active, original.id);
+    assert.deepEqual(pending(), [original.id]);
+    return original;
+  }
+
+  async function openLegacyAlert() {
+    await metricWrite(balancePoint(initialAt, 'USD', '9')).run();
+    await setRule();
+    const job = claim(openedAt);
+    const point = balancePoint(openedAt, 'USD', '2');
+    const receipt = db.prepare("INSERT INTO moonshot_wallet_receipts VALUES (?,0,?,'USD',?,'2026-12-01')")
+      .bind(connectionId, await accountKey('moonshot', originalAccount), openedAt);
+    await db.batch([metricWrite(point), receipt, ...await balanceAlertWrites(db, job, [point])]);
+    const [original] = lowAlerts();
+    assert.ok(original);
+    assert.equal(storedRule().active, original.id);
+    return original;
+  }
+
+  return { sqlite, env, connectionId, collect, lowAlerts, storedRule, pending, payer, openAlert, openLegacyAlert,
+    [Symbol.dispose]: () => sqlite.close() };
+}
+
+test('verified Kimi payer changes retire the old balance episode before a fresh low balance arrives', async t => {
+  for (const replacement of [
+    { title: 'different USD organization', account: replacementAccount, currency: 'USD', freshEpisode: true },
+    { title: 'different organization and currency', account: 'china/new-wallet', currency: 'CNY', freshEpisode: false }
+  ] as const) {
+    await t.test(replacement.title, async () => {
+      using f = await kimiAlertFixture();
+      const original = await f.openAlert();
+      await f.collect(unchangedAt, originalAccount, 'USD');
+      assert.deepEqual(f.lowAlerts(), [original]);
+      assert.equal(f.storedRule().active, original.id);
+      assert.deepEqual(f.pending(), [original.id]);
+
+      await f.collect(switchedAt, replacement.account, replacement.currency);
+      assert.deepEqual(f.payer(), {
+        account: await accountKey('moonshot', replacement.account), currency: replacement.currency, observedAt: switchedAt
+      });
+      const afterSwitch = { active: f.storedRule().active, pending: f.pending(), resolvedAt: f.lowAlerts()[0]!.resolvedAt };
+
+      await f.collect(recoveredAt, replacement.account, replacement.currency, '1');
+      const alerts = f.lowAlerts();
+      const reopened = alerts.find(row => row.createdAt === recoveredAt);
+      assert.deepEqual({
+        afterSwitch, originalHistory: { ...alerts[0] }, openings: alerts.map(row => row.createdAt),
+        finalActive: f.storedRule().active, finalPending: f.pending()
+      }, {
+        afterSwitch: { active: null, pending: [], resolvedAt: switchedAt },
+        originalHistory: { ...original, resolvedAt: switchedAt },
+        openings: replacement.freshEpisode ? [openedAt, recoveredAt] : [openedAt],
+        finalActive: replacement.freshEpisode ? reopened?.id : null,
+        finalPending: replacement.freshEpisode ? [reopened?.id] : []
+      });
+      assert.deepEqual(f.storedRule(), { currency: 'USD', threshold: '5', notify: 1,
+        active: replacement.freshEpisode ? reopened?.id : null });
+    });
+  }
+});
+
+test('a Kimi payer change rearms a manually dismissed balance rule and preserves its resolution date', async () => {
+  using f = await kimiAlertFixture();
+  const original = await f.openAlert();
+  f.sqlite.prepare('UPDATE alerts SET resolved_at=? WHERE id=?').run(unchangedAt, original.id!);
+  assert.deepEqual(f.pending(), []);
+  assert.equal(f.storedRule().active, original.id);
+
+  await f.collect(switchedAt, replacementAccount, 'USD');
+  await f.collect(recoveredAt, replacementAccount, 'USD', '1');
+  const [closed, reopened] = f.lowAlerts();
+  assert.deepEqual({ ...closed }, { ...original, resolvedAt: unchangedAt });
+  assert.ok(reopened);
+  assert.equal(reopened.createdAt, recoveredAt);
+  assert.equal(f.storedRule().active, reopened.id);
+  assert.deepEqual(f.pending(), [reopened.id]);
+});
+
+test('a same-payer Kimi bootstrap preserves a legacy alert and rejects equal-time and stale contradictory checkpoints', async () => {
+  using f = await kimiAlertFixture();
+  const original = await f.openLegacyAlert();
+  await f.collect(unchangedAt, originalAccount, 'USD');
+  const originalCheckpoint = { account: await accountKey('moonshot', originalAccount), currency: 'USD', observedAt: unchangedAt };
+  assert.deepEqual(f.payer(), originalCheckpoint);
+  await f.collect(unchangedAt, replacementAccount, 'USD');
+  await f.collect(recoveredAt, originalAccount, 'USD');
+  await f.collect(switchedAt, replacementAccount, 'USD');
+  assert.deepEqual(f.payer(), originalCheckpoint, 'reject an older observation than the latest publication');
+  await f.collect(recoveredAt, replacementAccount, 'USD');
+  assert.deepEqual(f.payer(), originalCheckpoint, 'reject a contradictory observation tied with the latest publication');
+  assert.deepEqual(f.lowAlerts(), [original]);
+  assert.equal(f.storedRule().active, original.id);
+  assert.deepEqual(f.pending(), [original.id]);
+});
+
+
+test('Kimi alert migration retires installed payer drift and preserves a verifiable current episode', async t => {
+  const migration = readFileSync(new URL(
+    '../../../packages/db/migrations/' + walletAlertEpochMigration, import.meta.url
+  ), 'utf8');
+  for (const switched of [false, true]) {
+    await t.test(switched ? 'retire prior payer' : 'keep confirmed payer', async () => {
+      using f = await kimiAlertFixture({ beforeWalletAlertEpochs: true });
+      const original = await f.openAlert();
+      if (switched) {
+        await f.collect(switchedAt, replacementAccount, 'USD');
+        assert.deepEqual(f.payer(), {
+          account: await accountKey('moonshot', replacementAccount), currency: 'USD', observedAt: switchedAt
+        });
+        assert.deepEqual(f.lowAlerts(), [original]);
+        assert.equal(f.storedRule().active, original.id);
+        assert.deepEqual(f.pending(), [original.id]);
+      }
+
+      f.sqlite.exec(migration);
+      assert.deepEqual(f.lowAlerts().map(row => ({ ...row })), [{ ...original, resolvedAt: switched ? switchedAt : null }]);
+      assert.deepEqual(f.storedRule(), { currency: 'USD', threshold: '5', notify: 1, active: switched ? null : original.id });
+      assert.deepEqual(f.pending(), switched ? [] : [original.id]);
+
+      await f.collect(recoveredAt, switched ? replacementAccount : originalAccount, 'USD', '1');
+      const openings = f.lowAlerts();
+      assert.deepEqual(openings.map(row => row.createdAt), switched ? [openedAt, recoveredAt] : [openedAt]);
+      assert.equal(f.storedRule().active, openings.at(-1)!.id);
+    });
+  }
+});
+
+
+test('Kimi alert migration records wall-clock retirement when a later same-payer receipt replaced the opening proof', async t => {
+  const migration = readFileSync(new URL(
+    '../../../packages/db/migrations/' + walletAlertEpochMigration, import.meta.url
+  ), 'utf8');
+  for (const delivered of [false, true]) {
+    await t.test(delivered ? 'retain successful delivery history' : 'cancel pending delivery', async () => {
+      using f = await kimiAlertFixture({ beforeWalletAlertEpochs: true });
+      const original = await f.openAlert();
+      if (delivered) {
+        f.sqlite.prepare("UPDATE notification_outbox SET state='sent' WHERE alert_id=?").run(original.id!);
+      }
+      await f.collect(unchangedAt, originalAccount, 'USD', '1');
+      assert.deepEqual(f.lowAlerts(), [original]);
+      assert.equal(f.payer().observedAt, initialAt);
+      assert.equal(f.sqlite.prepare('SELECT observed_at FROM moonshot_wallet_receipts WHERE connection_id=?')
+        .get(f.connectionId)?.observed_at, unchangedAt);
+
+      const migrationStartedAt = Date.now();
+      f.sqlite.exec(migration);
+      const migrationFinishedAt = Date.now();
+      const [retired] = f.lowAlerts();
+      assert.ok(retired);
+      const resolvedAt = Date.parse(String(retired.resolvedAt));
+      assert.ok(resolvedAt >= migrationStartedAt && resolvedAt <= migrationFinishedAt,
+        'unproved retirement should record migration time, received ' + retired.resolvedAt);
+      assert.deepEqual({ ...retired, resolvedAt: null }, { ...original });
+      assert.equal(f.storedRule().active, null);
+      assert.equal(f.sqlite.prepare('SELECT payer_checkpoint_at FROM balance_alert_details WHERE alert_id=?')
+        .get(original.id!)?.payer_checkpoint_at, null);
+      assert.deepEqual(f.pending(), []);
+      assert.deepEqual(f.sqlite.prepare('SELECT state FROM notification_outbox WHERE alert_id=?')
+        .all(original.id!).map(row => row.state), delivered ? ['sent'] : []);
+
+      let sends = 0;
+      await drainNotificationOutbox(f.env, 1, async () => {
+        sends++;
+        return new Response(null, { status: 204 });
+      });
+      assert.equal(sends, 0);
+    });
   }
 });

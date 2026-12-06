@@ -61,6 +61,58 @@ function fixture(provider = 'openai') {
 
 const anomalyAssessment = {kind:'spike',expected:'0.1250000001',observed:'12.0000000009'};
 
+test('Kimi balance delivery rechecks the payer and consent after claiming the message', async () => {
+  const openedAt = '2026-03-03T00:00:00.000Z';
+  const now = Date.parse('2026-03-03T00:10:00.000Z');
+  const payer = 'a'.repeat(64);
+  for (const scenario of ['same-payer-failure','payer-switch','consent-revoked'] as const) {
+    const {env,sqlite} = fixture('moonshot');
+    try {
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.exec("UPDATE connections SET status='partial',last_error='timeout' WHERE id='c'");
+      sqlite.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+        VALUES ('c',?,'CNY',?)`).run(payer,openedAt);
+      sqlite.prepare(`INSERT INTO moonshot_wallet_receipts(connection_id,generation,billing_account_key,currency,observed_at,latest_bill_day)
+        SELECT id,generation,?,'CNY',?,'2026-03-02' FROM connections WHERE id='c'`).run(payer,openedAt);
+      sqlite.prepare("INSERT INTO alerts (id,connection_id,kind,created_at) VALUES ('kimi-wallet','c','low_balance',?)").run(openedAt);
+      sqlite.exec(`INSERT INTO balance_alert_details (alert_id,resource_id,metric_id,currency,amount,threshold)
+        VALUES ('kimi-wallet','account','moonshot.admin_available_balance','CNY','1','10');
+        INSERT INTO balance_rules (connection_id,revision,resource_id,metric_id,currency,threshold,notify,active_alert_id)
+        VALUES ('c','rule','account','moonshot.admin_available_balance','CNY','10',1,'kimi-wallet');`);
+      sqlite.prepare(`INSERT INTO notification_outbox (channel,alert_id,locale,time_zone,due_at)
+        VALUES ('slack','kimi-wallet','en','UTC',?)`).run(now);
+      const prepare = env.DB.prepare.bind(env.DB);
+      env.DB.prepare = sql => {
+        const statement = prepare(sql);
+        if (!sql.includes('SELECT n.kind, n.revision, n.encrypted')) return statement;
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...args) => {
+          const bound = bind(...args);
+          const first = bound.first.bind(bound);
+          bound.first = (async () => {
+            const job = await first();
+            if (scenario === 'payer-switch') sqlite.prepare(`UPDATE moonshot_forecast_payers
+              SET billing_account_key=?,observed_at=? WHERE connection_id='c'`)
+              .run('b'.repeat(64),'2026-03-03T00:05:00.000Z');
+            if (scenario === 'consent-revoked') sqlite.exec("UPDATE balance_rules SET notify=0 WHERE connection_id='c'");
+            return job;
+          }) as typeof bound.first;
+          return bound;
+        };
+        return statement;
+      };
+      const sent: string[] = [];
+      await drainNotificationOutbox(env,1,async (_url,init) => {
+        sent.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:200});
+      },()=>now);
+      assert.equal(sent.length,scenario === 'same-payer-failure' ? 1 : 0,scenario);
+      assert.equal(sqlite.prepare("SELECT state FROM notification_outbox WHERE alert_id='kimi-wallet'").get()?.state,
+        scenario === 'same-payer-failure' ? 'sent' : undefined,scenario);
+    } finally { sqlite.close(); }
+  }
+});
+
 test('Vercel anomaly sends the Pacific evidence link only while the opening remains supported',async()=>{
   const now = '2026-12-09T13:00:00.000Z';
   const opened = '2026-12-09T12:00:00.000Z';
