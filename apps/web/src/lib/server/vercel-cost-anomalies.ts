@@ -55,7 +55,7 @@ export function vercelAnomalyWindow(date:string) {
 }
 
 export async function loadVercelCostAnomalies(db:D1Database,now:Date,
-  {connectionId,date:requested}:{connectionId?:string;date?:string}={}):Promise<VercelCostAnomalyReport> {
+  {connectionId,date:requested,focusedProduct}:{connectionId?:string;date?:string;focusedProduct?:string}={}):Promise<VercelCostAnomalyReport> {
   const date = vercelCostAnomalyDate(requested,now);
   if (!date) throw new RangeError('invalid_date');
   const base = {provider:'vercel',reportingTimeZone:'America/Los_Angeles',sourceRef:vercelChargeDocs,date} as const;
@@ -71,14 +71,15 @@ export async function loadVercelCostAnomalies(db:D1Database,now:Date,
         .catch(()=>({state:'unavailable' as const}))
       : {state:'unavailable' as const}
   ]);
-  return {...base,connection,state:'assessed',series:[{...series,products:assessProducts(series.assessment,detail)}]};
+  return {...base,connection,state:'assessed',series:[{...series,products:assessProducts(series.assessment,detail,focusedProduct)}]};
 }
 
 function isComparable(evidence:VercelEvidence,row:VercelEvidence['rows'][number]) {
   return evidence.chargeKinds?.get(row.date)==='usage' && !row.amount.startsWith('-');
 }
 
-function assessProducts(account:DailyCostAnomaly,detail:Awaited<ReturnType<typeof loadVercelProductBreakdownDays>>):
+function assessProducts(account:DailyCostAnomaly,detail:Awaited<ReturnType<typeof loadVercelProductBreakdownDays>>,
+  focusedProduct?:string):
 VercelProductAnomalyReview {
   const empty={usableDays:0,present:0,comparable:0,anomalous:0,findings:[]};
   if (detail.state!=='ready') return {...empty,state:detail.state};
@@ -100,6 +101,7 @@ VercelProductAnomalyReview {
     if (assessment.kind!=='normal') findings.push({id:'sku/'+encodeURIComponent(id),label,assessment});
   }
   findings.sort((a,b)=>{
+    if (focusedProduct && (a.id===focusedProduct || b.id===focusedProduct)) return a.id===focusedProduct ? -1 : 1;
     const delta=subtractDecimal(b.assessment.delta!,a.assessment.delta!);
     if (delta!=='0') return delta.startsWith('-') ? -1 : 1;
     return a.id<b.id ? -1 : a.id>b.id ? 1 : 0;

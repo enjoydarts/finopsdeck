@@ -28,7 +28,7 @@
       return incident.scopeKind === 'service' ? 'costChanges.openRouterProvider' : 'costChanges.openRouterModel';
     }
     if (incident.provider === 'cloudflare' && incident.scopeKind === 'resource') return 'costChanges.cloudflareZone';
-    if ((incident.provider === 'github' || incident.provider === 'moonshot') && incident.scopeKind === 'service') return 'costChanges.product';
+    if ((incident.provider === 'github' || incident.provider === 'moonshot' || incident.provider === 'vercel') && incident.scopeKind === 'service') return 'costChanges.product';
     return scopeKeys[incident.scopeKind];
   }
 
@@ -40,7 +40,8 @@
     if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay,
       incident.scopeKind === 'service' ? incident.resourceId ?? undefined : undefined);
     if (incident.provider === 'openai') return openAIAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
-    if (incident.provider === 'vercel') return vercelAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
+    if (incident.provider === 'vercel') return vercelAnomalyEvidenceHref(incident.connectionId,incident.openedDay,
+      incident.scopeKind === 'service' ? incident.resourceId ?? undefined : undefined);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
         cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay

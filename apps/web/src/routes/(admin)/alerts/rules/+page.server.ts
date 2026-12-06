@@ -4,7 +4,7 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getAimlapiCostAnomalySettings, getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
-  getMoonshotCostAnomalySettings, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
+  getMoonshotCostAnomalySettings, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalySettings,
   setAimlapiCostAnomalyConnection, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
   setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection, setVercelCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
@@ -20,14 +20,14 @@ export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
     openrouter, openrouterConnections, moonshot, moonshotConnections,
-    github, openai, vercelConnectionId, vercelConnections, aimlapi, aimlapiConnections] = await Promise.all([
+    github, openai, vercel, vercelConnections, aimlapi, aimlapiConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalySettings(DB), providerConnections(DB, 'openrouter'),
     getMoonshotCostAnomalySettings(DB), providerConnections(DB, 'moonshot'),
     getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB),
-    getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel'),
+    getVercelCostAnomalySettings(DB), providerConnections(DB, 'vercel'),
     getAimlapiCostAnomalySettings(DB), providerConnections(DB, 'aimlapi')
   ]);
   return {
@@ -48,7 +48,9 @@ export const load: PageServerLoad = async ({ locals }) => {
     githubChoices: github.choices,
     openaiConnectionId: openai.connectionId,
     openaiChoices: openai.choices,
-    vercelConnectionId,
+    vercelConnectionId: vercel.connectionId,
+    vercelProductEnabled: vercel.productEnabled,
+    vercelProductEligible: vercel.productEligible,
     vercelChoices: vercelConnections.map(({ id, label, status }) => ({ id, label, status })),
     aimlapiConnectionId: aimlapi.connectionId,
     aimlapiModelEnabled: aimlapi.modelEnabled,
@@ -80,10 +82,27 @@ export const actions: Actions = {
   },
   saveVercelAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
+    if ([...form.keys()].some(key => key !== 'vercelConnection' && key !== 'vercelProductField' &&
+      key !== 'vercelProductConnection' && key !== 'vercelProductEnabled')) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
     const [submitted, ...duplicates] = form.getAll('vercelConnection');
-    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    const [productField, ...duplicateProductFields] = form.getAll('vercelProductField');
+    const [productConnection, ...duplicateProductConnections] = form.getAll('vercelProductConnection');
+    const [product, ...duplicateProducts] = form.getAll('vercelProductEnabled');
+    const connection = z.union([z.literal(''), z.uuid()]);
+    const scope = connection.optional().safeParse(productConnection);
+    if (duplicateProductFields.length || duplicateProductConnections.length || duplicateProducts.length || !scope.success ||
+      (productField !== undefined && productField !== '1') || ((productField === '1') !== (scope.data !== undefined)) ||
+      (product !== undefined && (product !== '1' || !scope.data))) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const selection = connection.safeParse(submitted);
+    // The checkbox only applies to the connection shown when the form loaded.
+    const productEnabled = productField === '1' && scope.data?.toLowerCase() === selection.data?.toLowerCase()
+      ? product === '1' : undefined;
     if (duplicates.length || !selection.success ||
-      !await setVercelCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setVercelCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, productEnabled)) {
       return fail(400, { error: 'alertRules.vercelAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

@@ -30,7 +30,7 @@ const windows = Object.fromEntries([
   return [periodEnd,{date,amount,category,periodStart}];
 }));
 
-function fixtureWorker(entrypoint) {
+function fixtureWorker(entrypoint,productOnly) {
   return `
     import worker from ${JSON.stringify('./'+basename(entrypoint))};
     import {AsyncLocalStorage} from 'node:async_hooks';
@@ -87,14 +87,20 @@ function fixtureWorker(entrypoint) {
         throw new Error('Unexpected outbound request in Vercel incident fixture');
       }
       await db.prepare('INSERT INTO fixture_requests VALUES (?,?,?)').bind(account,bill.periodStart,end).run();
-      const row = JSON.stringify({BillingAccountId:team,SubAccountId:team,BillingCurrency:'USD',
-        ChargePeriodStart:bill.periodStart,ChargePeriodEnd:end,ChargeCategory:bill.category,ChargeClass:null});
-      return new Response(row.slice(0,-1) + ',"BilledCost":' + bill.amount + '}',{headers:{'content-type':'application/jsonl'}});
+      const common={BillingAccountId:team,SubAccountId:team,BillingCurrency:'USD',
+        ChargePeriodStart:bill.periodStart,ChargePeriodEnd:end,ChargeCategory:bill.category,ChargeClass:null};
+      const products=${productOnly} && bill.category==='Usage'
+        ? bill.date===${JSON.stringify(openingDay)} ? [['existing','Other usage','4'],['sku/edge','Edge compute','6']]
+          : [['existing','Other usage','10']]
+        : [[undefined,undefined,bill.amount]];
+      const lines=products.map(([SkuId,ServiceName,amount])=>JSON.stringify({...common,SkuId,ServiceName}).slice(0,-1)
+        + ',"BilledCost":'+amount+'}');
+      return new Response(lines.join('\\n'),{headers:{'content-type':'application/jsonl'}});
     };
   `;
 }
 
-test('Vercel monitors Pacific usage anomalies and budgets using their respective saved charges', {timeout:45_000}, async () => {
+async function exerciseVercelIncidents(productOnly) {
   const config = JSON.parse(await readFile(new URL('../.svelte-kit/cloudflare/worker/wrangler.json',import.meta.url),'utf8'));
   const built = new URL('../.svelte-kit/cloudflare/worker/',import.meta.url);
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-vercel-incident-'));
@@ -102,7 +108,7 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
   const configPath = join(root,'wrangler.json');
   await cp(built,bundle,{recursive:true,filter:path=>!basename(path).startsWith('.dev.vars')});
   const fixture = join(bundle,'upstream-fixture.mjs');
-  await writeFile(fixture,fixtureWorker(config.main));
+  await writeFile(fixture,fixtureWorker(config.main,productOnly));
   config.main = fixture;
   config.assets.directory = resolve(dirname(fileURLToPath(new URL('wrangler.json',built))),config.assets.directory);
   const setupToken = token();
@@ -154,14 +160,19 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
     const seed = DB.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
       source_ref,focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,
       billed_cost,metric_id,grain,scope,completeness,observed_at)
-      VALUES (?,?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,'1',?,'daily','account','complete',?)`);
-    const provenance = DB.prepare(`INSERT INTO vercel_daily_charge_provenance VALUES (?,?,?,?,'1','usage')`);
-    await DB.batch([primary,peer].flatMap(connection=>Array.from({length:connection === primary ? 6 : 7},(_,index)=>{
+      VALUES (?,?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,?,?,'daily','account','complete',?)`);
+    const provenance = DB.prepare(`INSERT INTO vercel_daily_charge_provenance VALUES (?,?,?,?,?,'usage')`);
+    const skuProof = DB.prepare(`INSERT INTO vercel_daily_cost_breakdowns
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products) VALUES (?,?,?,?,?,?)`);
+    const baseline = productOnly ? '10' : '1';
+    await DB.batch([primary,peer].flatMap(connection=>Array.from({length:connection === primary ? 6 : productOnly ? 0 : 7},(_,index)=>{
       const date = '2026-03-0'+(index+1);
       const {periodStart,periodEnd} = pacificDay(date);
       const key = JSON.stringify([metric,'team/'+team,'USD',periodStart,periodEnd]);
-      return [seed.bind(connection.id,key,source,payer,periodStart,periodEnd,date,metric,periodEnd),
-        provenance.bind(connection.id,key,periodEnd,payer)];
+      return [seed.bind(connection.id,key,source,payer,periodStart,periodEnd,date,baseline,metric,periodEnd),
+        provenance.bind(connection.id,key,periodEnd,payer,baseline),
+        ...(productOnly ? [skuProof.bind(connection.id,key,periodEnd,payer,baseline,
+          JSON.stringify([{id:'existing',label:'Other usage',amount:baseline}]))] : [])];
     }).flat()));
     const runCron = async at => {
       await DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(at)).run();
@@ -189,6 +200,65 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
       WHERE connection_id=? ORDER BY forecast_date`).bind(primary.id).all();
 
     await collect(startAt);
+    if (productOnly) {
+      const selectProducts = id => act('/alerts/rules?/saveVercelAnomaly',{
+        vercelConnection:id,vercelProductField:'1',vercelProductConnection:id,vercelProductEnabled:'1'
+      });
+      assert.match(await page('/alerts/rules'),/data-vercel-product-monitoring="off"/);
+      await act('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:slack,enabled:'on'});
+      await act('/alerts/rules?/saveAnomaly',{notify:'on'});
+      await select(primary.id);
+      await selectProducts(primary.id);
+      assert.match(await page('/alerts/rules'),/data-vercel-product-monitoring="active"/);
+      const productId='sku/sku%2Fedge';
+      const readIncident=()=>DB.prepare(`SELECT id,opened_day AS day,vercel_product_id AS product,healthy_days AS healthy,
+        resolved_day AS resolved,acknowledged_at AS acknowledged,opening_assessment ->> '$.observed' AS observed,
+        opening_assessment ->> '$.expected' AS expected FROM cost_anomaly_incidents WHERE vercel_product_id=?`).bind(productId).first();
+      await collect(epoch(9));
+      await runCron('2026-03-09T08:15:00.000Z');
+      const opening=await readIncident();
+      assert.ok(opening,'a product incident opens while the account spend stays flat');
+      assert.deepEqual([opening.day,opening.product,opening.healthy,opening.observed,opening.expected],[
+        openingDay,productId,0,'6','0'
+      ]);
+      assert.equal(await event(),null);
+      const evidence='/costs?'+new URLSearchParams({
+        vercelAnomaly:'1',vercelConnection:primary.id,vercelDate:openingDay,vercelProduct:productId
+      })+'#vercel-cost-anomaly-title';
+      assert.ok((await page('/')).replaceAll('&amp;','&').includes(evidence));
+      assert.match(await page(evidence),/data-vercel-product-anomaly="sku\/sku%2Fedge"/);
+      await runCron('2026-03-09T08:20:00.000Z');
+      const sent=(await deliveries()).results;
+      assert.equal(sent.length,1);
+      assert.ok(sent[0].message.includes('Edge compute'));
+      assert.ok(sent[0].message.includes(evidence));
+      assert.ok(!sent[0].message.includes(payer));
+      await select(peer.id);
+      assert.match(await page('/alerts/rules'),/data-vercel-product-monitoring="off"/);
+      await selectProducts(peer.id);
+      await collect('2026-03-09T08:25:00.000Z',peer.id);
+      assert.equal(await progress(peer.id),null);
+      await collect(epoch(10),peer.id);
+      await runCron('2026-03-10T08:15:00.000Z');
+      assert.equal((await readIncident()).healthy,1);
+      assert.deepEqual(await progress(peer.id),{assessed:null,pending:null},'the replacement lacks an account baseline');
+      assert.ok((await page('/')).replaceAll('&amp;','&').includes(evidence),'the replacement payer retains the opening evidence link');
+      await act('/costs?/acknowledgeAnomaly&incident='+opening.id,{id:opening.id});
+      assert.ok((await readIncident()).acknowledged);
+      assert.ok(!(await page('/')).includes('data-attention-id="anomaly:'+opening.id+'"'));
+
+      await collect(epoch(11),peer.id);
+      assert.equal((await progress(peer.id)).pending,null,'purchase is not a recovery sample');
+      await collect(epoch(12),peer.id);
+      await runCron('2026-03-12T08:15:00.000Z');
+      assert.deepEqual([(await readIncident()).healthy,(await readIncident()).resolved],[1,null]);
+      await collect(epoch(13),peer.id);
+      await runCron('2026-03-13T08:15:00.000Z');
+      assert.deepEqual([(await readIncident()).healthy,(await readIncident()).resolved],[2,'2026-03-12']);
+      assert.equal((await deliveries()).results.length,1);
+      assert.equal(await DB.prepare('SELECT count(*) AS n FROM cost_anomaly_incidents').first('n'),1);
+      return;
+    }
     const firstForecast={date:'2026-03-08',training:7,daily:'1',month:'31',issuedAt:startAt};
     assert.deepEqual((await samples()).results,[firstForecast]);
     assert.equal(await progress(primary.id),null,'initial collection leaves monitoring disabled');
@@ -285,4 +355,9 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
     await server.close();
     await rm(root,{recursive:true,force:true});
   }
-});
+}
+
+test('Vercel monitors Pacific usage anomalies and budgets using saved charges', {timeout:45_000},
+  () => exerciseVercelIncidents(false));
+test('Vercel product incidents open independently, notify once per payer and recover across verified Pacific days', {timeout:45_000},
+  () => exerciseVercelIncidents(true));

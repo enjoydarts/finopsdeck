@@ -6,6 +6,8 @@ import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelChargeDocs } from './vercel-billing-coverage.ts';
 import { assessVercelCostEvidence, vercelAnomalyWindow, vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 import { resolveVercelEvidenceReceipts, vercelChargeDays, vercelReceiptSnapshotCtes, type VercelEvidenceReceipt } from './vercel-cost-evidence.ts';
+import { loadVercelScheduledProducts, type VercelScheduledProducts } from './vercel-product-incident-evidence.ts';
+import { vercelProductPendingEligible } from './vercel-product-incidents.ts';
 
 const selected = `c.provider_id='vercel' AND c.status<>'paused' AND c.id=(
   SELECT vercel_connection_id FROM cost_anomaly_notification_settings WHERE id=1)`;
@@ -100,48 +102,74 @@ export async function discardVercelCostAnomalyPending(db:D1Database,pending:Cost
       pending_billing_account_key=NULL,pending_source_record_key=NULL,pending_source_revision=NULL,pending_reported_cost=NULL
     FROM connections c WHERE (p.connection_id,p.pending_day,p.pending_generation,p.pending_token)=(?1,?2,?3,?4)
       AND (p.pending_at,p.pending_billing_account_key,p.pending_source_record_key,p.pending_reported_cost)=(?6,?7,?8,?9)
+      AND json_extract(?5,'$.monitorProducts')=${vercelProductPendingEligible}
       AND ${vercelAnomalyEligible} AND ${matchesSnapshot('?5')}`)
     .bind(pending.connectionId,pending.date,pending.generation,pending.token,proof,pending.observedThrough,
       pending.billingAccountKey,pending.sourceRecordKey,pending.reportedCost??null).run();
 }
 
 export async function loadVercelCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending,now:Date):
-Promise<{account:DailyCostAnomaly|null;proof:string;previousComparableAmount:string|null}|null> {
+Promise<{account:DailyCostAnomaly|null;proof:string;previousComparableAmount:string|null;
+  monitorProducts:boolean;productProof:string|null;products:VercelScheduledProducts|null}|null> {
   const {date,billingAccountKey,sourceRecordKey,reportedCost,observedThrough}=pending;
   if (pending.provider!=='vercel' || pending.metricId!==vercelBilledMetric || pending.currency!=='USD' ||
       date!==vercelCostAnomalyDate(undefined,now) || !billingAccountKey || !sourceRecordKey || !reportedCost ||
       observedThrough>now.toISOString() || vercelCostAnomalyDate(undefined,new Date(observedThrough))!==date) return null;
   const days=vercelChargeDays(vercelAnomalyWindow(date));
-  const snapshot=await db.prepare(`WITH ${vercelAnomalySnapshotCtes('?1','?9','?10')} SELECT json_object('days',json(?9),'signature',json(s.signature)) AS proof,
-      c.label FROM vercel_snapshot s
+  const snapshot=await db.prepare(`WITH ${vercelAnomalySnapshotCtes('?1','?9','?10')} SELECT json_object('days',json(?9),'signature',json(s.signature),
+      'monitorProducts',${vercelProductPendingEligible}) AS proof,c.label FROM vercel_snapshot s
     CROSS JOIN cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
     WHERE (p.connection_id,p.pending_day,p.pending_generation,p.pending_token,p.pending_at,p.pending_billing_account_key,
       p.pending_source_record_key,p.pending_reported_cost)=(?1,?2,?3,?4,?5,?6,?7,?8) AND ${vercelAnomalyEligible}`)
     .bind(pending.connectionId,date,pending.generation,pending.token,observedThrough,billingAccountKey,sourceRecordKey,reportedCost,
       JSON.stringify(days),now.toISOString()).first<{proof:string;label:string}>();
   if (!snapshot) return null;
-  const unavailable={account:null,proof:snapshot.proof,previousComparableAmount:null};
-  const {signature:receipts}:{signature:VercelEvidenceReceipt[]}=JSON.parse(snapshot.proof);
+  const {signature:receipts,monitorProducts:enabled}:{signature:VercelEvidenceReceipt[];monitorProducts:number}=JSON.parse(snapshot.proof);
+  const unavailable={account:null,proof:snapshot.proof,previousComparableAmount:null,monitorProducts:Boolean(enabled),productProof:null,products:null};
   const evidence=await resolveVercelEvidenceReceipts(receipts,{id:pending.connectionId,label:snapshot.label},true);
   const candidate=evidence.rows.find(row=>row.date===date);
   if (evidence.state!=='ready' || evidence.billingAccountKey!==billingAccountKey || evidence.chargeKinds?.get(date)!=='usage' ||
-      candidate?.sourceRecordKey!==sourceRecordKey || candidate.observedAt!==observedThrough || candidate.amount!==reportedCost) return unavailable;
-  const series=await assessVercelCostEvidence(db,date,evidence);
-  if (series.assessment.kind==='unavailable') return unavailable;
+      candidate?.sourceRecordKey!==sourceRecordKey || candidate.observedAt!==observedThrough || candidate.amount!==reportedCost || candidate.amount.startsWith('-')) return unavailable;
+  const [series,product]=await Promise.all([
+    assessVercelCostEvidence(db,date,evidence),
+    enabled ? loadVercelScheduledProducts(db,pending.connectionId,billingAccountKey,date,now.toISOString(),evidence) : null
+  ]);
+  if (!enabled && series.assessment.kind==='unavailable') return unavailable;
   const previous=series.readings.find(row=>row.date===days.at(-2)!.date);
-  return {account:series.assessment,proof:snapshot.proof,previousComparableAmount:previous?.amount ?? null};
+  return {...unavailable,...product,account:series.assessment,previousComparableAmount:previous?.amount ?? null};
 }
 
-export async function loadVercelOpeningEvidence(db:D1Database,connectionId:string,date:string,now:Date) {
+async function loadOpeningReceipts(db:D1Database,connectionId:string,date:string,now:Date,products=false) {
   if (!vercelCostAnomalyDate(date,now)) return null;
   const days=vercelChargeDays(vercelAnomalyWindow(date));
   const row=await db.prepare(`WITH ${vercelAnomalySnapshotCtes('?1','?2','?3')}
     SELECT json_object('days',json(?2),'signature',json(s.signature)) AS proof,c.label
-    FROM vercel_snapshot s CROSS JOIN connections c WHERE c.id=?1 AND c.provider_id='vercel'`)
+    FROM vercel_snapshot s CROSS JOIN connections c WHERE c.id=?1 AND c.provider_id='vercel'
+      ${products ? `AND c.status<>'paused' AND ${vercelProductPendingEligible}` : ''}`)
     .bind(connectionId,JSON.stringify(days),now.toISOString()).first<{proof:string;label:string}>();
   if (!row) return null;
   const {signature}:{signature:VercelEvidenceReceipt[]}=JSON.parse(row.proof);
   const evidence=await resolveVercelEvidenceReceipts(signature,{id:connectionId,label:row.label},true);
+  return {proof:row.proof,evidence};
+}
+
+export async function loadVercelOpeningEvidence(db:D1Database,connectionId:string,date:string,now:Date) {
+  const snapshot=await loadOpeningReceipts(db,connectionId,date,now);
+  if (!snapshot) return null;
+  const {proof,evidence}=snapshot;
   const series=evidence.state==='ready' ? await assessVercelCostEvidence(db,date,evidence) : null;
-  return {proof:row.proof,series};
+  return {proof,series};
+}
+
+export async function loadVercelProductOpeningEvidence(db:D1Database,connectionId:string,payer:string,date:string,now:Date) {
+  const snapshot=await loadOpeningReceipts(db,connectionId,date,now,true);
+  if (!snapshot) return null;
+  const {proof,evidence}=snapshot;
+  if (evidence.state!=='ready' || evidence.billingAccountKey!==payer || evidence.chargeKinds?.get(date)!=='usage' ||
+      !evidence.rows.some(row=>row.date===date && !row.amount.startsWith('-'))) return null;
+  const [series,product]=await Promise.all([
+    assessVercelCostEvidence(db,date,evidence),
+    loadVercelScheduledProducts(db,connectionId,payer,date,now.toISOString(),evidence)
+  ]);
+  return product.products.days.length ? {proof,series,...product} : null;
 }

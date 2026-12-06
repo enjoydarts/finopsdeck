@@ -1,5 +1,5 @@
-import { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyThresholds } from '../../../../../packages/pricing/src/anomalies.ts';
-import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import type { DailyCostAnomalyThresholds } from '../../../../../packages/pricing/src/anomalies.ts';
+import { activeProductSnapshot, planProductIncidents } from './product-incident-plan.ts';
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { moonshotOrganizationConnection } from './cost-anomaly-notification-settings.ts';
@@ -7,7 +7,6 @@ import { type loadMoonshotProductIncidentEvidence, moonshotProductIncidentProofC
 
 export type MoonshotScheduledProducts = NonNullable<Awaited<ReturnType<typeof loadMoonshotProductIncidentEvidence>>>;
 type GuardBinding = readonly (string|number|null)[];
-const activeLimit = 32;
 
 // Both the bounded evidence read and the first statement of the write batch use the selected, current organization.
 export const moonshotProductPendingEligible = `EXISTS (
@@ -15,74 +14,12 @@ export const moonshotProductPendingEligible = `EXISTS (
   WHERE settings.id=1 AND settings.moonshot_product_connection_id=c.id
     AND payer.billing_account_key=p.pending_billing_account_key AND payer.currency=p.currency AND ${moonshotOrganizationConnection})`;
 
-interface ActiveProduct {
-  id:string;
-  product:string;
-  openedDay:string;
-  lastDay:string;
-  connection:string;
-  generation:number;
-  receipt:string;
-  threshold:string;
-  healthy:number;
-}
-
-// The same bounded, ordered snapshot supplies the plan and its compare-and-swap guard.
-const activeSnapshot = (payer:string,currency:string)=>`SELECT json_group_array(json(row)) AS snapshot FROM (
-  SELECT json_object('id',id,'product',moonshot_product_id,'openedDay',opened_day,'lastDay',moonshot_product_last_day,
-    'connection',moonshot_product_last_connection_id,'generation',moonshot_product_generation,
-    'receipt',moonshot_product_last_receipt_at,'threshold',recovery_threshold,'healthy',healthy_days) AS row
-  FROM cost_anomaly_incidents WHERE billing_account_key=${payer} AND currency=${currency} AND resolved_at IS NULL
-    AND moonshot_product_id IS NOT NULL ORDER BY moonshot_product_id LIMIT ${activeLimit+1})`;
-
-function atOrBelow(amount:string,threshold:string) {
-  const delta=subtractDecimal(amount,threshold);
-  return delta==='0' || delta.startsWith('-');
-}
-
-function planProducts(evidence:MoonshotScheduledProducts,pending:CostAnomalyPending,thresholds:DailyCostAnomalyThresholds,
-  active:ActiveProduct[]) {
-  const {date,currency,connectionId,generation}=pending;
-  const days=evidence.days.map(day=>({...day,amounts:new Map(day.products.map(row=>[row.id,row.amount]))}));
-  const candidate=days.find(day=>day.date===date);
-  if (!candidate || candidate.observedAt!==pending.observedThrough || active.length>activeLimit) return null;
-  const previousDay=new Date(Date.parse(date)-86_400_000).toISOString().slice(0,10);
-  const previous=days.find(day=>day.date===previousDay);
-  const existing=new Set(active.map(row=>row.product));
-  const changes:{id:string;healthy:number;anomalous:boolean}[]=[];
-  const openings:{id:string;product:string;label:string;assessment:DailyCostAnomaly;delta:string}[]=[];
-  const assessments=new Map<string,DailyCostAnomaly>();
-  for (const {id:product,label} of candidate.products) {
-    const samples=days.map(({date,amounts})=>({date,amount:amounts.get(product) ?? '0'}));
-    const assessment=evaluateDailyCostAnomaly({date,currency,...thresholds,samples});
-    assessments.set(product,assessment);
-    if (!existing.has(product) && assessment.kind!=='normal' && assessment.kind!=='unavailable' && assessment.delta!==null)
-      openings.push({id:crypto.randomUUID(),product,label,assessment,delta:assessment.delta});
-  }
-  for (const row of active) {
-    if (row.lastDay>=date) continue;
-    const healthy=atOrBelow(candidate.amounts.get(row.product) ?? '0',row.threshold);
-    const consecutive=row.connection===connectionId && row.generation===generation && previous?.date===row.lastDay &&
-      previous.observedAt>=row.receipt && atOrBelow(previous.amounts.get(row.product) ?? '0',row.threshold) &&
-      (row.healthy===1 || (row.lastDay>row.openedDay && previous.observedAt>row.receipt));
-    const assessment=assessments.get(row.product);
-    changes.push({id:row.id,healthy:healthy ? consecutive ? 2 : 1 : 0,
-      anomalous:!healthy && assessment!==undefined && assessment.kind!=='normal' && assessment.kind!=='unavailable'});
-  }
-  openings.sort((a,b)=>{
-    const delta=subtractDecimal(b.delta,a.delta);
-    return delta==='0' ? a.product.localeCompare(b.product) : delta.startsWith('-') ? -1 : 1;
-  });
-  const available=activeLimit-active.length+changes.filter(row=>row.healthy===2).length;
-  return {changes,openings:openings.slice(0,available)};
-}
-
 export async function moonshotProductIncidentWrites(db:D1Database,pending:CostAnomalyPending,evidence:MoonshotScheduledProducts|null,productProof:string|null,
   thresholds:DailyCostAnomalyThresholds,guardedPending:string,binding:GuardBinding,expectedAccount:{incidentId:string|null;healthyDays:number|null}) {
   const {connectionId,billingAccountKey,currency,date,generation,observedThrough}=pending;
   if (!billingAccountKey) return null;
-  const active=evidence ? await db.prepare(activeSnapshot('?1','?2')).bind(billingAccountKey,currency).first<{snapshot:string}>() : null;
-  const plan=evidence && active ? planProducts(evidence,pending,thresholds,JSON.parse(active.snapshot)) : null;
+  const active=evidence ? await db.prepare(activeProductSnapshot('moonshot','?1','?2')).bind(billingAccountKey,currency).first<{snapshot:string}>() : null;
+  const plan=evidence && active ? planProductIncidents(evidence,pending,thresholds,JSON.parse(active.snapshot)) : null;
 
   const token=crypto.randomUUID();
   const ctes=moonshotProductIncidentProofCtes('?1','?9','?3','?4','?15');
@@ -90,7 +27,7 @@ export async function moonshotProductIncidentWrites(db:D1Database,pending:CostAn
   const claim=db.prepare(`${guardedPending}, ${ctes}
     UPDATE cost_anomaly_progress SET pending_token=?17
     WHERE connection_id=?1 AND metric_id=?2 AND currency=?3 AND ?4=date('now','-23 hours') AND EXISTS (SELECT 1 FROM pending)
-      AND (?16 IS NULL OR (${activeSnapshot('?9','?3')})=?16)
+      AND (?16 IS NULL OR (${activeProductSnapshot('moonshot','?9','?3')})=?16)
       AND (SELECT json_array(id,healthy_days) FROM cost_anomaly_incidents
         WHERE billing_account_key=?9 AND currency=?3 AND metric_id=?2 AND resolved_at IS NULL) IS ?18
       AND ${current}`).bind(...binding,productProof,active?.snapshot ?? null,token,
@@ -124,5 +61,5 @@ export async function moonshotProductIncidentWrites(db:D1Database,pending:CostAn
           AND account.currency=i.currency AND account.metric_id='${moonshotDailyCharge}' AND account.opened_day=i.opened_day
           AND account.resolved_at IS NULL)`).bind(plan.openings[0]!.id));
   }
-  return {claim,token,writes};
+  return {claims:[claim],token,writes};
 }

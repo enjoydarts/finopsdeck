@@ -38,7 +38,19 @@ function fixture(provider = 'openai') {
       all: async () => ({ results: statement.all(...args) })
     };
   }
-  const env = { DB: { prepare } as unknown as D1Database, DATA_ENCRYPTION_KEY_V1: createToken() };
+  const batch=async (statements:ReadonlyArray<ReturnType<typeof prepare>>)=>{
+    sqlite.exec('BEGIN');
+    try {
+      const results=[];
+      for (const statement of statements) results.push(await statement.run());
+      sqlite.exec('COMMIT');
+      return results;
+    } catch (error) {
+      sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const env = { DB: { prepare,batch } as unknown as D1Database, DATA_ENCRYPTION_KEY_V1: createToken() };
   const open = (id: string) => sqlite.prepare(`
     INSERT INTO alerts (id, connection_id, kind, created_at) VALUES (?, 'c', 'connection_failed', '2026-11-29T10:00:00Z')
     ON CONFLICT DO NOTHING
@@ -690,6 +702,105 @@ test('Moonshot anomaly delivery labels the Shanghai reporting day on Slack and D
   assert.equal(messages.length,2);
   for (const message of messages) {
     assert.ok(message.includes(`${formatCalendarDate('ja',day)} (Asia/Shanghai)`));
+  }
+});
+
+test('Vercel product notices recheck the usage partition, consent and the delivery lease',async()=>{
+  const now='2026-12-09T13:00:00.000Z';
+  const opened='2026-12-09T12:00:00.000Z';
+  const date='2026-12-08';
+  const resource='team/team_product_notice';
+  const payer=await accountKey('vercel',resource);
+  const metric='vercel.daily_billed_cost';
+  const source='https://vercel.com/docs/rest-api/billing/list-focus-billing-charges';
+  for (const scenario of ['valid','corrected','missing','missing-baseline','late-correction','expired-lease','off','long-sku']) {
+    const {env,sqlite}=fixture('vercel');
+    using close={[Symbol.dispose]:()=>sqlite.close()};
+    sqlite.limits.exprDepth=100;
+    const channel=scenario==='long-sku' ? 'discord' : 'slack';
+    await saveNotificationChannel(env,channel,'',channel==='discord' ? discord : slack,true);
+    sqlite.exec("UPDATE cost_anomaly_notification_settings SET enabled=1,vercel_connection_id='c',vercel_product_connection_id='c'");
+    const sku=scenario==='long-sku' ? '製'.repeat(256) : 'edge/compute';
+    const product='sku/'+encodeURIComponent(sku);
+    const label='Edge compute';
+    const days=Array.from({length:8},(_,index)=>'2026-12-0'+(index+1));
+    const receipt=sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+      source_ref,focus_input_version,billing_account_key,billing_currency,charge_period_start,charge_period_end,
+      reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('c',?,'vercel/2','native_focus',?,'1.3',?,'USD',?,?,?,'10',?,'daily','account','complete',?)`);
+    const provenance=sqlite.prepare("INSERT INTO vercel_daily_charge_provenance VALUES ('c',?,?,?,'10','usage')");
+    const detail=sqlite.prepare(`INSERT INTO vercel_daily_cost_breakdowns
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products) VALUES ('c',?,?,?,'10',?)`);
+    const group=(amount:string)=>JSON.stringify([
+      {id:sku,label,amount},{id:'other',label:'Other',amount:amount==='6' ? '4' : '3'}
+    ]);
+    for (const day of days) {
+      const {periodStart,periodEnd}=pacificDay(day);
+      const key=JSON.stringify([metric,resource,'USD',periodStart,periodEnd]);
+      receipt.run(key,source,payer,periodStart,periodEnd,day,metric,periodEnd);
+      provenance.run(key,periodEnd,payer);
+      if ((scenario==='missing' && day===date) || (scenario==='missing-baseline' && day===days[0])) continue;
+      detail.run(key,periodEnd,payer,day===date ? group(scenario==='corrected' ? '7' : '6')
+        : JSON.stringify([{id:'other',label:'Other',amount:'10'}]));
+    }
+    const assessment=evaluateDailyCostAnomaly({date,currency:'USD',minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5_000,
+      samples:days.map(day=>({date:day,amount:day===date ? '6' : '0'}))});
+    assert.equal(assessment.kind,'new_spend');
+    sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+      opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key,vercel_product_id,vercel_product_label,
+      vercel_product_last_day,vercel_product_last_receipt_at,vercel_product_last_connection_id,vercel_product_generation)
+      VALUES ('sku-notice','c',?,'USD',?,?,?,'0',?,?,?,?,?,?,'c',0)`)
+      .run(metric+'/'+payer+'/'+product,date,opened,JSON.stringify(assessment),date,payer,product,label,date,opened);
+    assert.equal(sqlite.prepare('SELECT count(*) AS n FROM notification_outbox').get()?.n,0);
+    sqlite.prepare(`INSERT INTO notification_outbox(channel,anomaly_incident_id,locale,time_zone,due_at)
+      VALUES (?,'sku-notice','ja','UTC',?)`).run(channel,Date.parse(opened));
+    if (scenario==='off') sqlite.exec("UPDATE cost_anomaly_notification_settings SET vercel_product_connection_id=NULL");
+    let clock=Date.parse(now);
+    if (scenario==='late-correction' || scenario==='expired-lease') {
+      const prepare=env.DB.prepare.bind(env.DB);
+      let changed=false;
+      env.DB.prepare=sql=>{
+        if (!changed && sql.includes('AS evidenceCurrent') && sql.includes('vercel_product_id')) {
+          changed=true;
+          if (scenario==='expired-lease') clock+=10*60_000;
+          else sqlite.prepare('UPDATE vercel_daily_cost_breakdowns SET products=? WHERE observed_at=?')
+            .run(group('7'),pacificDay(date).periodEnd);
+        }
+        return prepare(sql);
+      };
+    }
+    const messages:string[]=[];
+    await drainNotificationOutbox(env,1,async (_url,init)=>{
+      const payload=JSON.parse(String(init?.body));
+      messages.push(payload.text ?? payload.content);
+      return new Response(null,{status:204});
+    },()=>clock);
+    if (scenario==='valid' || scenario==='long-sku') {
+      assert.equal(messages.length,1,scenario);
+      assert.match(messages[0]!,/Edge compute/);
+      assert.match(messages[0]!,/America\/Los_Angeles/);
+      assert.match(messages[0]!,/incident=sku-notice/);
+      assert.ok(!messages[0]!.includes(payer));
+      if (scenario==='valid') assert.ok(messages[0]!.includes('vercelProduct=sku%2Fedge%252Fcompute'));
+      else assert.ok(messages[0]!.length<=2_000);
+    } else {
+      assert.deepEqual(messages,[],scenario);
+    }
+    if (scenario==='corrected' || scenario==='off') {
+      assert.equal(sqlite.prepare('SELECT count(*) AS n FROM notification_outbox').get()?.n,0);
+    }
+    if (scenario==='missing-baseline') {
+      const pending=sqlite.prepare('SELECT state,due_at AS due FROM notification_outbox').get();
+      assert.equal(pending?.state,'pending');
+      const {periodStart,periodEnd}=pacificDay(days[0]!);
+      const key=JSON.stringify([metric,resource,'USD',periodStart,periodEnd]);
+      detail.run(key,periodEnd,payer,JSON.stringify([{id:'other',label:'Other',amount:'10'}]));
+      await drainNotificationOutbox(env,1,async (_url,init)=>{
+        messages.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:204});
+      },()=>Number(pending!.due)+1);
+      assert.equal(messages.length,1,'restored historical proof makes the opening deliverable');
+    }
   }
 });
 

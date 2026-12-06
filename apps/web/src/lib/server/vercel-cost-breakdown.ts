@@ -22,7 +22,7 @@ const encoder = new TextEncoder();
 const comparisonDays = 64;
 const readBytes = 512 * 1024;
 const readGroups = 2500;
-const peerLimit = 256;
+export const vercelBreakdownPeerLimit = 256;
 const validAmount = (s:unknown):s is string => typeof s==='string' && s.length<=128 && s!=='-0' &&
   /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(s);
 const sourceKey = (resource:string,start:string,end:string) => JSON.stringify([vercelBilledMetric,resource,'USD',start,end]);
@@ -65,11 +65,11 @@ function productUsageRows(input:unknown, products:Group[]|null):VercelProductUsa
   return rows.sort((a,b)=>a.id<b.id ? -1 : a.id>b.id ? 1 : 0);
 }
 
-const authoritativeRecord = `m.mapping_version='vercel/2' AND m.source_revision IS NULL AND m.source_type='native_focus'
-  AND m.source_ref='${vercelChargeDocs}' AND m.focus_input_version='1.3' AND m.metric_id='${vercelBilledMetric}'
-  AND m.scope='account' AND m.grain='daily' AND m.completeness='complete' AND m.resource_id IS NULL
-  AND m.billing_currency='USD' AND m.billed_cost IS NOT NULL AND m.billing_account_key IS NOT NULL
-  AND m.reported_cost IS NULL AND m.manual_cost IS NULL AND m.estimated_cost IS NULL`;
+const authoritativeRecord = `(m.mapping_version,m.source_type,m.source_ref,m.focus_input_version,m.metric_id,
+    m.scope,m.grain,m.completeness,m.billing_currency)=
+    ('vercel/2','native_focus','${vercelChargeDocs}','1.3','${vercelBilledMetric}','account','daily','complete','USD')
+  AND coalesce(m.source_revision,m.resource_id,m.reported_cost,m.manual_cost,m.estimated_cost) IS NULL
+  AND m.billed_cost IS NOT NULL AND m.billing_account_key IS NOT NULL`;
 
 export function vercelDailyCostRecordWrites(db:D1Database, job:CollectionJob, page:CollectionPage, records:readonly CostRecord[]) {
   const writes=costRecordWrites(db,job,records);
@@ -133,12 +133,103 @@ interface StoredDay {
 
 type ReadMode = 'product_days'|'breakdown'|'breakdown_with_usage';
 
+function storedDaysMatchCtes(mode:ReadMode,input:string,connection:string,payer:string,through:string) {
+  const productDays=mode==='product_days';
+  const teamColumn=(projection:string)=>productDays ? '' : ', '+projection;
+  const usageColumn=(projection:string)=>mode==='breakdown_with_usage' ? ', '+projection : '';
+  const usageProvenance=(record:'m'|'peer')=>`EXISTS (SELECT 1 FROM vercel_daily_charge_provenance v
+    WHERE (v.connection_id,v.source_record_key,v.observed_at,v.billing_account_key,v.billed_cost,v.charge_kind)=
+      (${record}.connection_id,${record}.source_record_key,${record}.observed_at,${record}.billing_account_key,${record}.billed_cost,'usage'))`;
+  const peerRecord=authoritativeRecord.replaceAll('m.','peer.');
+  const peerGuard=productDays ? `(peer.mapping_version,peer.metric_id,peer.scope,peer.grain,peer.source_type,peer.source_ref,peer.billing_currency)=
+    ('vercel/2','${vercelBilledMetric}','account','daily','native_focus','${vercelChargeDocs}','USD')` : `peer.reported_date=substr(q.start,1,10) AND ${peerRecord}`;
+  // Labels may differ between credentials. Compare the financial groups using complete stable IDs and exact amounts.
+  const peerAgrees=(field:Dimension) => `CASE WHEN peer.billed_cost<>q.amount OR other.${field} IS NULL OR local.${field} IS NULL
+      ${field==='teams' ? 'OR other.team_unallocated IS NOT local.unallocated' : ''} THEN 0
+    WHEN other.${field}=local.${field} THEN 1
+    WHEN json_valid(other.${field}) AND json_valid(local.${field}) THEN
+      json_array_length(other.${field})=json_array_length(local.${field}) AND NOT EXISTS (
+        SELECT value->>'id',value->>'amount' FROM json_each(local.${field}) WHERE type='object'
+        EXCEPT SELECT value->>'id',value->>'amount' FROM json_each(other.${field}) WHERE type='object')
+    ELSE 0 END`;
+  // Every tied or newer verified payer receipt can contradict charge kind. Only the
+  // newest set determines financial agreement; a malformed tied receipt must veto it too.
+  const productAgreement=productDays ? `(${peerAgrees('products')} AND newest.all_usage
+    AND peer.reported_date=substr(q.start,1,10) AND ${peerRecord}) IS TRUE` : peerAgrees('products');
+  return `requested AS (
+      SELECT CAST(key AS INTEGER) AS position,value->>0 AS source_key,value->>1 AS observed_at,value->>2 AS start,
+        value->>3 AS end,value->>4 AS amount FROM json_each(${input})
+    ), local AS MATERIALIZED (
+      SELECT q.position,p.products${teamColumn('p.teams,p.team_unallocated AS unallocated')}${usageColumn('p.product_usage')} FROM requested q
+      CROSS JOIN connections c ON c.id=${connection} AND c.provider_id='vercel'
+      CROSS JOIN cost_records m ON (m.connection_id,m.source_record_key,m.observed_at,m.billing_account_key,m.charge_period_start,
+        m.charge_period_end,m.reported_date,m.billed_cost)=(c.id,q.source_key,q.observed_at,${payer},q.start,q.end,substr(q.start,1,10),q.amount) AND ${authoritativeRecord} AND ${activeVercelTeamLedgerDay(through)}
+      JOIN vercel_daily_cost_breakdowns p ON p.connection_id=m.connection_id AND p.source_record_key=m.source_record_key
+        AND p.observed_at=m.observed_at AND p.billing_account_key=m.billing_account_key AND p.billed_cost=m.billed_cost
+      ${productDays ? `WHERE ${usageProvenance('m')}` : ''}
+    ), peers AS MATERIALIZED (
+      SELECT q.position,peer.rowid AS receipt,peer.observed_at
+        ${productDays ? `, peer.source_revision IS NULL AND ${usageProvenance('peer')} AS classified_usage` : ''}
+      FROM requested q
+      CROSS JOIN cost_records peer INDEXED BY vercel_comparison_payer_day
+      JOIN connections owner ON owner.id=peer.connection_id AND owner.provider_id='vercel'
+      WHERE peer.connection_id<>${connection} AND peer.billing_account_key=${payer} AND peer.charge_period_start=q.start
+        AND peer.charge_period_end=q.end AND peer.source_record_key=q.source_key
+        AND peer.observed_at BETWEEN q.observed_at AND ${through} AND peer.observed_at=strftime('%Y-%m-%dT%H:%M:%fZ',peer.observed_at,'+0 days')
+        AND ${peerGuard} LIMIT ${vercelBreakdownPeerLimit+1}
+    ), newest AS (SELECT position,max(observed_at) AS observed_at${productDays ? ',min(classified_usage) AS all_usage' : ''} FROM peers GROUP BY position),
+    peer_checks AS MATERIALIZED (
+      SELECT q.position,min(${productAgreement}) AS product_ok${teamColumn(`min(${peerAgrees('teams')}) AS team_ok`)}
+        ${usageColumn('min(CASE WHEN other.product_usage=local.product_usage THEN 1 ELSE 0 END) AS usage_ok')}
+      FROM peers i JOIN newest USING(position,observed_at) JOIN requested q USING(position) JOIN local USING(position)
+      JOIN cost_records peer ON peer.rowid=i.receipt
+      LEFT JOIN vercel_daily_cost_breakdowns other ON other.connection_id=peer.connection_id AND other.source_record_key=peer.source_record_key
+        AND other.observed_at=peer.observed_at AND other.billed_cost=peer.billed_cost AND other.billing_account_key=peer.billing_account_key
+      WHERE (SELECT count(*) FROM peers)<=${vercelBreakdownPeerLimit} GROUP BY q.position
+    ), matched AS MATERIALIZED (
+      SELECT position,CASE WHEN coalesce(product_ok,1) THEN products END AS products
+        ${teamColumn('CASE WHEN coalesce(team_ok,1) THEN teams END AS teams,unallocated')}
+        ${usageColumn('product_usage IS NOT NULL AS usage_assessed, CASE WHEN coalesce(product_ok,1) AND coalesce(usage_ok,1) THEN product_usage END AS product_usage')}
+      FROM local LEFT JOIN peer_checks USING(position)
+    )`;
+}
+
+// Both reads rely on the same exact local receipt, classification and corroborating peers.
+export function vercelProductBreakdownMatchCtes(input:string,connection:string,payer:string,through:string) {
+  return storedDaysMatchCtes('product_days',input,connection,payer,through);
+}
+
+function storedDaysQuery(mode:ReadMode) {
+  const productDays=mode==='product_days';
+  const includeProductUsage=mode==='breakdown_with_usage';
+  const readState=(field:Dimension|'product_usage') => `CASE
+    ${productDays ? '' : `WHEN count(${field})<>?4 OR min(json_valid(${field}))<>1 THEN 'missing'`}
+    WHEN sum(length(CAST(${field} AS BLOB)))>${readBytes} OR sum(CASE WHEN json_valid(${field}) THEN json_array_length(${field}) END)>${readGroups}
+      THEN 'limited' ELSE 'ready' END`;
+  const teamColumn=(projection:string)=>productDays ? '' : ', '+projection;
+  const usageColumn=(projection:string)=>includeProductUsage ? ', '+projection : '';
+  return `WITH ${storedDaysMatchCtes(mode,'?1','?2','?3','?5')}, size AS (
+      SELECT ${readState('products')} AS product_state${teamColumn(`${readState('teams')} AS team_state`)},
+        (SELECT count(*) FROM peers)>${vercelBreakdownPeerLimit} AS peer_overflow
+        ${usageColumn(`${readState('product_usage')} AS usage_state,max(usage_assessed) AS assessed`)}
+      FROM matched
+    )
+    SELECT coalesce(position,-1) AS position,CASE WHEN product_state='ready' THEN products END AS products,
+      product_state='limited' OR peer_overflow AS productsLimited
+      ${teamColumn(`CASE WHEN team_state='ready' THEN teams END AS teams,CASE WHEN team_state='ready' THEN unallocated END AS unallocated,
+        team_state='limited' OR peer_overflow AS teamsLimited`)}
+      ${usageColumn(`CASE WHEN product_state='ready' AND usage_state='ready' THEN product_usage END AS productUsage,
+        usage_state='limited' OR ((peer_overflow OR product_state='limited') AND assessed) AS productUsageLimited`)}
+    FROM size LEFT JOIN matched ON NOT peer_overflow
+    WHERE position IS NOT NULL OR peer_overflow
+    ORDER BY position`
+}
+
 async function readStoredDays(db:D1Database,connectionId:string,billingAccountKey:string|undefined,
   requested:readonly DailyCostReading[],observedThrough:string,mode:ReadMode) {
   if (!Number.isFinite(Date.parse(observedThrough)) || new Date(observedThrough).toISOString()!==observedThrough ||
       !requested.length || requested.length>comparisonDays || !billingAccountKey || !/^[a-f0-9]{64}$/.test(billingAccountKey)) return null;
   const productDays=mode==='product_days';
-  const includeProductUsage=mode==='breakdown_with_usage';
   const dates=new Set<string>();
   const duplicates=new Set<string>();
   for (const {date} of requested) {
@@ -163,95 +254,23 @@ async function readStoredDays(db:D1Database,connectionId:string,billingAccountKe
     } catch { /* A malformed key or Pacific date cannot establish a partition. */ }
   }
   if (!rows.length || (!productDays && rows.length!==requested.length)) return null;
-  const readState=(field:Dimension|'product_usage') => `CASE
-    ${productDays ? '' : `WHEN count(${field})<>?4 OR min(json_valid(${field}))<>1 THEN 'missing'`}
-    WHEN sum(length(CAST(${field} AS BLOB)))>${readBytes} OR sum(CASE WHEN json_valid(${field}) THEN json_array_length(${field}) END)>${readGroups}
-      THEN 'limited' ELSE 'ready' END`;
-  const teamColumn=(projection:string)=>productDays ? '' : ', '+projection;
-  const usageColumn=(projection:string)=>includeProductUsage ? ', '+projection : '';
-  const usageProvenance=(record:'m'|'peer')=>`EXISTS (SELECT 1 FROM vercel_daily_charge_provenance v
-    WHERE v.connection_id=${record}.connection_id AND v.source_record_key=${record}.source_record_key
-      AND v.observed_at=${record}.observed_at AND v.billing_account_key=${record}.billing_account_key
-      AND v.billed_cost=${record}.billed_cost AND v.charge_kind='usage')`;
-  const peerRecord=authoritativeRecord.replaceAll('m.','peer.');
-  const peerGuard=productDays ? `peer.mapping_version='vercel/2' AND peer.metric_id='${vercelBilledMetric}'
-    AND peer.scope='account' AND peer.grain='daily' AND peer.source_type='native_focus' AND peer.source_ref='${vercelChargeDocs}'
-    AND peer.billing_currency='USD'` : `peer.reported_date=substr(q.start,1,10) AND ${peerRecord}`;
-  // Labels may differ between credentials. Compare the financial groups using complete stable IDs and exact amounts.
-  const peerAgrees=(field:Dimension) => `CASE WHEN peer.billed_cost<>q.amount OR other.${field} IS NULL OR local.${field} IS NULL
-      ${field==='teams' ? 'OR other.team_unallocated IS NOT local.unallocated' : ''} THEN 0
-    WHEN other.${field}=local.${field} THEN 1
-    WHEN json_valid(other.${field}) AND json_valid(local.${field}) THEN
-      json_array_length(other.${field})=json_array_length(local.${field}) AND NOT EXISTS (
-        SELECT value->>'id',value->>'amount' FROM json_each(local.${field}) WHERE type='object'
-        EXCEPT SELECT value->>'id',value->>'amount' FROM json_each(other.${field}) WHERE type='object')
-    ELSE 0 END`;
-  // Every tied or newer verified payer receipt can contradict charge kind. Only the
-  // newest set determines financial agreement; a malformed tied receipt must veto it too.
-  const productAgreement=productDays ? `(${peerAgrees('products')} AND newest.all_usage
-    AND peer.reported_date=substr(q.start,1,10) AND ${peerRecord}) IS TRUE` : peerAgrees('products');
-  const {results}=await db.prepare(`WITH requested AS (
-      SELECT CAST(key AS INTEGER) AS position,value->>0 AS source_key,value->>1 AS observed_at,value->>2 AS start,
-        value->>3 AS end,value->>4 AS amount FROM json_each(?1)
-    ), local AS MATERIALIZED (
-      SELECT q.position,p.products${teamColumn('p.teams,p.team_unallocated AS unallocated')}${usageColumn('p.product_usage')} FROM requested q
-      CROSS JOIN connections c ON c.id=?2 AND c.provider_id='vercel'
-      CROSS JOIN cost_records m ON m.connection_id=c.id AND m.source_record_key=q.source_key AND m.observed_at=q.observed_at
-        AND m.billing_account_key=?3 AND m.charge_period_start=q.start AND m.charge_period_end=q.end AND m.reported_date=substr(q.start,1,10)
-        AND m.billed_cost=q.amount AND ${authoritativeRecord} AND ${activeVercelTeamLedgerDay('?5')}
-      JOIN vercel_daily_cost_breakdowns p ON p.connection_id=m.connection_id AND p.source_record_key=m.source_record_key
-        AND p.observed_at=m.observed_at AND p.billing_account_key=m.billing_account_key AND p.billed_cost=m.billed_cost
-      ${productDays ? `WHERE ${usageProvenance('m')}` : ''}
-    ), peers AS MATERIALIZED (
-      SELECT q.position,peer.rowid AS receipt,peer.observed_at
-        ${productDays ? `, peer.source_revision IS NULL AND ${usageProvenance('peer')} AS classified_usage` : ''}
-      FROM requested q
-      CROSS JOIN cost_records peer INDEXED BY vercel_comparison_payer_day
-      JOIN connections owner ON owner.id=peer.connection_id AND owner.provider_id='vercel'
-      WHERE peer.connection_id<>?2 AND peer.billing_account_key=?3 AND peer.charge_period_start=q.start
-        AND peer.charge_period_end=q.end AND peer.source_record_key=q.source_key
-        AND peer.observed_at BETWEEN q.observed_at AND ?5 AND peer.observed_at=strftime('%Y-%m-%dT%H:%M:%fZ',peer.observed_at,'+0 days')
-        AND ${peerGuard} LIMIT ${peerLimit+1}
-    ), newest AS (SELECT position,max(observed_at) AS observed_at${productDays ? ',min(classified_usage) AS all_usage' : ''} FROM peers GROUP BY position),
-    peer_checks AS MATERIALIZED (
-      SELECT q.position,min(${productAgreement}) AS product_ok${teamColumn(`min(${peerAgrees('teams')}) AS team_ok`)}
-        ${usageColumn('min(CASE WHEN other.product_usage=local.product_usage THEN 1 ELSE 0 END) AS usage_ok')}
-      FROM peers i JOIN newest USING(position,observed_at) JOIN requested q USING(position) JOIN local USING(position)
-      JOIN cost_records peer ON peer.rowid=i.receipt
-      LEFT JOIN vercel_daily_cost_breakdowns other ON other.connection_id=peer.connection_id AND other.source_record_key=peer.source_record_key
-        AND other.observed_at=peer.observed_at AND other.billed_cost=peer.billed_cost AND other.billing_account_key=peer.billing_account_key
-      WHERE (SELECT count(*) FROM peers)<=${peerLimit} GROUP BY q.position
-    ), matched AS MATERIALIZED (
-      SELECT position,CASE WHEN coalesce(product_ok,1) THEN products END AS products
-        ${teamColumn('CASE WHEN coalesce(team_ok,1) THEN teams END AS teams,unallocated')}
-        ${usageColumn('product_usage IS NOT NULL AS usage_assessed, CASE WHEN coalesce(product_ok,1) AND coalesce(usage_ok,1) THEN product_usage END AS product_usage')}
-      FROM local LEFT JOIN peer_checks USING(position)
-    ), size AS (
-      SELECT ${readState('products')} AS product_state${teamColumn(`${readState('teams')} AS team_state`)},
-        (SELECT count(*) FROM peers)>${peerLimit} AS peer_overflow
-        ${usageColumn(`${readState('product_usage')} AS usage_state,max(usage_assessed) AS assessed`)}
-      FROM matched
-    )
-    SELECT coalesce(position,-1) AS position,CASE WHEN product_state='ready' THEN products END AS products,
-      product_state='limited' OR peer_overflow AS productsLimited
-      ${teamColumn(`CASE WHEN team_state='ready' THEN teams END AS teams,CASE WHEN team_state='ready' THEN unallocated END AS unallocated,
-        team_state='limited' OR peer_overflow AS teamsLimited`)}
-      ${usageColumn(`CASE WHEN product_state='ready' AND usage_state='ready' THEN product_usage END AS productUsage,
-        usage_state='limited' OR ((peer_overflow OR product_state='limited') AND assessed) AS productUsageLimited`)}
-    FROM size LEFT JOIN matched ON NOT peer_overflow
-    WHERE position IS NOT NULL OR peer_overflow
-    ORDER BY position`)
+  const query=storedDaysQuery(mode);
+  const {results}=await db.prepare(query)
     .bind(JSON.stringify(rows.map(r=>[r.sourceRecordKey,r.observedAt,r.chargeStart,r.chargeEnd,r.amount])),connectionId,billingAccountKey,rows.length,observedThrough)
     .all<StoredDay>();
   return {results,rows,resource};
 }
 
-function readDayGroups(day:StoredDay,dimension:Dimension,amount:string,resource:string) {
-  const json=day[dimension];
-  if (json===null) return null;
-  let input:unknown;
-  try { input=JSON.parse(json); } catch { return null; }
-  return groups(dimension,input,dimension==='teams' ? day.unallocated : '0',amount,resource);
+function readStoredGroups(dimension:Dimension,raw:string|null,unallocated:string|null,amount:string,resource:string) {
+  if (raw===null) return null;
+  let value:unknown;
+  try { value=JSON.parse(raw); } catch { return null; }
+  return groups(dimension,value,dimension==='teams' ? unallocated : '0',amount,resource);
+}
+
+export function readVercelUsageProductPartition(raw:string|null,amount:string):Group[]|null {
+  const products=readStoredGroups('products',raw,null,amount,'');
+  return products?.every(product=>!product.amount.startsWith('-')) ? products : null;
 }
 
 export async function loadVercelProductBreakdownDays(db:D1Database,connectionId:string,billingAccountKey:string|undefined,
@@ -264,8 +283,8 @@ export async function loadVercelProductBreakdownDays(db:D1Database,connectionId:
   const days=[];
   for (const day of stored.results) {
     const row=stored.rows[day.position]!;
-    const products=readDayGroups(day,'products',row.amount,stored.resource);
-    if (products && products.every(p=>!p.amount.startsWith('-'))) days.push({date:row.date,products});
+    const products=readVercelUsageProductPartition(day.products,row.amount);
+    if (products) days.push({date:row.date,products});
   }
   return days.length ? {state:'ready',days} : {state:'unavailable'};
 }
@@ -282,7 +301,7 @@ export async function loadVercelCostBreakdown(db:D1Database,connectionId:string,
   function readDimension(dimension:Dimension) {
     const days:Group[][]=[];
     for (const [i,day] of results.entries()) {
-      const parsed=readDayGroups(day,dimension,rows[i]!.amount,resource);
+      const parsed=readStoredGroups(dimension,day[dimension],day.unallocated,rows[i]!.amount,resource);
       if (!parsed) return null;
       days.push(parsed);
     }

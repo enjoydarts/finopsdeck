@@ -101,7 +101,7 @@
     new URLSearchParams([['githubAnomaly','1'],...githubScopeParams]) + '#github-cost-anomaly-title');
   let vercelScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
-    for (const field of ['vercelAnomaly','vercelConnection','vercelDate']) params.delete(field);
+    for (const field of ['vercelAnomaly','vercelConnection','vercelDate','vercelProduct']) params.delete(field);
     return [...params];
   });
   let vercelAnomalyHref = $derived(data.vercelPanel ? '#vercel-cost-anomaly-title' : '/costs?' +

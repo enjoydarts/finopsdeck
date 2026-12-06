@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
-import { isGitHubProductFocusId, isMoonshotProductId } from '$lib/cost-anomaly-links';
+import { isGitHubProductFocusId, isMoonshotProductId, isVercelProductId } from '$lib/cost-anomaly-links';
 import type { Actions, PageServerLoad } from './$types';
 import { loadMeasurements } from '$lib/server/measurements';
 import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
@@ -191,10 +191,13 @@ async function loadVercelPanel(db: D1Database, params: URLSearchParams, now: Dat
   const dateValues = params.getAll('vercelDate');
   const date = dateValues.length <= 1 ? vercelCostAnomalyDate(dateValues[0],now) : null;
   const latestDate = vercelCostAnomalyDate(undefined,now)!;
-  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const products = params.getAll('vercelProduct');
+  const focusedProduct = products.length===1 && isVercelProductId(products[0]!) ? products[0] : undefined;
+  const invalid = intent.length !== 1 || invalidConnection || (products.length>0 && !focusedProduct) ? 'scope' as const
+    : date === null ? 'date' as const : null;
   const [accounts,report] = await Promise.all([
     connections(),
-    !invalid && date !== null ? loadVercelCostAnomalies(db,now,{connectionId:selected,date}) : null
+    !invalid && date !== null ? loadVercelCostAnomalies(db,now,{connectionId:selected,date,focusedProduct}) : null
   ]);
   const choices = accounts.map(({id,label}) => ({id,label}));
   const account = accounts.find(({id}) => id === report?.connection?.id);

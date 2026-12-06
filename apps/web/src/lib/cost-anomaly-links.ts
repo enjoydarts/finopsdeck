@@ -17,10 +17,16 @@ export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: str
   return '/costs?' + query + '#moonshot-cost-anomaly-title';
 }
 
-export function vercelAnomalyEvidenceHref(connectionId:string,openedDay:string):string {
-  return '/costs?' + new URLSearchParams({
+export function isVercelProductId(value:string):boolean {
+  return value.length<=2308 && /^sku\/(?:[A-Za-z0-9_!~*'().-]|%[A-F0-9]{2})+$/.test(value);
+}
+
+export function vercelAnomalyEvidenceHref(connectionId:string,openedDay:string,productId?:string):string {
+  const query = new URLSearchParams({
     vercelAnomaly:'1',vercelConnection:connectionId,vercelDate:openedDay
-  }) + '#vercel-cost-anomaly-title';
+  });
+  if (productId && isVercelProductId(productId)) query.set('vercelProduct',productId);
+  return '/costs?' + query + '#vercel-cost-anomaly-title';
 }
 
 export function aimlapiAnomalyEvidenceHref(connectionId:string,openedDay:string,incidentId?:string):string {

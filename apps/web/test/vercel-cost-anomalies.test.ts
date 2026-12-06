@@ -141,6 +141,9 @@ test('product anomaly review ranks five findings by exact USD increase and repor
   assert.equal(anomalous,7);
   assert.deepEqual(findings.map(({id,assessment})=>[id,assessment.delta]),
     [['sku/sku-7','7'],['sku/sku-6','6'],['sku/sku-5','5'],['sku/sku-4','4'],['sku/sku-3','3']]);
+  const focused=await loadVercelCostAnomalies(f.db,now,{connectionId:'one',date,focusedProduct:'sku/sku-1'});
+  assert.deepEqual(focused.series[0]!.products.findings.map(({id})=>id),
+    ['sku/sku-1','sku/sku-7','sku/sku-6','sku/sku-5','sku/sku-4']);
 });
 
 test('a billed fee cannot create a product usage anomaly and the historical coverage remains visible',async()=>{
@@ -383,4 +386,116 @@ test('scheduled proof uses the manual 23-hour spring day, and rechecks local, sa
   assert.equal(await assess(),null); // No current pending marker.
   for (const index of ['vercel_comparison_payer_day','vercel_comparison_connection_day','vercel_comparison_marker_scopes',
       'vercel_billing_day_marker_payer']) assert.ok(f.plans.some(detail=>detail.includes(index)),index);
+});
+
+test('scheduled SKU evidence requires consent and detects later local, peer and missing-partition changes',async()=>{
+  using f=fixture();
+  const clock=new Date('2026-03-09T08:00:00Z');
+  const {periodStart,periodEnd}=pacificDay(date);
+  const payer=await accountKey('vercel',team);
+  const key=JSON.stringify([vercelBilledMetric,team,'USD',periodStart,periodEnd]);
+  const pending:CostAnomalyPending={provider:'vercel',metricId:vercelBilledMetric,connectionId:'one',currency:'USD',
+    token:'pending',generation:0,date,observedThrough:periodEnd,billingAccountKey:payer,sourceRecordKey:key,reportedCost:'10'};
+  f.sql.exec("UPDATE connections SET status='connected'; UPDATE cost_anomaly_notification_settings SET vercel_connection_id='one'");
+  f.sql.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_generation,pending_day,pending_token,
+    pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost)
+    VALUES ('one',?,'USD',0,?,'pending',?,?,?,'10')`).run(vercelBilledMetric,date,periodEnd,payer,key);
+  await f.charge(date,'10','usage');
+  const assess=()=>loadVercelCostIncidentAssessment(f.db,pending,clock);
+  const off=await assess();
+  assert.equal(off?.monitorProducts,false);
+  assert.equal(off.productProof,null);
+  assert.equal(off.account,null);
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET vercel_product_connection_id='one'");
+  await discardVercelCostAnomalyPending(f.db,pending,off.proof);
+  const missing=await assess();
+  assert.equal(missing?.monitorProducts,true);
+  assert.equal(missing.account?.reason,'insufficient_baseline');
+  assert.equal(missing.account.observed,'10');
+  assert.ok(missing.productProof);
+  assert.deepEqual(missing.products,{days:[]});
+  const {vercelProductIncidentProofCtes,vercelProductIncidentProofCurrent}=await import('../src/lib/server/vercel-product-incident-evidence.ts');
+  const matches=(proof:string)=>f.sql.prepare(`WITH ${vercelProductIncidentProofCtes('?1','?2','?3')}
+    SELECT ${vercelProductIncidentProofCurrent('?3')} AS current`).get('one',payer,proof)?.current===1;
+  assert.equal(matches(missing.productProof),true);
+  const group={id:'storage/Δ',label:'Storage',amount:'10'};
+  f.partition(date,[group]);
+  assert.equal(matches(missing.productProof),false);
+  const ready=await assess();
+  assert.ok(ready?.productProof);
+  assert.deepEqual(ready.products,{days:[{date,observedAt:periodEnd,products:[{...group,id:'sku/storage%2F%CE%94'}]}]});
+  assert.equal(matches(ready.productProof),true);
+  const {loadVercelProductOpeningEvidence}=await import('../src/lib/server/vercel-cost-anomaly-tracking.ts');
+  const opening=()=>loadVercelProductOpeningEvidence(f.db,'one',payer,date,clock);
+  assert.deepEqual((await opening())?.products,ready.products);
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET vercel_product_connection_id=NULL");
+  assert.equal(await opening(),null);
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET vercel_product_connection_id='one'");
+  assert.equal(await loadVercelProductOpeningEvidence(f.db,'one','0'.repeat(64),date,clock),null);
+  f.connect('peer');
+  await f.charge(date,'10','usage',{id:'peer',at:'2026-03-09T08:01:00.000Z'});
+  f.partition(date,[{...group,id:'conflicting'}],'peer');
+  assert.equal(matches(ready.productProof),false);
+  f.partition(date,[{...group,label:'Localized display label'}],'peer');
+  assert.equal(matches(ready.productProof),true);
+  f.partition(date,[{...group,amount:'11'},{id:'credit',label:'credit',amount:'-1'}]);
+  assert.equal(matches(ready.productProof),false);
+  assert.deepEqual((await assess())?.products,{days:[]});
+  assert.equal(await opening(),null);
+});
+
+test('scheduled partitions cap SKU-days and complete UTF-8 proof bytes independently of manual report limits',async()=>{
+  using f=fixture();
+  const clock=new Date('2026-03-09T08:00:00Z');
+  const {periodStart,periodEnd}=pacificDay(date);
+  const payer=await accountKey('vercel',team);
+  const key=JSON.stringify([vercelBilledMetric,team,'USD',periodStart,periodEnd]);
+  const pending:CostAnomalyPending={provider:'vercel',metricId:vercelBilledMetric,connectionId:'one',currency:'USD',
+    token:'pending',generation:0,date,observedThrough:periodEnd,billingAccountKey:payer,sourceRecordKey:key,reportedCost:'1'};
+  f.sql.exec("UPDATE connections SET status='connected'; UPDATE cost_anomaly_notification_settings SET vercel_connection_id='one',vercel_product_connection_id='one'");
+  f.sql.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_generation,pending_day,pending_token,
+    pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost)
+    VALUES ('one',?,'USD',0,?,'pending',?,?,?,'1')`).run(vercelBilledMetric,date,periodEnd,payer,key);
+  const assess=()=>loadVercelCostIncidentAssessment(f.db,pending,clock);
+  const groups=(count:number,label:string)=>Array.from({length:count},(_,i)=>({id:String(i),label,amount:i?'0':'1'}));
+  const dates=Array.from({length:9},(_,i)=>new Date(Date.parse(date)-i*86400000).toISOString().slice(0,10));
+  for (const day of dates) {await f.charge(day,'1','usage');f.partition(day,groups(128,'P'));}
+  const overCount=await assess();
+  assert.deepEqual(overCount?.products,{days:[]});
+  f.sql.prepare(`DELETE FROM vercel_daily_cost_breakdowns WHERE source_record_key IN (
+    SELECT source_record_key FROM cost_records WHERE connection_id='one' AND reported_date=?)`).run(dates[8]!);
+  const capped=await assess();
+  assert.equal(capped?.products?.days.length,8);
+  assert.ok(capped.productProof && Buffer.byteLength(capped.productProof)<=65536);
+  for (const day of dates) f.partition(day,groups(32,'é'.repeat(95)));
+  const overBytes=await assess();
+  assert.ok(overBytes?.productProof && Buffer.byteLength(overBytes.productProof)<=65536);
+  assert.deepEqual(overBytes.products,{days:[]});
+  assert.equal((await f.read()).series[0]?.products.usableDays,8);
+  const {vercelProductIncidentProofCtes,vercelProductIncidentProofCurrent}=await import('../src/lib/server/vercel-product-incident-evidence.ts');
+  const matches=(proof:string)=>f.sql.prepare(`WITH ${vercelProductIncidentProofCtes('?1','?2','?3')}
+    SELECT ${vercelProductIncidentProofCurrent('?3')} AS current`).get('one',payer,proof)?.current===1;
+  assert.equal(matches(overBytes.productProof),true);
+  // Exactly 64 KiB includes JSON escaping, the revision input and envelope fields.
+  const byDate=new Map(dates.map(day=>[day,groups(32,'P')]));
+  const envelope=JSON.parse(overBytes.productProof);
+  envelope.signature=envelope.input.map((revision:string[],index:number)=>[index,JSON.stringify(byDate.get(revision[2]!.slice(0,10)))]);
+  let padding=65536-Buffer.byteLength(JSON.stringify(envelope));
+  for (const [day,partition] of byDate) {
+    for (const group of partition) {
+      const chars=Math.min(padding,240);
+      group.label+='a'.repeat(chars);
+      padding-=chars;
+    }
+    f.partition(day,partition);
+  }
+  assert.equal(padding,0);
+  const exact=await assess();
+  assert.equal(exact?.products?.days.length,dates.length);
+  assert.equal(Buffer.byteLength(exact!.productProof!),65536);
+  byDate.get(date)![0]!.label+='a';
+  f.partition(date,byDate.get(date)!);
+  assert.deepEqual((await assess())?.products,{days:[]});
+  f.partition(date,groups(1,'P'));
+  assert.equal(matches(overBytes.productProof),false);
 });

@@ -66,6 +66,9 @@ The same view can flag a Vercel SKU even when the total bill is stable. It needs
 
 Under **Alerts → Alert rules → Daily cost anomalies**, choose one Vercel billing connection for automatic monitoring. The regular collection can nominate the latest closed Pacific usage day for the existing scheduled evaluator. An opening notice from Slack or Discord includes the Pacific date and links to the underlying evidence. A payer's date is assessed once across duplicate credentials, and recovery needs two consecutive comparable days below or at the opening baseline. [Vercel anomaly monitoring](audits/vercel.md#automatic-incident-tracking)
 
+The selected Vercel connection also offers optional product monitoring. Each SKU uses the verified closed Pacific product partition, one active episode per payer, and two consecutive complete healthy dates for recovery. Account openings take priority over the ranked product notice for that payer day. [Vercel product incident tracking](audits/vercel.md#automatic-product-incident-tracking)
+
+
 ### Uploaded invoices
 
 Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)

@@ -130,10 +130,29 @@ export async function getVercelCostAnomalyConnection(db:D1Database):Promise<stri
   return row?.connectionId ?? null;
 }
 
-export async function setVercelCostAnomalyConnection(db:D1Database,id:string|null):Promise<boolean> {
-  const saved = await db.prepare(`UPDATE cost_anomaly_notification_settings SET vercel_connection_id=?1
-    WHERE id=1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections c WHERE c.id=?1 AND c.provider_id='vercel'
-      AND c.status<>'paused')) RETURNING id`).bind(id).first<{id:number}>();
+export async function getVercelCostAnomalySettings(db: D1Database) {
+  const row = await db.prepare(`
+    SELECT s.vercel_connection_id AS connectionId, c.id IS NOT NULL AS productEligible,
+      c.id = s.vercel_product_connection_id AS productEnabled
+    FROM cost_anomaly_notification_settings s
+    LEFT JOIN connections c ON c.id = s.vercel_connection_id AND c.provider_id = 'vercel' AND c.status <> 'paused'
+    WHERE s.id = 1
+  `).first<{ connectionId: string | null; productEligible: number; productEnabled: number | null }>();
+  return { connectionId: row?.connectionId ?? null, productEnabled: row?.productEnabled === 1, productEligible: row?.productEligible === 1 };
+}
+
+export async function setVercelCostAnomalyConnection(db: D1Database, id: string | null, productEnabled?: boolean): Promise<boolean> {
+  const saved = await db.prepare(`
+    UPDATE cost_anomaly_notification_settings SET vercel_connection_id = ?1,
+      vercel_product_connection_id = CASE
+        WHEN ?1 IS NULL OR vercel_connection_id IS NOT ?1 OR ?2 = 0 THEN NULL
+        WHEN ?2 = 1 OR vercel_product_connection_id = ?1 THEN ?1
+      END
+    WHERE id = 1 AND (?2 IS NULL OR vercel_connection_id IS ?1)
+      AND (?2 IS NOT 1 OR ?1 IS NOT NULL)
+      AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'vercel' AND status <> 'paused'))
+    RETURNING id
+  `).bind(id, productEnabled === undefined ? null : Number(productEnabled)).first<{ id: number }>();
   return saved !== null;
 }
 

@@ -2,10 +2,10 @@ import { decryptCredentials, encryptCredentials } from '../../../../../packages/
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { aimlapiWalletCharge, moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
-import { evaluateDailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
+import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
-import { aimlapiAnomalyEvidenceHref, isMoonshotProductId, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref,
+import { aimlapiAnomalyEvidenceHref, isMoonshotProductId, isVercelProductId, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref,
   vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
 import { aimlapiOpeningSnapshotCtes, loadAimlapiOpeningEvidence } from './aimlapi-cost-anomaly-tracking.ts';
@@ -23,7 +23,8 @@ import { loadMoonshotProductIncidentEvidence, moonshotProductIncidentProofCtes,
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth,
   vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
-import { loadVercelOpeningEvidence, vercelAnomalySnapshotCtes } from './vercel-cost-anomaly-tracking.ts';
+import { loadVercelOpeningEvidence, loadVercelProductOpeningEvidence, vercelAnomalySnapshotCtes } from './vercel-cost-anomaly-tracking.ts';
+import { vercelProductIncidentProofCtes, vercelProductIncidentProofCurrent } from './vercel-product-incident-evidence.ts';
 import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
 import type { ReportCadence } from './scheduled-reports.ts';
 import {
@@ -154,6 +155,9 @@ interface ClaimedDelivery {
   moonshotProductId: string | null;
   moonshotProductLabel: string | null;
   moonshotIncidentPayer: string | null;
+  vercelProductId: string | null;
+  vercelProductLabel: string | null;
+  vercelIncidentPayer: string | null;
   aimlapiModelId: string | null;
   aimlapiModelLabel: string | null;
   contractReminderId: number | null;
@@ -386,6 +390,76 @@ async function prepareMoonshotProductDelivery(db:D1Database,job:ClaimedDelivery,
   return false;
 }
 
+async function prepareVercelProductDelivery(db:D1Database,job:ClaimedDelivery,id:number,token:string,clock:()=>number) {
+  const {connectionId,anomalyDay,anomalyId,vercelIncidentPayer:payer,vercelProductId:product} = job;
+  const discard = async () => {
+    await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'").bind(id,token).run();
+    return false;
+  };
+  if (job.providerId!=='vercel' || job.currency!=='USD' || !connectionId || !anomalyDay || !anomalyId ||
+      !payer || !/^[a-f0-9]{64}$/.test(payer) || !product || !isVercelProductId(product)) return discard();
+  const evidence=await loadVercelProductOpeningEvidence(db,connectionId,payer,anomalyDay,new Date(clock()));
+  if (!evidence) throw new Error('vercel_product_notification_evidence_pending');
+  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps}=evidence.series.assessment.thresholds;
+  const assessment=evaluateDailyCostAnomaly({
+    date:anomalyDay,currency:'USD',minimumAbsoluteIncrease,minimumRelativeIncreaseBps,
+    samples:evidence.products.days.map(({date,products})=>({date,amount:products.find(({id})=>id===product)?.amount ?? '0'}))
+  });
+  const account=vercelAnomalySnapshotCtes('?4',"json_extract(?6,'$.days')","'9999-12-31T23:59:59.999Z'");
+  const productEvidence=vercelProductIncidentProofCtes('?4','?5','?7');
+  const eligibility=`WITH ${account}, ${productEvidence}, deliverable AS MATERIALIZED (
+    SELECT o.due_at AS leaseExpiresAt,
+      json_extract(?6,'$.signature')=v.signature AND ${vercelProductIncidentProofCurrent('?7')}
+        AND COALESCE(r.minimum_absolute_increase,?14)=?12 AND COALESCE(r.minimum_relative_increase_bps,?15)=?13 AS evidenceCurrent,
+      i.opening_assessment=?11 AS openingCurrent,i.opening_assessment AS openingAssessment
+    FROM notification_outbox o JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.id=?8 AND i.connection_id=?4
+      AND i.billing_account_key=?5 AND i.currency='USD' AND i.opened_day=?10 AND i.resolved_at IS NULL
+      AND i.vercel_product_id=?9 AND i.metric_id='${vercelBilledMetric}/'||?5||'/'||?9
+    JOIN connections c ON c.id=i.connection_id AND c.provider_id='vercel' AND c.status<>'paused'
+      AND c.generation=i.vercel_product_generation AND c.id=i.vercel_product_last_connection_id
+    JOIN cost_anomaly_notification_settings s ON s.id=1 AND s.enabled=1 AND s.vercel_connection_id=c.id
+      AND s.vercel_product_connection_id=c.id
+    CROSS JOIN vercel_snapshot v LEFT JOIN cost_anomaly_thresholds r ON r.currency='USD'
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'
+      AND NOT EXISTS (SELECT 1 FROM cost_anomaly_incidents account WHERE account.billing_account_key=i.billing_account_key
+        AND account.currency=i.currency AND account.metric_id='${vercelBilledMetric}' AND account.opened_day=i.opened_day)
+  )`;
+  const binding=[id,token,job.revision,connectionId,payer,evidence.proof,evidence.productProof,anomalyId,product,anomalyDay,
+    JSON.stringify(assessment),minimumAbsoluteIncrease,minimumRelativeIncreaseBps,defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
+    defaultCostAnomalyThresholds.minimumRelativeIncreaseBps] as const;
+  const current=await db.prepare(`${eligibility} SELECT * FROM deliverable`).bind(...binding)
+    .first<{leaseExpiresAt:number;evidenceCurrent:number;openingCurrent:number;openingAssessment:string}>();
+  if (!current) return discard();
+  if (current.evidenceCurrent!==1 || current.leaseExpiresAt<=clock()) throw new Error('vercel_product_notification_evidence_changed');
+  const opening=JSON.parse(current.openingAssessment) as DailyCostAnomaly;
+  const productDates=new Set(evidence.products.days.map(({date})=>date));
+  const baselineDays=evidence.products.days.filter(({date})=>date>=opening.baseline.start && date<opening.baseline.end).length;
+  if (assessment.kind==='unavailable' || baselineDays<opening.baseline.usableDays ||
+      opening.evidence.some(({date})=>!productDates.has(date))) throw new Error('vercel_product_notification_evidence_pending');
+  if (current.openingCurrent===1) return true;
+
+  // Recheck both snapshots in one D1 transaction. Each statement stays within SQLite's nesting limit.
+  const verifiedAccount=vercelAnomalySnapshotCtes('?4',"json_extract(?5,'$.days')","'9999-12-31T23:59:59.999Z'");
+  const verifiedProducts=vercelProductIncidentProofCtes('?4','?5','?6');
+  const owned=[id,token,clock()] as const;
+  const [,canceled]=await db.batch([
+    db.prepare(`WITH ${verifiedAccount}
+      UPDATE notification_outbox SET due_at=due_at WHERE id=?1 AND lease_token=?2 AND state='pending' AND due_at>?3
+        AND json_extract(?5,'$.signature')=(SELECT signature FROM vercel_snapshot)
+        AND ?6=COALESCE((SELECT minimum_absolute_increase FROM cost_anomaly_thresholds WHERE currency='USD'),?8)
+        AND ?7=COALESCE((SELECT minimum_relative_increase_bps FROM cost_anomaly_thresholds WHERE currency='USD'),?9)`)
+      .bind(...owned,connectionId,evidence.proof,minimumAbsoluteIncrease,minimumRelativeIncreaseBps,
+        defaultCostAnomalyThresholds.minimumAbsoluteIncrease,defaultCostAnomalyThresholds.minimumRelativeIncreaseBps),
+    db.prepare(`WITH ${verifiedProducts}
+      DELETE FROM notification_outbox WHERE id=?1 AND lease_token=?2 AND state='pending' AND due_at>?3
+        AND changes()=1 AND ${vercelProductIncidentProofCurrent('?6')}`)
+      .bind(...owned,connectionId,payer,evidence.productProof)
+  ]);
+  if (!canceled?.meta.changes) throw new Error('vercel_product_notification_evidence_changed');
+  return false;
+}
+
 function deliveryMessage(job: ClaimedDelivery): string {
   if (!job.observedAt) return t(job.locale, 'notifications.testMessage');
   const provider = job.providerId ? findProvider(job.providerId) : undefined;
@@ -411,7 +485,7 @@ function deliveryMessage(job: ClaimedDelivery): string {
     if (job.aimlapiModelLabel) {
       details.push(t(job.locale,'costChanges.openRouterModel') + ' · ' + webhookLabel(job.kind,job.aimlapiModelLabel));
     }
-    const productLabel=job.githubProductLabel ?? job.moonshotProductLabel;
+    const productLabel=job.githubProductLabel ?? job.moonshotProductLabel ?? job.vercelProductLabel;
     if (productLabel) {
       details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,productLabel));
     }
@@ -423,6 +497,7 @@ function deliveryMessage(job: ClaimedDelivery): string {
       service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
       t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
+      ...(job.vercelProductId ? [t(job.locale,'metric.delta') + ' · ' + money(subtractDecimal(amount,threshold))] : []),
       formatCalendarDate(job.locale, job.anomalyDay) + ' (' + reportingTimeZone + ')',
       ...(job.metricId==='openai.daily_cost' && job.connectionId
         ? [job.origin+openAIAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
@@ -432,8 +507,10 @@ function deliveryMessage(job: ClaimedDelivery): string {
         ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.aimlapiModelId ? job.anomalyId : undefined)] : [])
     ];
     const incident = anomalyLink(job.origin,job.anomalyId);
-    if (job.moonshotProductId && job.connectionId) {
-      const evidence = job.origin+moonshotAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.moonshotProductId);
+    if (job.connectionId && (job.moonshotProductId || job.vercelProductId)) {
+      const evidence = job.origin+(job.moonshotProductId
+        ? moonshotAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.moonshotProductId)
+        : vercelAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.vercelProductId ?? undefined));
       const direct = [...lines,evidence,incident].join('\n');
       // Percent-encoded product names can exceed Discord's content limit. Incident history links to the dated evidence.
       if (job.kind!=='discord' || direct.length<=2_000) return direct;
@@ -528,6 +605,8 @@ export async function drainNotificationOutbox(
           i.github_product_label AS githubProductLabel,i.aimlapi_model_id AS aimlapiModelId,i.aimlapi_model_label AS aimlapiModelLabel,
           i.moonshot_product_id AS moonshotProductId,i.moonshot_product_label AS moonshotProductLabel,
           CASE WHEN i.moonshot_product_id IS NOT NULL THEN i.billing_account_key END AS moonshotIncidentPayer,
+          i.vercel_product_id AS vercelProductId,i.vercel_product_label AS vercelProductLabel,
+          CASE WHEN i.vercel_product_id IS NOT NULL THEN i.billing_account_key END AS vercelIncidentPayer,
           COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
         FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
         JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
@@ -604,7 +683,7 @@ export async function drainNotificationOutbox(
           await db.prepare(`DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'`).bind(id,token).run();
           continue;
         }
-      } else if (job.anomalyId !== null && !aimlapiOpening && !job.moonshotProductId) {
+      } else if (job.anomalyId !== null && !aimlapiOpening && !job.moonshotProductId && !job.vercelProductId) {
         const deliverable = await db.prepare(`SELECT CASE WHEN i.github_product_id IS NOT NULL THEN EXISTS (
           SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.github_connection_id
           WHERE s.id=1 AND s.enabled=1 AND s.github_product_connection_id=c.id AND c.id=i.connection_id
@@ -629,6 +708,7 @@ export async function drainNotificationOutbox(
       }
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       if (job.moonshotProductId && !await prepareMoonshotProductDelivery(db,job,id,token,clock)) continue;
+      if (job.vercelProductId && !await prepareVercelProductDelivery(db,job,id,token,clock)) continue;
       if (aimlapiOpening && !await canDeliverAimlapiOpening(db,job,id,token,clock)) {
         await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'").bind(id,token).run();
         continue;

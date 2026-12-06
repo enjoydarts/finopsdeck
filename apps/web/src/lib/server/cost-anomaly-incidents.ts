@@ -28,6 +28,7 @@ import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIA
 import { aimlapiAnomalyEligible,aimlapiAnomalyProof,aimlapiAnomalyProofCtes,aimlapiModelAnomalyProof,aimlapiModelAnomalyProofCtes,
   type AimlapiCostIncidentEvidence } from './aimlapi-cost-anomaly-tracking.ts';
 import { aimlapiModelIncidentClaim, aimlapiModelIncidentWrites } from './aimlapi-model-incidents.ts';
+import { vercelProductIncidentWrites, vercelProductPendingEligible, type VercelProductScope } from './vercel-product-incidents.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 import { vercelAnomalyEligible, vercelAnomalyProof, vercelAnomalyProofCtes } from './vercel-cost-anomaly-tracking.ts';
@@ -452,7 +453,7 @@ export async function applyCostAnomalyAssessment(
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
     openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof & {products:MoonshotScheduledProducts|null;productProof:string|null;monitorProducts:boolean};
     githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
-    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof;aimlapiEvidence?:AccountReceiptProof & Pick<AimlapiCostIncidentEvidence,'models'>}
+    openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof & VercelProductScope;aimlapiEvidence?:AccountReceiptProof & Pick<AimlapiCostIncidentEvidence,'models'>}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
@@ -472,7 +473,7 @@ export async function applyCostAnomalyAssessment(
   const accountEvidence = aimlapi ? aimlapiEvidence : vercel ? vercelEvidence : openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
       (recheckPrevious && (!accountEvidence || assessment.observed !== pending.reportedCost)) ||
-      ((vercel || aimlapi) && assessment.kind === 'unavailable') ||
+      ((aimlapi || (vercel && !vercelEvidence?.monitorProducts)) && assessment.kind === 'unavailable') ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
       pending.date !== eligibleDate) {
     return 'stale';
@@ -489,8 +490,9 @@ export async function applyCostAnomalyAssessment(
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
   const moonshotScope = !moonshotEvidence ? '' :
     ` AND ${moonshotEvidence.monitorProducts ? '' : 'NOT '}${moonshotProductPendingEligible}`;
+  const vercelScope = vercelEvidence?.monitorProducts ? vercelProductPendingEligible : 'NOT '+vercelProductPendingEligible;
   let guardedPending = aimlapi ? guardPending(`${aimlapiPendingEvidence} AND ${aimlapiAnomalyProof}`,aimlapiAnomalyProofCtes+', ')
-    : vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
+    : vercel ? guardPending(vercelPendingEvidence+' AND '+vercelScope,vercelAnomalyProofCtes+', ')
     : github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
     (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
@@ -510,14 +512,16 @@ export async function applyCostAnomalyAssessment(
   const writes: D1PreparedStatement[] = [];
   // A selected product scope also claims a missing snapshot. A newly confirmed split keeps the token available for retry.
   const productBatch=moonshot && moonshotEvidence?.monitorProducts ? await moonshotProductIncidentWrites(db,pending,
-    moonshotEvidence.products,moonshotEvidence.productProof,assessment.thresholds,guardedPending,binding,state) : null;
+    moonshotEvidence.products,moonshotEvidence.productProof,assessment.thresholds,guardedPending,binding,state)
+    : vercel && vercelEvidence?.monitorProducts ? await vercelProductIncidentWrites(db,pending,vercelEvidence,assessment,guardedPending,binding,state) : null;
+  if (vercel && vercelEvidence?.monitorProducts && !productBatch) return 'stale';
   if (productBatch) {
-    writes.push(productBatch.claim);
+    writes.push(...productBatch.claims);
     binding=[...binding.slice(0,5),productBatch.token,...binding.slice(6)];
     // The unique replacement token is visible only inside the batch that proved all receipts and active state.
     guardedPending=guardPending('p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10 AND p.pending_reported_cost=?11 AND ?14 IS NOT NULL');
   }
-  if (moonshot && assessment.kind==='unavailable') {
+  if ((moonshot || vercel) && assessment.kind==='unavailable') {
     if (!productBatch) return 'stale';
     const discard=db.prepare(`${guardedPending}
       UPDATE cost_anomaly_progress SET ${clearPending} WHERE connection_id=?1 AND metric_id=?2 AND currency=?3

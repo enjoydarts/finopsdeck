@@ -328,6 +328,31 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       WHERE s.id=1 AND s.moonshot_product_connection_id=s.moonshot_connection_id
         AND ${moonshotOrganizationConnection} AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
         AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'moonshot'))
+      UNION ALL
+      SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        '${vercelBilledMetric}' AS metricId,a.vercel_product_label AS resourceLabel,a.currency,'money' AS unit,
+        a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue,
+        a.vercel_product_id AS productId,a.connection_id AS evidenceConnectionId
+      FROM cost_anomaly_notification_settings s
+      CROSS JOIN connections c ON c.id=s.vercel_product_connection_id
+      CROSS JOIN cost_anomaly_progress p ON p.connection_id=c.id AND p.metric_id='${vercelBilledMetric}'
+        AND p.currency='USD'
+      CROSS JOIN cost_anomaly_incidents a ON a.id=(
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY vercel_product_anomaly_active
+        WHERE i.vercel_product_last_connection_id=c.id AND i.billing_account_key=CASE
+          WHEN p.last_assessed_generation=c.generation AND p.last_assessed_billing_account_key IS NOT NULL
+            AND (p.vercel_product_assessed_generation IS NOT c.generation OR p.last_assessed_day>=p.vercel_product_assessed_day)
+          THEN p.last_assessed_billing_account_key
+          WHEN p.vercel_product_assessed_generation=c.generation THEN p.vercel_product_billing_account_key END
+          AND i.vercel_product_generation=c.generation AND i.vercel_product_last_receipt_at<=c.last_collected_at AND i.opened_at<=?2
+          AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.vercel_product_id IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE s.id=1 AND s.vercel_product_connection_id=s.vercel_connection_id
+        AND c.provider_id='vercel' AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
+        AND (c.last_error IS NULL OR c.last_error<>'vercel_organization_billed')
+        AND (p.pending_billing_account_key IS NULL OR p.pending_generation<>c.generation
+          OR p.pending_billing_account_key=a.billing_account_key)
+        AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'vercel'))
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {
@@ -359,7 +384,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     }
     if (row.metricId === githubPersonalMeteredMetric && !detailLabel) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);
-    if (vercel) href = vercelAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (vercel) href = vercelAnomalyEvidenceHref(row.evidenceConnectionId ?? row.connectionId,row.openedDay,row.productId ?? undefined);
     if (aimlapi && aimlapiCostAnomalyDate(row.openedDay,new Date(now))) href = aimlapiAnomalyEvidenceHref(row.connectionId,row.openedDay);
     return {...subject,id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,

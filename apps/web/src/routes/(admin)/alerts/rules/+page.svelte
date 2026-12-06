@@ -18,6 +18,9 @@
   let githubProductEnabled = $derived(Boolean(savedGitHubConnection && data.githubProductEnabled));
   let openaiConnection = $derived(data.openaiChoices.find(({ id }) => id === data.openaiConnectionId));
   let vercelConnection = $derived(data.vercelChoices.find(({ id }) => id === data.vercelConnectionId));
+  let vercelConnectionId = $derived(vercelConnection?.id ?? '');
+  let vercelProductEnabled = $derived(data.vercelProductEnabled);
+  let canMonitorVercelProducts = $derived(data.vercelProductEligible && vercelConnectionId === data.vercelConnectionId);
   let vercelReviewHref = $derived('/costs?' + new URLSearchParams(
     vercelConnection ? { vercelAnomaly: '1', vercelConnection: vercelConnection.id } : { vercelAnomaly: '1' }
   ) + '#vercel-cost-anomaly-title');
@@ -230,15 +233,16 @@
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
   <form method="POST" action="?/saveVercelAnomaly" class="stack-form mt-6"
-    aria-label={t(locale, 'alertRules.vercelAnomalyConnection')}>
+    aria-label={t(locale, 'alertRules.vercelAnomalyConnection')}
+    data-vercel-product-monitoring={data.vercelProductEnabled ? 'active' : 'off'}>
     <label class="field">
       <span>{t(locale, 'alertRules.vercelAnomalyConnection')}</span>
-      <select name="vercelConnection"
+      <select name="vercelConnection" bind:value={vercelConnectionId}
         aria-invalid={form?.error === 'alertRules.vercelAnomalyInvalid' || undefined}
         aria-describedby={vercelConnection?.status === 'paused' ? 'vercel-anomaly-explanation vercel-anomaly-paused' : 'vercel-anomaly-explanation'}>
-        <option value="" selected={!vercelConnection}>{t(locale, 'alertRules.vercelAnomalyNone')}</option>
+        <option value="">{t(locale, 'alertRules.vercelAnomalyNone')}</option>
         {#each data.vercelChoices as connection (connection.id)}
-          <option value={connection.id} selected={connection.id === vercelConnection?.id} disabled={connection.status === 'paused'}>
+          <option value={connection.id} disabled={connection.status === 'paused'}>
             {connection.label}{connection.status === 'paused' ? ' · ' + t(locale, 'connections.statusPaused') : ''}
           </option>
         {/each}
@@ -248,6 +252,21 @@
     {#if vercelConnection?.status === 'paused'}
       <p class="panel-note" id="vercel-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
     {/if}
+    <input type="hidden" name="vercelProductField" value="1" />
+    <input type="hidden" name="vercelProductConnection" value={data.vercelConnectionId ?? ''} />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="vercelProductEnabled" value="1"
+          checked={canMonitorVercelProducts && vercelProductEnabled} disabled={!canMonitorVercelProducts}
+          onchange={({ currentTarget }) => { vercelProductEnabled = currentTarget.checked; }}
+          aria-describedby={canMonitorVercelProducts ? 'vercel-product-description' : 'vercel-product-description vercel-product-requires-connection'} />
+        <span>{t(locale, 'alertRules.vercelProductMonitoring')}</span>
+      </label>
+      <p class="page-description" id="vercel-product-description">{t(locale, 'alertRules.vercelProductMonitoringDescription')}</p>
+      {#if !canMonitorVercelProducts}
+        <p class="panel-note" id="vercel-product-requires-connection">{t(locale, 'alertRules.vercelProductRequiresConnection')}</p>
+      {/if}
+    </div>
     <div class="flex flex-wrap gap-2">
       <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
       <a class="button button-secondary" href={vercelReviewHref}
