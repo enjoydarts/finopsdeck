@@ -119,11 +119,11 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   if (stale) return stale;
   if (evidence.state !== 'ready') return failure(evidence.state,422);
   const quote = neonComputeQuote(evidence,window,new Date().toISOString());
-  const saved = await DB.prepare(`INSERT INTO neon_compute_quotes (connection_id,generation,requested_at,quote)
-    SELECT c.id,c.generation,?,? FROM connections c JOIN credentials k ON k.connection_id = c.id
+  const saved = await DB.prepare(`INSERT INTO neon_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible)
+    SELECT c.id,c.generation,?,?,1 FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE ${activeNeonConnection} AND c.generation = ? AND k.encrypted = ?
     ON CONFLICT(connection_id) DO UPDATE SET
-      generation = excluded.generation, requested_at = excluded.requested_at, quote = excluded.quote
+      generation = excluded.generation, requested_at = excluded.requested_at, quote = excluded.quote, cycle_eligible = excluded.cycle_eligible
     WHERE neon_compute_quotes.generation <> excluded.generation OR neon_compute_quotes.requested_at < excluded.requested_at
     RETURNING connection_id`)
     .bind(now.toISOString(),JSON.stringify(quote),id,current.generation,current.encrypted).first();

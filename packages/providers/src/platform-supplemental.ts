@@ -13,6 +13,7 @@ import { sentryExtraReports } from './report-adapters.ts'
 import { cloudinaryHistory } from './usage-expansion-adapters.ts'
 import {falReports} from '../fal/adapter.ts'
 import {tursoReports} from '../turso/adapter.ts'
+import {neonExactInstant} from './neon-time.ts'
 import {elevenlabsSupplementalAdapters} from '../elevenlabs/adapter.ts'
 import { isUpstashCommandUpperBound } from '../upstash/limits.ts'
 import { supabaseUsageReads } from '../supabase/adapter.ts'
@@ -35,9 +36,10 @@ export function neonProject(row: Record<string,unknown>, ctx: ReadContext): RawM
   if (typeof project.id !== 'string' || 'project/' + project.id !== ctx.resourceId) throw new ProviderError('invalid_response')
   let period: Details | undefined
   if (project.consumption_period_start != null && project.consumption_period_end != null) {
-    const periodStart = instant(project.consumption_period_start)
-    const periodEnd = instant(project.consumption_period_end)
-    if (periodStart <= ctx.asOf && ctx.asOf < periodEnd) period = {periodStart,periodEnd,resetAt:periodEnd}
+    const periodStart = neonExactInstant(project.consumption_period_start)
+    const periodEnd = neonExactInstant(project.consumption_period_end)
+    const observed = ctx.asOf.slice(0,-1)
+    if (periodStart.slice(0,-1) <= observed && observed < periodEnd.slice(0,-1)) period = {periodStart,periodEnd,resetAt:periodEnd}
   }
   // The current project schema returns zero for the retired storage fields regardless of usage.
   const metrics = [...optionalFields(project,neonSnapshotGauges),...optionalFields(project,neonSnapshotUsage,period)]

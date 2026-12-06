@@ -407,3 +407,19 @@ test('a legacy project-scoped Neon SDK call uses the same degraded-source valida
   assert.deepEqual(history.observations.map(row=>row.metricId),['neon.compute_unit_seconds'])
   for (const result of [snapshot,history]) assert.equal(result.error,'upstream_error')
 })
+
+test('Neon keeps the actual native reset boundary when the project reports sub-millisecond precision',async()=>{
+  const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{fetcher:async input=>{
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/one')) return response({project:{
+      ...project('one'),compute_time_seconds:7200,
+      consumption_period_start:'2026-11-01T00:00:00Z',
+      consumption_period_end:'2026-12-01T01:00:00.000000001+01:00'
+    }})
+    return response({projects:[usage('one','2026-11-29',20)]})
+  }})
+  const current = page.observations.find(point=>point.metricId === 'neon.billing_period_compute_unit_seconds')
+  assert.equal(current?.periodStart,'2026-11-01T00:00:00.000Z')
+  assert.equal(current?.periodEnd,'2026-12-01T00:00:00.000000001Z')
+  assert.equal(current?.resetAt,current?.periodEnd)
+})

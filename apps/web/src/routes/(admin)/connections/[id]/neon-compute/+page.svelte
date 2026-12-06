@@ -8,10 +8,16 @@
   let { data, form }: PageProps = $props();
   const locale = $derived(data.locale);
   const quote = $derived(data.quote);
+  const cycle = $derived(data.cycleForecast);
+  const backtest = $derived(data.cycleBacktest);
   const observedTime = $derived(new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC'
   }));
-  let pending = $state(false);
+  const preciseTime = $derived(new Intl.DateTimeFormat(locale, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    second: '2-digit', fractionalSecondDigits: 3, timeZone: 'UTC'
+  }));
+  let pending = $state<'estimate' | 'cycle' | null>(null);
 
   const errorLabels = {
     invalid_range: 'history.invalidRange',
@@ -24,13 +30,20 @@
     forbidden: 'error.forbidden'
   } as const;
 
-  const submit: SubmitFunction = () => {
-    pending = true;
+  const cycleUnavailableLabels = {
+    unconfirmed_boundary: 'neonCycle.unconfirmed',
+    stale_evidence: 'neonCycle.stale',
+    incomplete_history: 'neonCycle.incomplete',
+    insufficient_days: 'neonCycle.insufficient'
+  } as const;
+
+  const submit: SubmitFunction = ({ formData }) => {
+    pending = formData.has('operation') ? 'cycle' : 'estimate';
     return async ({ update }) => {
       try {
         await update({ reset: false });
       } finally {
-        pending = false;
+        pending = null;
       }
     };
   };
@@ -53,6 +66,11 @@
     const key = lookup(errorLabels, code);
     return key ? t(locale, key) : collectionError(locale, code);
   }
+
+  function utcTimestamp(value: string): string {
+    const instant = new Date(value);
+    return (instant.getUTCMilliseconds() ? preciseTime : observedTime).format(instant);
+  }
 </script>
 
 <svelte:head>
@@ -70,20 +88,20 @@
 <section class="panel form-panel panel-detail" aria-labelledby="neon-compute-date-range">
   <h2 id="neon-compute-date-range">{t(locale, 'neonCompute.dateRange')}</h2>
   <p id="neon-compute-range-help">{t(locale, 'neonCompute.rangeHelp')}</p>
-  <form class="filter-bar estimate-form" method="POST" use:enhance={submit} aria-busy={pending}
+  <form class="filter-bar estimate-form" method="POST" use:enhance={submit} aria-busy={pending === 'estimate'}
     aria-describedby="neon-compute-range-help">
     <label class="field">
       <span>{t(locale, 'common.from')}</span>
       <input type="date" name="from" value={form?.from ?? data.from} min={data.earliest} max={data.latest}
-        required disabled={!data.canCheck || pending} aria-invalid={form?.error === 'invalid_range'} />
+        required disabled={!data.canCheck || pending !== null} aria-invalid={form?.error === 'invalid_range'} />
     </label>
     <label class="field">
       <span>{t(locale, 'common.to')}</span>
       <input type="date" name="to" value={form?.to ?? data.to} min={data.earliest} max={data.latest}
-        required disabled={!data.canCheck || pending} aria-invalid={form?.error === 'invalid_range'} />
+        required disabled={!data.canCheck || pending !== null} aria-invalid={form?.error === 'invalid_range'} />
     </label>
-    <button type="submit" class="button button-primary" disabled={!data.canCheck || pending}>
-      {t(locale, pending ? 'neonCompute.checking' : 'neonCompute.check')}
+    <button type="submit" class="button button-primary" disabled={!data.canCheck || pending !== null}>
+      {t(locale, pending === 'estimate' ? 'neonCompute.checking' : 'neonCompute.check')}
     </button>
   </form>
   {#if form?.error}
@@ -101,6 +119,118 @@
 {#snippet calendarDate(date: string)}
   <time datetime={date.slice(0, 10)}>{formatCalendarDate(locale, date)}</time>
 {/snippet}
+
+{#snippet timestamp(value: string)}
+  <time datetime={value}>{utcTimestamp(value)} UTC</time>
+{/snippet}
+
+{#if cycle || backtest || form?.cycleRecorded || form?.cycleError}
+  <section class="panel cycle-panel" aria-labelledby="neon-compute-cycle-title" data-neon-compute-cycle={cycle?.state}>
+    <header class="panel-heading">
+      <h2 id="neon-compute-cycle-title">{t(locale, 'neonCycle.title')}</h2>
+    </header>
+    {#if cycle?.state === 'ready'}
+      <dl class="overview-facts cycle-totals">
+        <div>
+          <dt>{t(locale, 'neonCycle.estimate')}</dt>
+          <dd class="headline-value" data-neon-compute-cycle-total={cycle.forecast.amount}>
+            <bdi>{money(cycle.forecast)}</bdi>
+          </dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'neonCycle.observed')}</dt>
+          <dd><bdi>{money(cycle.observed)}</bdi></dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'neonCycle.remaining')}</dt>
+          <dd><bdi>{money(cycle.remaining)}</bdi></dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'forecast.scenarioRange')}</dt>
+          <dd>{t(locale, 'forecast.rangeAmounts', {
+            low: money(cycle.scenarioRange.low), high: money(cycle.scenarioRange.high)
+          })}</dd>
+        </div>
+      </dl>
+      <dl class="overview-facts cycle-dates">
+        <div>
+          <dt>{t(locale, 'metric.periodStart')}</dt>
+          <dd>{@render timestamp(cycle.periodStart)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'neonCycle.cutoff')}</dt>
+          <dd>{@render timestamp(cycle.observedEnd)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'metric.periodEnd')}</dt>
+          <dd>{@render timestamp(cycle.periodEnd)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'neonCycle.observedDays')}</dt>
+          <dd>{formatNumber(locale, cycle.observedDays)}</dd>
+        </div>
+      </dl>
+      <p class="panel-note cycle-note">{t(locale, 'neonCycle.method')}</p>
+      {#if data.canRecordCycleForecast}
+        <form class="cycle-action" method="POST" use:enhance={submit} aria-busy={pending === 'cycle'}>
+          <input type="hidden" name="operation" value="record_cycle_forecast" />
+          <button type="submit" class="button button-secondary" disabled={pending !== null}>
+            {t(locale, pending === 'cycle' ? 'neonCycle.saving' : 'neonCycle.save')}
+          </button>
+        </form>
+      {/if}
+    {:else if cycle?.state === 'unavailable'}
+      <p class="panel-note cycle-note" role="status">{t(locale, cycleUnavailableLabels[cycle.reason])}</p>
+    {/if}
+    {#if form?.cycleRecorded}
+      <p class="cycle-feedback" role="status">{t(locale, 'neonCycle.saved')}</p>
+    {:else if form?.cycleError === 'forecast_unavailable'}
+      <p class="cycle-feedback estimate-error" role="alert">{t(locale, 'neonCycle.saveUnavailable')}</p>
+    {/if}
+    {#if backtest}
+      <section class="cycle-backtest" aria-labelledby="neon-compute-cycle-backtest" data-neon-compute-cycle-backtest>
+        <header class="panel-heading">
+          <h3 id="neon-compute-cycle-backtest">{t(locale, 'neonCycle.history')}</h3>
+        </header>
+        <dl class="overview-facts">
+          <div>
+            <dt>{t(locale, 'metric.periodStart')}</dt>
+            <dd>{@render timestamp(backtest.periodStart)}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'metric.periodEnd')}</dt>
+            <dd>{@render timestamp(backtest.periodEnd)}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'neonCycle.issuedAt')}</dt>
+            <dd>{@render timestamp(backtest.issuedAt)}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'neonCycle.savedForecast')}</dt>
+            <dd><bdi>{money(backtest.forecast)}</bdi></dd>
+          </div>
+          {#if backtest.score}
+            <div>
+              <dt>{t(locale, 'neonCycle.measured')}</dt>
+              <dd><bdi>{money(backtest.score.actual)}</bdi></dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'forecast.utcMonthAccuracyError')}</dt>
+              <dd><bdi>{money(backtest.score.absoluteError)}</bdi></dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'neonCompute.observedAt')}</dt>
+              <dd>{@render timestamp(backtest.score.observedAt)}</dd>
+            </div>
+          {/if}
+        </dl>
+        {#if !backtest.score}
+          <p class="panel-note">{t(locale, 'neonCycle.waiting')}</p>
+        {/if}
+      </section>
+    {/if}
+  </section>
+{/if}
 
 {#snippet columns(label: string)}
   <thead>
@@ -228,6 +358,14 @@
   .estimate-form { margin-block: .75rem; padding: 0; }
   .estimate-form > .field { min-inline-size: min(100%, 9rem); }
   .estimate-error { color: var(--danger); }
+  .cycle-panel { border-block-start: 3px solid var(--accent); }
+  .cycle-totals { background: var(--accent-soft); }
+  .cycle-totals dd { margin-inline-start: 0; }
+  .cycle-totals dd:not(.headline-value) { margin-block-start: .34rem; }
+  .cycle-dates { padding-block: 1rem; }
+  .cycle-note { margin-block-start: .75rem; }
+  .cycle-action, .cycle-feedback { margin: 0 1rem 1rem; }
+  .cycle-backtest { border-block-start: 1px solid var(--border); }
   .quote-report { display: grid; gap: 1rem; }
   .quote-totals { padding-block: 1rem .75rem; }
   .quote-totals dt { color: var(--muted); }

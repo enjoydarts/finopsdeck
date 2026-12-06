@@ -1,6 +1,7 @@
-import {decimal,fetchNeonComputePage,instant,JsonNumber,neonComputePageSize,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
+import {decimal,fetchNeonComputePage,JsonNumber,neonComputePageSize,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
 import {neonAccountCredentials,neonHistoryFloor} from './neon-account.ts'
 import {neonAiGatewayDegraded} from './usage-adapters.ts'
+import {neonExactInstant as exactInstant} from './neon-time.ts'
 
 type Window = {start:string;end:string}
 type DailyCompute = {date:string;cuSeconds:string}
@@ -25,13 +26,6 @@ export function neonComputeWindow(start:unknown,end:unknown,now:Date): Window|nu
   if (start < '2024-03-01' || start < neonHistoryFloor(now.getTime()) || end > now.toISOString().slice(0,10) ||
     end <= start || Date.parse(end) - Date.parse(start) > 31 * day) return null
   return {start,end}
-}
-
-// Preserve fractional precision beyond milliseconds, including when converting explicit UTC offsets.
-function exactInstant(value:unknown) {
-  const normalized = instant(value)
-  const fraction = (value as string).match(/\.(\d+)/)?.[1] ?? ''
-  return normalized.slice(0,-1) + fraction.slice(3).replace(/0+$/,'') + 'Z'
 }
 
 function readTerm(period:Record<string,unknown>,window:Window,organizationPlan:unknown,now:Date): Term|Unavailable {

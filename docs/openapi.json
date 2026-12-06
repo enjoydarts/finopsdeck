@@ -697,6 +697,65 @@
         }
       }
     },
+    "/api/v1/neon-compute-cycle": {
+      "get": {
+        "operationId": "getNeonComputeCycle",
+        "summary": "Get the Neon compute billing-cycle forecast",
+        "description": "Reads a public USD compute projection for the active native billing cycle plus an issued forecast or its closed-cycle comparison. Uses saved usage and verified project cycle boundaries. External provider calls and writes are excluded.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local compute projection, backtest, and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NeonComputeCycleReport"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/neon-compute-estimate": {
       "get": {
         "operationId": "getNeonComputeEstimate",
@@ -4735,6 +4794,402 @@
               "additionalProperties": false
             },
             "maxItems": 31
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonComputeCycleReport": {
+        "type": "object",
+        "required": [
+          "forecast",
+          "backtest"
+        ],
+        "properties": {
+          "forecast": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "method",
+                  "quoteMethod",
+                  "plan",
+                  "rate",
+                  "projectIds",
+                  "periodStart",
+                  "periodEnd",
+                  "issuedAt",
+                  "quoteObservedAt",
+                  "boundaryEvidenceAt",
+                  "observedStart",
+                  "observedEnd",
+                  "observedDays",
+                  "remainingDays",
+                  "observed",
+                  "remaining",
+                  "forecast",
+                  "scenarioRange"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "ready"
+                  },
+                  "method": {
+                    "const": "neon_compute_cycle_daily_mean_v1"
+                  },
+                  "quoteMethod": {
+                    "const": "neon_compute_public_list_price"
+                  },
+                  "plan": {
+                    "type": "string",
+                    "enum": [
+                      "launch",
+                      "scale"
+                    ]
+                  },
+                  "rate": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency",
+                      "effectiveDate",
+                      "sourceUrl"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      },
+                      "effectiveDate": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "sourceUrl": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "projectIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50
+                  },
+                  "periodStart": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "issuedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "quoteObservedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "boundaryEvidenceAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "observedStart": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "observedEnd": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "observedDays": {
+                    "type": "integer",
+                    "minimum": 7,
+                    "maximum": 31
+                  },
+                  "remainingDays": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "observed": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "remaining": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "forecast": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "scenarioRange": {
+                    "type": "object",
+                    "required": [
+                      "low",
+                      "high"
+                    ],
+                    "properties": {
+                      "low": {
+                        "type": "object",
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "properties": {
+                          "amount": {
+                            "type": "string",
+                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                            "description": "Exact decimal string without exponent notation."
+                          },
+                          "currency": {
+                            "const": "USD"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "high": {
+                        "type": "object",
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "properties": {
+                          "amount": {
+                            "type": "string",
+                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                            "description": "Exact decimal string without exponent notation."
+                          },
+                          "currency": {
+                            "const": "USD"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "reason"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "unavailable"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "unconfirmed_boundary",
+                      "stale_evidence",
+                      "incomplete_history",
+                      "insufficient_days"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "periodStart",
+                  "periodEnd",
+                  "issuedAt",
+                  "forecast",
+                  "score"
+                ],
+                "properties": {
+                  "periodStart": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "issuedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "forecast": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "score": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "periodStart",
+                          "periodEnd",
+                          "issuedAt",
+                          "observedAt",
+                          "predicted",
+                          "actual",
+                          "absoluteError"
+                        ],
+                        "properties": {
+                          "periodStart": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "periodEnd": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "issuedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "observedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "predicted": {
+                            "type": "object",
+                            "required": [
+                              "amount",
+                              "currency"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currency": {
+                                "const": "USD"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "actual": {
+                            "type": "object",
+                            "required": [
+                              "amount",
+                              "currency"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currency": {
+                                "const": "USD"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "absoluteError": {
+                            "type": "object",
+                            "required": [
+                              "amount",
+                              "currency"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currency": {
+                                "const": "USD"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

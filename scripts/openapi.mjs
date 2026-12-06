@@ -54,6 +54,31 @@ const neonComputeQuote = object({
   daily:{...array(object({date,cuSeconds:decimal,estimatedCost:object(neonComputeUsd)})),maxItems:31}
 });
 
+const neonCycleUsd = object(neonComputeUsd);
+const neonCycleScope = {periodStart:utc,periodEnd:utc,issuedAt:utc};
+const neonCycleProjection = object({
+  state:literal('ready'),method:literal('neon_compute_cycle_daily_mean_v1'),
+  quoteMethod:literal('neon_compute_public_list_price'),
+  plan:choices('launch','scale'),rate:neonComputeQuote.properties.rate,
+  projectIds:{...array(text),maxItems:50},...neonCycleScope,
+  quoteObservedAt:utc,boundaryEvidenceAt:utc,observedStart:date,observedEnd:date,
+  observedDays:integers(7,31),remainingDays:integers(1),
+  observed:neonCycleUsd,remaining:neonCycleUsd,forecast:neonCycleUsd,
+  scenarioRange:object({low:neonCycleUsd,high:neonCycleUsd})
+});
+const neonCycleBacktest = object({
+  ...neonCycleScope,forecast:neonCycleUsd,score:nullable(object({
+    ...neonCycleScope,observedAt:utc,predicted:neonCycleUsd,actual:neonCycleUsd,absoluteError:neonCycleUsd
+  }))
+});
+const neonCycleReport = object({
+  forecast:{anyOf:[neonCycleProjection,object({
+    state:literal('unavailable'),
+    reason:choices('unconfirmed_boundary','stale_evidence','incomplete_history','insufficient_days')
+  }),nil]},
+  backtest:nullable(neonCycleBacktest)
+});
+
 function parse(path) {
   const url = new URL(path, root);
   return ts.createSourceFile(path, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -782,6 +807,7 @@ const schema = {
   AimlapiCostAnomalySeries: aimlapiCostAnomalySeries,
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   NeonComputeQuote: neonComputeQuote,
+  NeonComputeCycleReport: neonCycleReport,
   BusinessUnitCount: businessUnitCount,
   BusinessUnitCostSeries: businessCostSeries,
   BusinessUnitCostReport: businessCostReport,
@@ -875,6 +901,11 @@ const document = {
         parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
+    '/api/v1/neon-compute-cycle': operation('getNeonComputeCycle','Get the Neon compute billing-cycle forecast',
+      'Reads a public USD compute projection for the active native billing cycle plus an issued forecast or its closed-cycle comparison. Uses saved usage and verified project cycle boundaries. External provider calls and writes are excluded.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+      jsonResponse('Local compute projection, backtest, and read time.',
+        object({data:ref('NeonComputeCycleReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/neon-compute-estimate': operation('getNeonComputeEstimate','Get a saved Neon compute estimate',
       'Reads a public USD list-price compute estimate for one connection and a closed UTC window with an exclusive end. Returns null when no active saved estimate is available. Does not call Neon or include amounts charged.',
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],

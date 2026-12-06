@@ -1,7 +1,9 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, type ActionFailure } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
-import { sessionCookie } from '$lib/server/auth';
+import { findWorkspaceSession, sessionCookie } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
+import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
+import { recordNeonComputeCycleIssue, recordNeonComputeCycleOutcome } from '$lib/server/neon-compute-cycle-issues';
 import { loadNeonComputeEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { neonHistoryFloor } from '../../../../../../../../packages/providers/src/neon-account.ts';
@@ -9,6 +11,15 @@ import { neonComputeWindow } from '../../../../../../../../packages/providers/sr
 import type { Actions, PageServerLoad } from './$types';
 
 const invalidRange = 'invalid_range';
+const unavailableForecast = 'forecast_unavailable';
+type EstimateForm = {
+  from?:string;
+  to?:string;
+  error?:string;
+  retryAt?:number | null;
+  cycleRecorded?:boolean;
+  cycleError?:typeof unavailableForecast;
+};
 const dayMilliseconds = 86_400_000;
 const dateString = (instant:number) => new Date(instant).toISOString().slice(0,10);
 
@@ -21,6 +32,8 @@ export const load: PageServerLoad = async ({locals,params}) => {
   if (!estimate) error(404,t(locals.locale,'error.connectionNotFound'));
   const {connection,active,quote} = estimate;
   const now = Date.now();
+  const cycle = await loadNeonComputeCycle(locals.env.DB,params.id,new Date(now),estimate);
+  const canCheck = active && hasWorkspacePermission(locals.member?.role,'admin');
   const latest = dateString(now - dayMilliseconds);
   const earliest = neonHistoryFloor(now);
   const window = quote && neonComputeWindow(quote.start,quote.end,new Date(now));
@@ -28,18 +41,38 @@ export const load: PageServerLoad = async ({locals,params}) => {
     connection,quote,earliest,latest,
     from:window?.start ?? latest.slice(0,8) + '01',
     to:window ? dateString(Date.parse(window.end) - dayMilliseconds) : latest,
-    canCheck:active && hasWorkspacePermission(locals.member?.role,'admin')
+    canCheck,
+    cycleForecast:cycle.forecast,cycleBacktest:cycle.backtest,canRecordCycleForecast:canCheck && cycle.recordable
   };
 };
 
 export const actions: Actions = {
-  default: async ({locals,params,request,cookies}) => {
+  default: async ({locals,params,request,cookies}):Promise<EstimateForm | ActionFailure<EstimateForm>> => {
     const member = locals.member;
     if (!member || !hasWorkspacePermission(member.role,'admin')) error(403,t(locals.locale,'error.forbidden'));
     const body = await readForm(request,locals.locale,1024);
+    const now = new Date();
+    const sessionToken = cookies.get(sessionCookie);
+    if (body.has('operation')) {
+      if ([...body].length !== 1 || body.get('operation') !== 'record_cycle_forecast') {
+        return fail(400,{cycleError:unavailableForecast});
+      }
+      const {DB} = locals.env;
+      const estimate = await loadNeonComputeEstimate(DB,params.id);
+      const cycle = await loadNeonComputeCycle(DB,params.id,now,estimate);
+      if (!estimate?.quote || !cycle.recordable || cycle.forecast?.state !== 'ready') {
+        return fail(409,{cycleError:unavailableForecast});
+      }
+      if (request.signal.aborted) return fail(409,{cycleError:unavailableForecast});
+      const session = await findWorkspaceSession(DB,sessionToken);
+      if (!session || session.id !== member.id || !hasWorkspacePermission(session.role,'admin')) {
+        error(403,t(locals.locale,'error.forbidden'));
+      }
+      const recorded = await recordNeonComputeCycleIssue(DB,params.id,estimate.quote,cycle.forecast);
+      return recorded ? {cycleRecorded:true} : fail(409,{cycleError:unavailableForecast});
+    }
     const from = submittedDate(body.get('from'));
     const to = submittedDate(body.get('to'));
-    const now = new Date();
     const toTimestamp = Date.parse(to);
     const end = Number.isFinite(toTimestamp) && dateString(toTimestamp) === to ? dateString(toTimestamp + dayMilliseconds) : '';
     const window = neonComputeWindow(from,end,now);
@@ -47,9 +80,13 @@ export const actions: Actions = {
       return fail(400,{error:invalidRange,from,to,retryAt:null});
     }
     const result = await runNeonComputeReview(locals.env,params.id,window,{
-      sessionToken:cookies.get(sessionCookie),memberId:member.id,now,signal:request.signal
+      sessionToken,memberId:member.id,now,signal:request.signal
     });
     if ('error' in result) return fail(result.status,{error:result.error,from,to,retryAt:result.retryAt});
+    if (result.quote.periodEnd !== null) {
+      await recordNeonComputeCycleOutcome(locals.env.DB,params.id,result.quote)
+        .catch(()=>console.warn('neon_compute_cycle_outcome_unavailable'));
+    }
     return {from:result.quote.start,to:dateString(Date.parse(result.quote.end) - dayMilliseconds)};
   }
 };

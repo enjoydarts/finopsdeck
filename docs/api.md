@@ -202,6 +202,12 @@ The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and c
 
 The result uses the method `neon_compute_public_list_price` and includes the selected UTC dates (start inclusive, end exclusive), observed billing-period bounds and plan, and the published rate and source. The total, daily breakdown and project breakdown contain CU-seconds and USD estimates as exact decimal strings. An open billing period has a null `periodEnd`. The estimate covers compute on Launch and Scale. It excludes other products, adjustments, negotiated discounts and taxes. [Neon evidence requirements](audits/neon.md#compute-estimate)
 
+### Neon compute cycle forecast
+
+`GET /api/v1/neon-compute-cycle?connectionId=<uuid>` reads the local public USD compute forecast and the most recent eligible backtest for one Neon connection. The response includes `data.forecast`, `data.backtest`, and `meta.asOf`. A missing quote or inactive connection has a null forecast. An open quote that cannot qualify returns `unavailable` and a reason. The read does not create an archive or contact Neon.
+
+A ready projection specifies the native UTC boundary, the exact covered dates with an exclusive end, the observed subtotal, remaining estimate, total projection, and scenario range as decimal strings. The backtest reports a saved comparison when one is available, or the latest issued forecast while waiting for a complete matching cycle. A comparison includes its observation time and absolute error in the public compute estimate, in source USD. [Evidence and issuance rules](audits/neon.md#compute-billing-cycle-forecast)
+
 ### Business unit costs
 
 `GET /api/v1/business-unit-costs?countId=<uuid>` reads the saved manual count identified by the Costs screen URL. Authentication is required. A valid UUID without a saved count returns `404`. The report includes the connection, optional project, inclusive UTC dates, count unit, whole-number quantity, revision and update time. It uses Anthropic, OCI, OpenAI and OpenRouter daily cost evidence or AI/ML API verified posted model debits. Project costs apply the effective basis-point allocation at each day's cutoff.
@@ -209,6 +215,8 @@ The result uses the method `neon_compute_public_list_price` and includes the sel
 Each original currency series includes `total`, `perUnit`, `missingCostDays`, `missingAllocationDays` and eligible daily `readings`. Total and ratio use decimal strings or null. Complete coverage is required for the total. A zero count withholds the ratio, and `belowPrecision` identifies a nonzero ratio rounded below the calculation precision. `state` is `ready` when a per-currency report can be returned, `unavailable` when no eligible series can be selected, or `too_many` at the report limit. Field availability can vary by currency. [Financial semantics](billing-coverage.md#business-unit-costs)
 
 ## MCP
+
+`get_neon_compute_cycle` reads the same `forecast` and `backtest` as the REST endpoint. Pass one `connectionId`. Capture and provider reads require the workspace application. [REST contract](#neon-compute-cycle-forecast)
 
 `get_neon_compute_estimate` accepts the same `connectionId` and returns the saved result in `data` with the read time in `asOf`. It makes no provider requests. [REST contract](#neon-compute-estimate)
 

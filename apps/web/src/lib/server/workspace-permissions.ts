@@ -93,6 +93,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/api/v1/business-unit-costs',workspaceRead],
   ['/api/v1/connections/[id]',workspaceRead],
   ['/api/v1/health',workspaceRead],
+  ['/api/v1/neon-compute-cycle',workspaceRead],
   ['/api/v1/neon-compute-estimate',workspaceRead],
   ['/api/v1/openrouter-unit-costs',workspaceRead],
   ['/authorize',endpoint({GET:'owner',POST:'owner'})],

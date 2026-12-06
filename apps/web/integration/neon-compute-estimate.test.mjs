@@ -25,6 +25,8 @@ const to = '2026-12-04';
 const start = '2026-12-03T00:00:00.000Z';
 const middle = '2026-12-04T00:00:00.000Z';
 const end = '2026-12-05T00:00:00.000Z';
+const cycleStart = '2026-11-28T00:00:00.000Z';
+const cycleEnd = '2026-12-08T00:00:00.000Z';
 const secret = () => randomBytes(32).toString('base64url');
 const usd = amount => ({ amount, currency: 'USD' });
 const emptyEstimate = /No saved compute estimate for this connection\./;
@@ -51,7 +53,8 @@ function fixtureUpstream(context, settings) {
     const url = new URL(request.url);
     const { db, state } = context.getStore();
     await db.prepare('INSERT INTO fixture_neon_reads VALUES (?, ?, ?)').bind(state.mode, url.pathname, url.search).run();
-    const requiredKey = state.mode === 'replacement' ? replacementKey : apiKey;
+    const cycle = state.mode === 'cycle-open' || state.mode === 'cycle-closed';
+    const requiredKey = state.mode === 'replacement' || cycle ? replacementKey : apiKey;
     if (request.method !== 'GET' || request.redirect !== 'manual' || url.origin !== 'https://console.neon.tech' ||
         request.headers.get('authorization') !== 'Bearer ' + requiredKey) {
       throw new Error('Unexpected Neon compute fixture request');
@@ -62,6 +65,20 @@ function fixtureUpstream(context, settings) {
     }
     if (url.pathname !== consumptionPath) throw new Error('Unexpected Neon compute fixture route');
     const page = url.searchParams.get('cursor');
+    if (cycle) {
+      const closed = state.mode === 'cycle-closed';
+      const { cycleStart, cycleEnd } = settings;
+      const cutoff = closed ? cycleEnd : '2026-12-06T00:00:00.000Z';
+      if (page !== null || url.searchParams.get('from') !== cycleStart || url.searchParams.get('to') !== cutoff) {
+        throw new Error('Unexpected Neon native cycle window');
+      }
+      const edge = i => new Date(Date.parse(cycleStart) + i * 86_400_000).toISOString();
+      return Response.json({ projects: ['alpha-fixture','beta-fixture'].map((id,index) => ({
+        project_id: id,
+        periods: [{ ...periods[index], period_start: cycleStart, ...(closed && { period_end: cycleEnd }),
+          consumption: Array.from({ length: closed ? 10 : 8 }, (_,i) => day(edge(i),edge(i+1),index ? 0 : i < 8 ? 3600 : 10800)) }]
+      })) });
+    }
     if (page === null) {
       return Response.json({ projects: [project('alpha-fixture', 0, 3600, 0)], pagination: { cursor } });
     }
@@ -73,7 +90,8 @@ function fixtureUpstream(context, settings) {
 }
 
 function fixtureWorker(main) {
-  const values = { organizationId, organizationPath, consumptionPath, apiKey, replacementKey, cursor, start, middle, end };
+  const values = { organizationId, organizationPath, consumptionPath, apiKey, replacementKey, cursor, start, middle, end,
+    cycleStart, cycleEnd };
   return `
     import worker from ${JSON.stringify('./' + basename(main))};
     import { AsyncLocalStorage } from 'node:async_hooks';
@@ -169,17 +187,18 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         assert.equal(response.status, 200);
         return (await response.json()).data;
       };
-      const mcp = async () => {
+      const callMcp = async name => {
         const response = await request('/mcp', {
           method: 'POST', headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
-            params: { name: 'get_neon_compute_estimate', arguments: { connectionId } } })
+            params: { name, arguments: { connectionId } } })
         });
         assert.equal(response.status, 200);
         const result = await response.json();
         assert.ok(result.result?.structuredContent, 'MCP returns the structured estimate');
-        return result.result.structuredContent.data;
+        return result.result.structuredContent;
       };
+      const mcp = async () => (await callMcp('get_neon_compute_estimate')).data;
       const assertPages = (rows, mode) => {
         assert.deepEqual(rows.map(row => [row.mode, row.path]), [
           [mode, organizationPath], [mode, consumptionPath], [mode, consumptionPath]
@@ -294,6 +313,92 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.match(pausedPage, emptyEstimate);
       assert.doesNotMatch(pausedPage, savedTotal);
       assert.deepEqual(await reads(), afterReplacement);
+
+      // Stage the fresh collection below without scheduling a background job in the harness.
+      await DB.prepare("UPDATE connections SET status = 'connected' WHERE id = ?").bind(connectionId).run();
+      const cycleReview = lastDate => post(pagePath, { from: cycleStart.slice(0,10), to: lastDate }, admin);
+      const capture = cookie => post(pagePath, { operation: 'record_cycle_forecast' }, cookie);
+      const cyclePath = '/api/v1/neon-compute-cycle?connectionId=' + connectionId;
+      const cycleRead = async at => {
+        const response = await request(cyclePath, { headers: bearer });
+        assert.equal(response.status, 200);
+        const envelope = await response.json();
+        const tool = await callMcp('get_neon_compute_cycle');
+        assert.equal(envelope.meta.asOf, at);
+        assert.equal(tool.asOf, at);
+        assert.deepEqual(tool.data, envelope.data);
+        return envelope.data;
+      };
+      const issues = async () => (await DB.prepare(
+        'SELECT issued_at, forecast, outcome FROM neon_compute_cycle_issues WHERE connection_id = ? ORDER BY period_end'
+      ).bind(connectionId).all()).results;
+
+      await setState('2026-12-06T09:00:00Z', 'cycle-open');
+      assert.equal((await (await cycleReview('2026-12-05')).json()).type, 'success');
+      const openReads = await reads();
+      assert.deepEqual(openReads.slice(afterReplacement.length).map(row => row.path), [organizationPath, consumptionPath]);
+      const inventoryAt = '2026-12-06T09:04:00.000Z';
+      const detailAt = '2026-12-06T09:05:00.000Z';
+      await DB.batch([
+        DB.prepare('UPDATE connections SET resource_inventory_at = ? WHERE id = ?').bind(inventoryAt, connectionId),
+        ...['alpha-fixture','beta-fixture'].flatMap(id => [
+          DB.prepare('INSERT INTO collection_resources (connection_id,resource_id,name,seen_at) VALUES (?,?,?,?)')
+            .bind(connectionId, 'project/' + id, id, inventoryAt),
+          DB.prepare(`INSERT INTO metric_current
+            (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+              observed_at,period_start,period_end,reset_at)
+            VALUES (?,?,'neon.billing_period_compute_unit_seconds','period_total',?,'compute_unit_seconds','api',
+              'actual','resource','complete',?,?,?,?)`)
+            .bind(connectionId, 'project/' + id, id === 'alpha-fixture' ? '28800' : '0', detailAt, cycleStart, cycleEnd, cycleEnd)
+        ])
+      ]);
+      const issuedAt = '2026-12-06T09:06:00.000Z';
+      await setState(issuedAt, 'cycle-open');
+      assert.equal((await request(cyclePath)).status, 401);
+      const before = await cycleRead(issuedAt);
+      assert.equal(before.forecast.state, 'ready');
+      assert.equal(before.forecast.observedDays, 8);
+      assert.deepEqual(before.forecast.forecast, usd('1.06'));
+      assert.equal(before.backtest, null);
+      assert.match(await readPage(), /data-neon-compute-cycle-total="1\.06"/);
+      assert.equal((await capture(viewer)).status, 403);
+      assert.deepEqual(await issues(), []);
+      const firstCapture = await (await capture(admin)).json();
+      assert.equal(firstCapture.type, 'success');
+      assert.equal(parse(firstCapture.data).cycleRecorded, true);
+      const frozen = await issues();
+      assert.equal(frozen.length, 1);
+      assert.equal(frozen[0].issued_at, issuedAt);
+      assert.equal(frozen[0].outcome, null);
+      const laterAt = '2026-12-06T09:15:00.000Z';
+      await setState(laterAt, 'cycle-open');
+      const later = await cycleRead(laterAt);
+      assert.equal(later.backtest.issuedAt, issuedAt);
+      assert.equal(later.backtest.score, null);
+      const retry = await (await capture(admin)).json();
+      assert.equal(retry.type, 'failure');
+      assert.equal(retry.status, 409);
+      assert.deepEqual(await issues(), frozen);
+      assert.deepEqual(await reads(), openReads);
+
+      const closedAt = '2026-12-08T03:00:00.000Z';
+      await setState(closedAt, 'cycle-closed');
+      assert.equal((await (await cycleReview('2026-12-07')).json()).type, 'success');
+      const closedReads = await reads();
+      assert.deepEqual(closedReads.slice(openReads.length).map(row => row.path), [organizationPath, consumptionPath]);
+      const after = await cycleRead(closedAt);
+      assert.equal(after.forecast, null);
+      assert.deepEqual(after.backtest.score, {
+        periodStart: cycleStart, periodEnd: cycleEnd, issuedAt, observedAt: closedAt,
+        predicted: usd('1.06'), actual: usd('1.484'), absoluteError: usd('0.424')
+      });
+      const [scored] = await issues();
+      assert.equal(scored.forecast, frozen[0].forecast);
+      assert.deepEqual(JSON.parse(scored.outcome), after.backtest.score);
+      assert.deepEqual(await reads(), closedReads);
+      await DB.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(connectionId).run();
+      assert.deepEqual(await cycleRead(closedAt), {forecast:null, backtest:null});
+      assert.deepEqual(await reads(), closedReads);
     } finally {
       await server.close();
       await rm(root, { recursive: true, force: true });
