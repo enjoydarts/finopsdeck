@@ -1,6 +1,6 @@
 import {
   createProviderHttp, currency, decimal, instant, JsonNumber, object, previousUtcDay, ProviderError, validateCredentials,
-  type CollectionPage, type CollectionResource, type CollectionSource, type Manifest, type ProviderObservation
+  type CollectionPage, type CollectionResource, type CollectionSource, type Manifest, type ProviderObservation, type WithdrawnCost
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {posthogBillingPath, posthogOrigins, readPosthogSpend} from './adapter.ts'
@@ -63,7 +63,7 @@ function entries(payload: Record<string,unknown>, limit?: number): unknown[] {
   return payload.results
 }
 
-function pageCursor(value: unknown, expected: URL) {
+function pageCursor(value: unknown, expected: URL, invoicePageSize?: number) {
   if (value === null) return undefined
   if (typeof value !== 'string' || !value.length || value.length > 4096) throw new ProviderError('invalid_response')
   const next = URL.parse(value,expected)
@@ -71,6 +71,14 @@ function pageCursor(value: unknown, expected: URL) {
     next.username || next.password || next.hash) throw new ProviderError('invalid_response')
   const [cursor, ...duplicates] = next.searchParams.getAll('cursor')
   if (!cursor || cursor.length > 512 || duplicates.length || /[\x00-\x1f\x7f]/.test(cursor)) throw new ProviderError('invalid_response')
+  if (invoicePageSize !== undefined) {
+    // Invoice pagination must keep the original unfiltered query and page size.
+    const limits = next.searchParams.getAll('limit')
+    if (limits.length > 1 || (limits.length && limits[0] !== String(invoicePageSize)) ||
+      [...next.searchParams.keys()].some(key => key !== 'cursor' && key !== 'limit')) {
+      throw new ProviderError('invalid_response')
+    }
+  }
   return cursor
 }
 
@@ -87,7 +95,7 @@ async function readPages(
     const response = await reader.get(route,params)
     const results = entries(response,rowsPerPage)
     rows.push(...results)
-    const cursor = pageCursor(response.next,expected)
+    const cursor = pageCursor(response.next,expected,route === 'invoices/' ? rowsPerPage : undefined)
     if (route !== 'invoices/') {
       const count = BigInt(decimal(response.count,true))
       expectedCount ??= count
@@ -135,9 +143,9 @@ function projectId(value: unknown): string {
   return 'project/' + id
 }
 
-function readInvoices(rows: unknown[], billingAccountId: string) {
+function readInvoices(rows: unknown[], billingAccountId: string, observedAt: string) {
   const metrics: RawMetric[] = []
-  const adjustments: RawMetric[] = []
+  const withdrawnCosts: WithdrawnCost[] = []
   const resources: CollectionResource[] = []
   const seen = new Set<string>()
   for (const entry of rows) {
@@ -147,8 +155,11 @@ function readInvoices(rows: unknown[], billingAccountId: string) {
       throw new ProviderError('invalid_response')
     }
     seen.add(resourceId)
-    const voided = row.status === 'void'
-    if (row.currency === null || (voided && (row.currency == null || row.period_start == null || row.period_end == null))) continue
+    if (row.status === 'void') {
+      withdrawnCosts.push({metricId:'posthog.invoice_total',resourceId,observedAt,billingAccountId})
+      continue
+    }
+    if (row.currency === null) continue
     const periodStart = instant(row.period_start)
     const periodEnd = instant(row.period_end)
     // Stripe can issue a one-off invoice with an empty service period.
@@ -159,20 +170,16 @@ function readInvoices(rows: unknown[], billingAccountId: string) {
       resourceId,currency:currency(row.currency),...chargePeriod,
       ...(created ? {reportedDate:created.slice(0,10)} : {})
     }
-    const total = voided ? '0' : decimal(row.total)
+    const total = decimal(row.total)
     const totalMetric: RawMetric = ['invoice_total',total,{...details,costEvidence:{
       billingAccountId,billedCost:total,
       ...(periodEnd > periodStart ? {billingPeriodStart:periodStart,billingPeriodEnd:periodEnd} : {})
     }}]
-    if (voided) {
-      adjustments.push(totalMetric)
-      continue
-    }
     metrics.push(totalMetric)
     metrics.push(['invoice_amount_due',row.amount_due,details],['invoice_amount_paid',row.amount_paid,details])
     resources.push({id:resourceId,name:resourceName(row.number,String(row.id))})
   }
-  return {metrics,resources,adjustments}
+  return {metrics,resources,withdrawnCosts}
 }
 
 function readProductLimits(payload: Record<string,unknown>, now: string, spend?: NonNullable<RawMetric[2]>) {
@@ -242,20 +249,19 @@ function readDailySpend(
 interface Report {
   source: CollectionSource & {id:SourceId}
   observations: ProviderObservation[]
-  costObservations?: ProviderObservation[]
+  withdrawnCosts?: WithdrawnCost[]
   resources?: CollectionResource[]
   retryAt?: number
 }
 
 async function report(id: SourceId, ctx: ReadContext, read: Promise<{
-  metrics:RawMetric[]; resources?:CollectionResource[]; adjustments?:RawMetric[]
+  metrics:RawMetric[]; resources?:CollectionResource[]; withdrawnCosts?:WithdrawnCost[]
 }>): Promise<Report> {
   try {
-    const {metrics,resources,adjustments} = await read
+    const {metrics,resources,withdrawnCosts} = await read
     const points = metrics.length ? observations(ctx,metrics) : []
-    const costObservations = adjustments?.length ? observations(ctx,adjustments) : undefined
-    const status = points.length || costObservations?.length || resources?.length ? 'available' : 'no_data'
-    return {source:{id,status},observations:points,resources,costObservations}
+    const status = points.length || withdrawnCosts?.length || resources?.length ? 'available' : 'no_data'
+    return {source:{id,status},observations:points,resources,withdrawnCosts}
   } catch (cause) {
     const error = cause instanceof ProviderError ? cause.code : 'upstream_error'
     return {source:{id,status:'unavailable',error},observations:[],retryAt:cause instanceof ProviderError ? cause.retryAt : undefined}
@@ -269,7 +275,7 @@ async function readNativeReport(reader: Read, ctx: ReadContext) {
 
 function billingPage(results: Report[], snapshot: boolean, continuation = false, nextCursor?: string): CollectionPage {
   const points = results.flatMap(result => result.observations)
-  const costObservations = results.flatMap(result => result.costObservations ?? [])
+  const withdrawnCosts = results.flatMap(result => result.withdrawnCosts ?? [])
   const sources = results.map(result => result.source)
   const error = sources.find(source => source.error)?.error
   const retryAt = Math.max(0,...results.map(result => result.retryAt ?? 0))
@@ -290,7 +296,7 @@ function billingPage(results: Report[], snapshot: boolean, continuation = false,
   return {
     observations:points,sources,
     ...(snapshot ? {refreshMetricIds} : {}),
-    ...(costObservations.length ? {costObservations} : {}),
+    ...(withdrawnCosts.length ? {withdrawnCosts} : {}),
     ...(resources === undefined ? {} : {resources}),
     ...(nextCursor ? {nextCursor} : {}),
     ...(error === undefined ? {} : {error}),
@@ -342,7 +348,8 @@ export async function collectPosthogBilling(
   }
 
   const snapshot = [
-    report('invoices',ctx,readPages(reader,'invoices/',{},invoicePageLimit).then(rows => readInvoices(rows,reader.billingAccountId))),
+    report('invoices',ctx,readPages(reader,'invoices/',{},invoicePageLimit)
+      .then(rows => readInvoices(rows,reader.billingAccountId,now))),
     report('current_spend',ctx,currentSpend.then(({metrics}) => ({metrics:metrics.map(([key,value,details]): RawMetric => [
       key,value,{...details,costEvidence:{billingAccountId:reader.billingAccountId}}
     ])}))),

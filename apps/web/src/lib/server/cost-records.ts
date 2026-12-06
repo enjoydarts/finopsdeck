@@ -1,3 +1,4 @@
+import { activePosthogInvoice, posthogInvoiceNotVoided } from './posthog-invoice-voids.ts';
 import { activeVercelTeamLedgerDay } from './vercel-billing-coverage.ts';
 import { activeOpenRouterLedgerDay } from './openrouter-activity-evidence.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -213,10 +214,13 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
         AND receipt.charge_date=substr(${input('charge_period_start')},1,10)
         AND (${input('completeness')}='unknown' OR ${input('mapping_version')}='${ambiguousCloudflareDay}'
           OR receipt.observed_at>=${input('observed_at')})))` : '';
+    const allowInvoice = batch.some(record => record.metricId === 'posthog.invoice_total')
+      ? `AND (${input('metric_id')} <> 'posthog.invoice_total'
+        OR ${posthogInvoiceNotVoided(input('billing_account_key'),input('resource_id'))})` : '';
     statements.push(db.prepare(`INSERT INTO cost_records (connection_id, ${columns.join(', ')})
       SELECT c.id, ${columns.map((_,index) => `r.value ->> '$[${index}]'`).join(', ')}
       FROM connections c CROSS JOIN json_each(?) r
-      WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard} ${allowCharge}
+      WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard} ${allowCharge} ${allowInvoice}
       ON CONFLICT (connection_id, source_record_key) DO UPDATE SET
         ${columns.slice(1).map(column => `${column} = excluded.${column}`).join(', ')}
       WHERE ${cloudflare ? `(excluded.metric_id GLOB 'cloudflare.daily_*billed_usage_cost' AND excluded.scope='account'
@@ -279,7 +283,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded',
       '${githubPersonalAbsenceVersion}','${githubOrganizationAbsenceVersion}')
-      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeGitHubOrganizationLedgerDay()}
+      AND ${activeNovitaInvoice('m')} AND ${activePosthogInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeGitHubOrganizationLedgerDay()}
       AND ${activeVercelTeamLedgerDay()}
       AND ${activeOpenRouterLedgerDay()}
       AND (m.metric_id<>'${moonshotDailyCharge}' OR (m.reported_cost IS NOT NULL AND ${uncontradictedMoonshotBill('m')}))

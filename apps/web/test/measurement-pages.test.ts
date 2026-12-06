@@ -8,7 +8,7 @@ test('usage pagination counts activity separately from limits, sorts the whole r
   using sqlite = new DatabaseSync(':memory:');
   for (const name of ['0001_initial.sql', '0013_collection_inventory.sql', '0014_collection_history.sql', '0015_cost_records.sql',
     '0037_reported_cost_dates.sql', '0080_moonshot_wallet_receipts.sql', '0083_openrouter_activity_receipts.sql',
-    '0113_cloudflare_daily_meter_blocks.sql', '0124_issued_forecast_samples.sql']) {
+    '0113_cloudflare_daily_meter_blocks.sql', '0124_issued_forecast_samples.sql', '0158_posthog_void_invoices.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + name, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)

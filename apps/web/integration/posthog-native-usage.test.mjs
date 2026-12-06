@@ -28,12 +28,30 @@ function fixtureWorker(main) {
       constructor(...args) { super(...(args.length ? args : [Date.now()])); }
       static now() { return context.getStore()?.report.now_ms ?? ActualDate.now(); }
     };
+    // Match only the PostHog batch's authority check to the fixture's fixed Worker clock.
+    function posthogFixtureDB(binding,now) {
+      if (!Number.isSafeInteger(now) || now < 0) throw new Error('Invalid PostHog fixture clock');
+      const wallClock = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+      return new Proxy(binding,{get(target,key) {
+        if (key==='prepare') return sql => {
+          if (sql.trimStart().startsWith('UPDATE connections SET lease_token = ?') &&
+              sql.includes("provider_id = 'posthog'") &&
+              sql.includes('lease_until > '+wallClock) && sql.includes('processing_until > '+wallClock)) {
+            sql = sql.replaceAll(wallClock,String(now));
+          }
+          return target.prepare(sql);
+        };
+        const property = Reflect.get(target,key,target);
+        return typeof property==='function' ? property.bind(target) : property;
+      }});
+    }
     const withReport = name => async (event, env, ctx) => {
       const query = name === 'queue'
         ? 'UPDATE fixture_posthog_report SET invocation=invocation+1 RETURNING *'
         : 'SELECT * FROM fixture_posthog_report';
       const report = await env.DB.prepare(query).first();
-      return context.run({ db: env.DB, report }, () => worker[name](event, env, ctx));
+      const workerEnv = name==='queue' ? {...env,DB:posthogFixtureDB(env.DB,report.now_ms)} : env;
+      return context.run({ db: env.DB, report }, () => worker[name](event, workerEnv, ctx));
     };
     export default { ...worker, fetch: withReport('fetch'), queue: withReport('queue') };
 

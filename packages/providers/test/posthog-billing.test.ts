@@ -10,6 +10,9 @@ const date = '2026-11-27'
 const origin = 'https://eu.posthog.com'
 const path = '/api/organizations/' + organizationUuid + '/billing/'
 const manifest = findProvider('posthog')!
+const withdrawal = (id: string, billingAccountId = 'eu/' + organizationUuid) => ({
+  metricId:'posthog.invoice_total',resourceId:'invoice/' + id,observedAt:now,billingAccountId
+})
 const snapshot = {kind:'snapshot',observedAt:now} as const
 const history = {kind:'history',observedAt:now,date} as const
 const invoice = {
@@ -69,6 +72,7 @@ test('PostHog requests native usage and catalog only from the organization snaps
     return Response.json({count:0,results:[],next:null})
   }))
   assert.equal(routes.length,8)
+  assert.equal(result.withdrawnCosts,undefined)
   assert.equal(result.error,undefined)
   assert.equal(result.nextCursor,undefined)
   assert.deepEqual(result.sources?.at(-1),{id:'native_usage',status:'available'})
@@ -93,13 +97,15 @@ test('PostHog caps snapshot partitions while finishing both billing inventories 
     const next = new URL(url)
     next.searchParams.set('cursor',String(index + 1))
     return Response.json({count:8,next:index < (invoices ? 4 : 8) ? next : null,
-      results:[invoices ? {...invoice,id:'invoice_' + index} : series('2026-11-29',String(index))]})
+      results:[invoices ? (index === 4 ? {id:'in_void',status:'void'} : {...invoice,id:'invoice_' + index})
+        : series('2026-11-29',String(index))]})
   })
   const first = await syncProviderPage('posthog',credentials,snapshot,fetcher)
   assert.equal(first.error,undefined)
   assert.equal(reads.length,16)
   assert.ok(first.nextCursor)
-  assert.equal(first.observations.filter(point => point.metricId === 'posthog.invoice_total').length,4)
+  assert.equal(first.observations.filter(point => point.metricId === 'posthog.invoice_total').length,3)
+  assert.deepEqual(first.withdrawnCosts,[withdrawal('in_void')])
   assert.equal(first.observations.filter(point => point.metricId === 'posthog.daily_project_spend').length,8)
   assert.ok(first.refreshMetricIds?.includes('posthog.invoice_total'))
   assert.ok(!first.refreshMetricIds?.includes('posthog.native_product_usage'))
@@ -108,21 +114,24 @@ test('PostHog caps snapshot partitions while finishing both billing inventories 
   assert.equal(second.nextCursor,undefined)
   assert.deepEqual(second.refreshMetricIds,['posthog.native_product_usage','posthog.native_product_usage_limit'])
   assert.equal(second.observations.length,2)
+  assert.equal(second.withdrawnCosts,undefined)
   await assert.rejects(syncProviderPage('posthog',credentials,{...snapshot,cursor:'unrecognized'},async () => assert.fail()),
     {code:'unsupported_cursor'})
 })
 
-test('PostHog keeps monetary observations while native usage is unavailable', async () => {
+test('PostHog keeps monetary observations and confirmed voids while native usage is unavailable', async () => {
   const deadline = 'Tue, 01 Dec 2026 00:00:00 GMT'
   const page = await syncProviderPage('posthog',credentials,snapshot,api(route => {
     if (route === 'spend/') return Response.json(spend)
     if (route === 'usage/') return new Response(null,{status:429,headers:{'Retry-After':deadline}})
+    if (route === 'invoices/') return Response.json({next:null,results:[{id:'in_void',status:'void'}]})
     assert.notEqual(route,'products/')
     return Response.json({count:0,results:[],next:null})
   }))
   assert.equal(page.error,'rate_limited')
   assert.equal(page.retryAt,Date.parse(deadline))
   assert.ok(page.observations.some(point => point.metricId === 'posthog.current_period_spend'))
+  assert.deepEqual(page.withdrawnCosts,[withdrawal('in_void')])
   assert.ok(!page.refreshMetricIds?.includes('posthog.native_product_usage'))
   assert.deepEqual(page.sources?.at(-1),{id:'native_usage',status:'unavailable',error:'rate_limited'})
 })
@@ -134,15 +143,16 @@ test('PostHog preserves issued invoice currency and date, current spend, and exp
       if (url.searchParams.has('cursor')) {
         assert.deepEqual([...url.searchParams], [['limit','100'],['cursor','p+/=?&junk']])
         return Response.json({next:null,previous:null,results:[
-          {...invoice,id:'in_void',status:'void'},
-          {...invoice,id:'in_void_no_currency',status:'void',currency:null},
+          {...invoice,id:'in_void',status:'void',currency:'gbp',period_start:'2026-11-01T00:00:00Z',
+            period_end:'2026-12-01T00:00:00Z'},
+          {id:'in_sparse_void',status:'void'},
           {...invoice,id:'in_void_no_period',status:'void',period_start:null},
-          {...invoice,id:'in_open',number:null,status:'open',currency:'usd',total:'12.33',amount_due:'12.33',amount_paid:'0',created:null}
+          {...invoice,id:'in_open',number:null,status:'open',currency:'usd',total:'12.33',amount_due:'12.33',amount_paid:'0',created:null},
+          {...invoice,id:'in_zero',status:'open',total:'0',amount_due:'0',amount_paid:'0'},
+          {...invoice,id:'in_uncollectible',status:'uncollectible',total:'5',amount_due:'5',amount_paid:'0'}
         ]})
       }
       const next = new URL(url)
-      next.searchParams.set('limit','1')
-      next.searchParams.set('status','paid')
       next.searchParams.set('cursor','p+/=?&junk')
       return Response.json({next,previous:null,results:[invoice]})
     }
@@ -173,11 +183,16 @@ test('PostHog preserves issued invoice currency and date, current spend, and exp
   assert.equal(metric('invoice_amount_due','invoice/in_paid')?.value,'8.25')
   assert.equal(metric('invoice_amount_paid','invoice/in_paid')?.value,'8.25')
   assert.equal(metric('invoice_amount_paid','invoice/in_open')?.value,'0')
-  assert.equal(metric('invoice_total','invoice/in_void'),undefined)
-  assert.deepEqual(page.costObservations?.map(point => [point.resourceId,point.value,point.currency,point.periodStart,
-    point.periodEnd,point.costEvidence?.billedCost]),[
-    ['invoice/in_void','0','EUR','2026-10-01T00:00:00.000Z','2026-11-01T00:00:00.000Z','0']
-  ])
+  assert.equal(metric('invoice_total','invoice/in_paid')?.costEvidence?.billingAccountId,'eu/' + organizationUuid)
+  assert.deepEqual(page.withdrawnCosts,[withdrawal('in_void'),withdrawal('in_sparse_void'),withdrawal('in_void_no_period')])
+  const voidIds = new Set(page.withdrawnCosts?.map(cost => cost.resourceId))
+  assert.ok(page.observations.every(point => !voidIds.has(point.resourceId)))
+  assert.ok(page.resources?.every(resource => !voidIds.has(resource.id)))
+  assert.equal(page.costObservations,undefined)
+  for (const amount of ['invoice_total','invoice_amount_due','invoice_amount_paid']) {
+    assert.equal(metric(amount,'invoice/in_zero')?.value,'0')
+  }
+  assert.equal(metric('invoice_total','invoice/in_uncollectible')?.value,'5')
   assert.equal(metric('current_period_spend')?.value,'42.7')
   assert.equal(metric('current_period_spend_after_discount')?.value,'37.6')
   assert.equal(metric('current_period_spend_after_discount')?.reportedDate,'2026-11-28')
@@ -193,12 +208,13 @@ test('PostHog preserves issued invoice currency and date, current spend, and exp
   assert.equal(metric('product_spend_limit','product/recordings'),undefined)
   assert.equal(metric('daily_project_spend','project/12')?.value,'2.5')
   assert.ok(page.resources?.some(resource => resource.id === 'project/12' && resource.name === 'Production'))
-  const records = await mapCostRecords('posthog','test',[...page.observations,...(page.costObservations ?? [])])
+  const records = await mapCostRecords('posthog','test',page.observations)
   assert.deepEqual(records.map(r => [r.metricId,r.resourceId,r.billedCost,r.reportedCost]),[
     ['posthog.invoice_total','invoice/in_paid','9999999999999999.81',null],
     ['posthog.invoice_total','invoice/in_open','12.33',null],
-    ['posthog.current_period_spend',null,null,'42.7'],['posthog.daily_spend',null,null,'2.5'],
-    ['posthog.invoice_total','invoice/in_void','0',null]
+    ['posthog.invoice_total','invoice/in_zero','0',null],
+    ['posthog.invoice_total','invoice/in_uncollectible','5',null],
+    ['posthog.current_period_spend',null,null,'42.7'],['posthog.daily_spend',null,null,'2.5']
   ])
   assert.ok(records.every(r => r.focusInputVersion === null && r.effectiveCost === null && r.billingAccountKey === records[0]?.billingAccountKey))
 })
@@ -233,6 +249,7 @@ test('PostHog reads only the requested historical UTC day and retains real proje
     return Response.json({count:2,next:null,previous:null,results:[series(date,'12'),series(date,'17',12.3)]})
   }))
   assert.deepEqual(reads.sort(),['spend/','spend/timeseries/','spend/timeseries/','usage/timeseries/','usage/timeseries/','usage/timeseries/'])
+  assert.equal(page.withdrawnCosts,undefined)
   assert.equal(page.refreshMetricIds,undefined)
   assert.equal(page.observations[0]?.costEvidence?.billingAccountId,'us/' + organizationUuid)
   assert.deepEqual(page.observations.map(p => [p.metricId,p.resourceId,p.value,p.reportedDate,p.periodEnd,p.currency,p.observedAt]),[
@@ -409,6 +426,7 @@ test('PostHog keeps complete paged projects and the retry deadline for a throttl
 test('PostHog refuses unexpected links and repeated cursors without accepting partial invoice rows', async () => {
   for (const next of [
     'https://attacker.invalid' + path + 'invoices/?cursor=x',
+    origin + path.replace(organizationUuid,'b976a982-9593-44fc-9852-69d90ee0285f') + 'invoices/?cursor=x',
     origin + path + 'limits/?cursor=x',
     origin + path + 'invoices/?cursor=x&cursor=y',
     origin + path + 'invoices/?cursor=x#x',
@@ -418,7 +436,7 @@ test('PostHog refuses unexpected links and repeated cursors without accepting pa
     const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route) => {
       if (route === 'invoices/') {
         calls++
-        return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls}]})
+        return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls},{id:'in_void_' + calls,status:'void'}]})
       }
       if (route === 'spend/') return Response.json(spend)
       return Response.json({count:0,results:[],next:null,previous:null})
@@ -426,9 +444,80 @@ test('PostHog refuses unexpected links and repeated cursors without accepting pa
     assert.ok(calls <= 2)
     assert.equal(page.sources?.find(item => item.id === 'invoices')?.status,'unavailable')
     assert.equal(page.error,'invalid_response')
+    assert.equal(page.withdrawnCosts,undefined)
     assert.ok(page.observations.every(p => !p.resourceId.startsWith('invoice/')))
     assert.ok(page.refreshMetricIds?.includes('posthog.current_period_spend'))
     assert.ok(!page.refreshMetricIds?.includes('posthog.invoice_total'))
+  }
+})
+
+test('PostHog rejects invoice cursors with changed or ambiguous filters', async () => {
+  for (const query of ['cursor=x&status=void','cursor=x&limit=1','cursor=x&limit=100&limit=100',
+    'cursor=x&cursor=y','cursor=x&unexpected=1']) {
+    let invoiceCalls = 0
+    const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route,url) => {
+      if (route === 'invoices/') {
+        invoiceCalls++
+        if (url.searchParams.has('cursor')) return Response.json({next:null,results:[invoice]})
+        return Response.json({next:'?' + query,results:[{id:'in_void',status:'void'}]})
+      }
+      if (route === 'spend/') return Response.json(spend)
+      return Response.json({count:0,results:[],next:null})
+    }))
+    assert.deepEqual(page.sources?.find(item => item.id === 'invoices'),
+      {id:'invoices',status:'unavailable',error:'invalid_response'},query)
+    assert.equal(invoiceCalls,1,query)
+    assert.equal(page.withdrawnCosts,undefined,query)
+    assert.ok(page.observations.every(point => !point.resourceId.startsWith('invoice/')),query)
+    assert.ok(page.observations.some(point => point.metricId === 'posthog.current_period_spend'),query)
+  }
+})
+
+test('PostHog marks a void-only invoice source available for the authenticated region and organization', async () => {
+  const page = await syncProviderPage('posthog',{
+    ...credentials,region:'us',organizationUuid:organizationUuid.toUpperCase()
+  },snapshot,billingSnapshotApi((route,url) => {
+    assert.equal(url.origin,'https://us.posthog.com')
+    if (route === 'invoices/') return Response.json({next:null,results:[{id:'in_sparse_void',status:'void'}]})
+    if (route === 'spend/') return new Response(null,{status:429})
+    return Response.json({count:0,results:[],next:null})
+  }))
+  assert.deepEqual(page.sources?.find(item => item.id === 'invoices'),{id:'invoices',status:'available'})
+  assert.deepEqual(page.withdrawnCosts,[withdrawal('in_sparse_void','us/' + organizationUuid)])
+  assert.deepEqual(page.observations,[])
+  assert.equal(page.costObservations,undefined)
+  assert.equal(page.error,'rate_limited')
+})
+
+test('PostHog discards prior-page voids and invoice amounts when a later invoice page fails', async () => {
+  const failures = [
+    {response:Response.json({next:null,results:[{...invoice,id:'in_prior_void',status:'open'}]}),error:'invalid_response'},
+    {response:Response.json({next:null,results:[{id:'in_unknown',status:'unknown'}]}),error:'invalid_response'},
+    {response:Response.json({next:null,results:[{id:'bad/id',status:'void'}]}),error:'invalid_response'},
+    {response:Response.json({next:null,results:[{...invoice,id:'in_invalid_amount',amount_paid:'invalid'}]}),error:'invalid_response'},
+    {response:Response.json({next:null,results:{}}),error:'invalid_response'},
+    ...[401,403,429].map(status => ({
+      response:new Response(null,{status}),
+      error:status === 429 ? 'rate_limited' : 'unauthorized'
+    }))
+  ]
+  for (const {response,error} of failures) {
+    let invoiceCalls = 0
+    const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route,url) => {
+      if (route === 'invoices/') {
+        invoiceCalls++
+        if (url.searchParams.has('cursor')) return response
+        return Response.json({next:'?cursor=next',results:[{id:'in_prior_void',status:'void'},invoice]})
+      }
+      if (route === 'spend/') return Response.json(spend)
+      return Response.json({count:0,results:[],next:null})
+    }))
+    assert.equal(invoiceCalls,2)
+    assert.deepEqual(page.sources?.find(item => item.id === 'invoices'),{id:'invoices',status:'unavailable',error})
+    assert.equal(page.withdrawnCosts,undefined)
+    assert.equal(page.costObservations,undefined)
+    assert.ok(page.observations.every(point => !point.resourceId.startsWith('invoice/')))
+    assert.ok(page.observations.some(point => point.metricId === 'posthog.current_period_spend'))
   }
 })
 
@@ -438,12 +527,13 @@ test('PostHog bounds pagination and blocks unsupported regions and dates before 
     if (route === 'invoices/') {
       const next = new URL(url)
       next.searchParams.set('cursor','page_' + ++calls)
-      return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls}]})
+      return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls},{id:'in_void_' + calls,status:'void'}]})
     }
     if (route === 'spend/') return Response.json(spend)
     return Response.json({count:0,results:[],next:null,previous:null})
   }))
   assert.equal(calls,4)
+  assert.equal(page.withdrawnCosts,undefined)
   assert.equal(page.sources?.find(item => item.id === 'invoices')?.status,'unavailable')
   assert.ok(page.observations.every(point => !point.resourceId.startsWith('invoice/')))
   const network = async () => { assert.fail('No upstream request should be sent') }

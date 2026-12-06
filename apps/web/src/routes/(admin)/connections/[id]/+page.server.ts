@@ -166,7 +166,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, financialKinds:true, limit: 500,
       ...(view === 'overview' && inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {}) }),
     view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, financialKinds:true, history: true, limit: 168 }),
-    view === 'resources' ? resourceList(db, found.id, /^[1-9]\d{0,5}$/.test(resourcePage) ? Number(resourcePage) : 1) : null,
+    view === 'resources' ? resourceList(db, found.id, /^[1-9]\d{0,5}$/.test(resourcePage) ? Number(resourcePage) : 1, found.providerId) : null,
     view === 'billing' ? loadConnectionCostRecords(db, found.id) : []
   ]);
   const wait = found.lastError === 'rate_limited' ? await db.prepare('SELECT retry_not_before FROM connections WHERE id=?')

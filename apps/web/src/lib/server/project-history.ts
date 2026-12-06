@@ -1,3 +1,4 @@
+import { activePosthogInvoiceMetric } from './posthog-invoice-voids.ts';
 import { activeVercelTeamLedgerDay, activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { activeGitHubCostDay, verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
@@ -149,6 +150,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
         AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubCostDay()}
         AND ${activeVercelTeamObservation()} AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation}
+        AND ${activePosthogInvoiceMetric('m')}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id <> '${aimlapiWalletCharge}' OR ${uniqueAimlapiProjectCharge('m.connection_id','m.period_start','m.period_end')})
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection}

@@ -1,3 +1,4 @@
+import { activePosthogInvoice, activePosthogInvoiceMetric, activePosthogInvoiceResource } from './posthog-invoice-voids.ts';
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
@@ -73,6 +74,12 @@ const novitaResourceFilters: Readonly<Record<string,string>> = {
   observations:`AND ${activeNovitaAmounts}`,
   cost_records:`AND ${activeNovitaInvoice('m')}`
 };
+const posthogResourceFilters: Readonly<Record<string,string>> = {
+  collection_resources:`AND ${activePosthogInvoiceResource('m')}`,
+  metric_current:`AND ${activePosthogInvoiceMetric('m')}`,
+  observations:`AND ${activePosthogInvoiceMetric('m')}`,
+  cost_records:`AND ${activePosthogInvoice('m')}`
+};
 const auditedResourceFilters: Readonly<Record<string,string>> = {
   metric_current:`AND ${auditedCostObservations}`,
   observations:`AND ${auditedCostObservations}`,
@@ -98,6 +105,7 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
   ] as const;
   const filters = providerId === 'fastly' ? fastlyResourceFilters : providerId === 'leaseweb' ? leasewebResourceFilters :
     providerId === 'novita' ? novitaResourceFilters : providerId === 'cloudflare' ? cloudflareResourceFilters :
+      providerId === 'posthog' ? posthogResourceFilters :
       ['aircloud','atlas_cloud','brightdata','heroku'].includes(providerId)
       ? auditedResourceFilters : undefined;
   const explicitResource = resourceId !== undefined;
@@ -250,7 +258,7 @@ const latestReplacement = `(m.metric_id NOT IN (${replacementMetrics}) OR m.cove
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding' AND ${visibleCloudflareAllowanceMetric} AND ${activeCloudflareDailyMeterObservation}
-  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
+  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts} AND ${activePosthogInvoiceMetric('m')}
   AND ${auditedCostObservations} AND ${activeGitHubCostDay()} AND ${activeVercelTeamObservation()}
   AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;
 

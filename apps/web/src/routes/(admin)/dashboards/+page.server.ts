@@ -4,6 +4,7 @@ import { latestFastlyInvoice, loadMonthlyCosts } from '$lib/server/cost-records'
 import { loadRecentCostSamples } from '$lib/server/provider-spend';
 import { readDashboardFilters } from '$lib/dashboard-filters';
 import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
+import { activePosthogInvoiceMetric } from '$lib/server/posthog-invoice-voids';
 import { visibleCurrentCloudflareAllowanceMetric } from '$lib/server/cloudflare-allowance-evidence';
 import type { PageServerLoad } from './$types';
 
@@ -17,6 +18,7 @@ export const load: PageServerLoad = async ({locals,url}) => {
       SELECT c.provider_id AS providerId, COUNT(*) AS count, MAX(m.observed_at) AS latest
       FROM metric_current m JOIN connections c ON c.id = m.connection_id
       WHERE (m.source = 'api' OR c.provider_id = 'fixture') AND ${latestFastlyInvoice} AND ${visibleCurrentCloudflareAllowanceMetric}
+        AND ${activePosthogInvoiceMetric('m')}
       GROUP BY c.provider_id`).all<{providerId:string;count:number;latest:string}>(),
     scoped ? null : loadRecentCostSamples(DB),
     available.then(connections=>loadDashboardFilterState(DB,url.searchParams,{connections}))

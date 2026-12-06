@@ -9,6 +9,7 @@ import { cloudflareOmissionRecords, costRecordWrites, loadConnectionCostRecords,
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 
+const posthogVoidMigration = readFileSync(new URL('../../../packages/db/migrations/0158_posthog_void_invoices.sql',import.meta.url),'utf8');
 const start = '2026-11-20T00:00:00.000Z';
 const end = '2026-11-21T00:00:00.000Z';
 const observedAt = '2026-11-24T00:00:00.000Z';
@@ -19,6 +20,7 @@ const cloud: ProviderObservation = {
 };
 
 function monthlyCostTestDatabase(sql: DatabaseSync, reads?: {standalone:number;batchSizes:number[]}) {
+  sql.exec(posthogVoidMigration);
   function statement(query: string, values: SQLInputValue[] = []) {
     const read = () => ({results:sql.prepare(query).all(...values)});
     return {
@@ -607,6 +609,7 @@ test('a Novita cancellation hides the same account invoice across credentials an
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
+  sql.exec(posthogVoidMigration);
   const db = {prepare(query: string) {
     return {bind(...args: string[]) {
       return {all: async () => ({results:sql.prepare(query).all(...args)}),run: () => sql.prepare(query).run(...args)};
@@ -1016,7 +1019,7 @@ test('connection metric tabs separate monetary forecasts from usage in current a
   using sql = new DatabaseSync(':memory:');
   for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity',
     '0037_reported_cost_dates','0080_moonshot_wallet_receipts','0083_openrouter_activity_receipts','0113_cloudflare_daily_meter_blocks',
-    '0124_issued_forecast_samples']) {
+    '0124_issued_forecast_samples','0158_posthog_void_invoices']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)

@@ -475,3 +475,43 @@ test('Cloudflare fixed line checks the exact quote, original currency, invoice d
     assert.equal((await loadContractLinkForRenewal(db,taxes.id,date))?.amount,gross);
   } finally {sqlite.close();}
 });
+
+test('a confirmed PostHog invoice void rejects pending links and changes linked renewal evidence', async () => {
+  const {sqlite,db} = fixture();
+  try {
+    const {saveContract,listEligibleCharges,linkContractCharge,loadContractLinkForRenewal,paidContractLinkExists} =
+      await import('../src/lib/server/contracts.ts');
+    sqlite.exec("UPDATE connections SET provider_id='posthog'");
+    const payer = 'a'.repeat(64);
+    const invoice = 'invoice/one';
+    const pendingInvoice = 'invoice/two';
+    const date = '2026-01-15';
+    const insert = sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,source_type,source_ref,mapping_version,
+      billing_account_key,billing_currency,billed_cost,metric_id,grain,scope,resource_id,completeness,observed_at,
+      billing_period_start,billing_period_end) VALUES (?,?,'provider_api','invoice','posthog/1',?,
+      'USD','50','posthog.invoice_total','billing_cycle','resource',?,'complete','2026-02-02','2026-01-01','2026-02-01')`);
+    insert.run('c','original',payer,invoice);
+    insert.run('c2','different',payer,pendingInvoice);
+    const linked = await saveContract(db,{...input,amount:'50'});
+    const pending = await saveContract(db,{...input,amount:'50',connectionId:'c2'});
+    assert.equal(linked.status,'saved');
+    assert.equal(pending.status,'saved');
+    const [candidate] = await listEligibleCharges(db,linked.id,date);
+    assert.ok(await linkContractCharge(db,linked.id,1,date,candidate.sourceRecordKey,candidate.evidence));
+    const readLink = () => loadContractLinkForRenewal(db,linked.id,date);
+    assert.equal((await readLink())?.status,'paid');
+    const [staleCandidate] = await listEligibleCharges(db,pending.id,date);
+    assert.ok(staleCandidate);
+
+    const voidInvoice = sqlite.prepare('INSERT INTO posthog_void_invoices VALUES (?,?,?)');
+    voidInvoice.run(payer,invoice,'2026-02-03T00:00:00.000Z');
+    voidInvoice.run(payer,pendingInvoice,'2026-02-03T00:00:00.000Z');
+
+    const review = await readLink();
+    assert.equal(review?.status,'changed');
+    assert.equal(review?.amount,'50');
+    assert.equal(sqlite.prepare(`SELECT ${paidContractLinkExists('?1','?2')} AS paid`).get(linked.id,date)!.paid,0);
+    assert.deepEqual(await listEligibleCharges(db,pending.id,date),[]);
+    assert.equal(await linkContractCharge(db,pending.id,1,date,staleCandidate.sourceRecordKey,staleCandidate.evidence),false);
+  } finally {sqlite.close();}
+});

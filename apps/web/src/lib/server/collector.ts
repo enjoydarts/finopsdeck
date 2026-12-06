@@ -61,6 +61,9 @@ import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tr
 import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
 import { claimCloudflareDailyBilling, cloudflareDailyBillingDate, finishCloudflareDailyBilling, type CloudflareDailyBillingRun } from './cloudflare-daily-billing.ts';
 import { cloudflareOmissionRecords, costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
+import { activePosthogInvoiceMetric, posthogInvoiceMetric, posthogInvoiceNotVoided, posthogInvoiceScope,
+  posthogSnapshotCommit, posthogVoidInvoiceWrites
+} from './posthog-invoice-voids.ts';
 import {
   applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardCostAnomalyPending, discardOciCostAnomalyPending,
   recoverAimlapiModelIncidents,
@@ -315,9 +318,13 @@ const inputMetric = `
   WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
 `;
 
+const posthogMetricInput = `${inputMetric}
+  AND (NOT (${posthogInvoiceMetric("entry.value ->> '$[1]'")})
+    OR ${posthogInvoiceNotVoided('?', "entry.value ->> '$[0]'")})`;
+
 // Kimi binds its wallet receipt and payer checkpoint to a strictly newer snapshot.
 const incomingObservedAt = `(entry.value ->> '$[${metricColumns.indexOf('observed_at') - 1}]')`;
-const snapshotInputMetric = `${inputMetric}
+const snapshotInputMetric = (input = inputMetric) => `${input}
   AND (c.provider_id <> 'moonshot' OR (entry.value ->> '$[1]') <> '${moonshotAdminWalletMetric}' OR (
     (c.last_collected_at IS NULL OR c.last_collected_at < ${incomingObservedAt})
     AND NOT EXISTS (SELECT 1 FROM metric_current wallet WHERE wallet.connection_id = c.id
@@ -334,8 +341,8 @@ const compactableSnapshot = `(
   OR (p.kind = 'cost' AND p.period_start < p.period_end AND p.period_end <= p.observed_at)
 )`;
 
-const insertObservation = `
-  WITH incoming (${metricColumns.join(', ')}) AS (${snapshotInputMetric}), latest AS (
+const insertObservation = (input: string) => `
+  WITH incoming (${metricColumns.join(', ')}) AS (${input}), latest AS (
     SELECT ${metricColumns.map((column) => 'm.' + column).join(', ')}
     FROM incoming JOIN metric_current m USING (${metricKey.join(', ')})
   )
@@ -373,14 +380,12 @@ function insertArchived(guard = '', input = inputMetric) {
   ON CONFLICT DO NOTHING
 `;
 }
-const insertSnapshotHistory = insertArchived();
-const insertSeriesHistory = insertArchived('', snapshotInputMetric);
 const insertBackfillHistory = insertArchived(`AND EXISTS (
   SELECT 1 FROM connection_backfills h WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?
 )`);
 
-const upsertMetric = `
-  INSERT INTO metric_current (${metricColumns.join(', ')}) ${snapshotInputMetric}
+const upsertMetric = (input: string) => `
+  INSERT INTO metric_current (${metricColumns.join(', ')}) ${input}
   ON CONFLICT (${metricKey.join(', ')}) DO UPDATE SET
     kind = excluded.kind, value = excluded.value, unit = excluded.unit,
     observed_at = excluded.observed_at, quality = excluded.quality,
@@ -393,6 +398,16 @@ const upsertMetric = `
         SELECT 1 FROM connections c WHERE c.id = excluded.connection_id AND c.provider_id = 'moonshot'))
       AND COALESCE(excluded.period_end, '') >= COALESCE(metric_current.period_end, ''))
 `;
+
+function metricWriteSql(input: string) {
+  const snapshot = snapshotInputMetric(input);
+  return {
+    snapshot:insertObservation(snapshot),series:insertArchived('',snapshot),archive:insertArchived('',input),
+    current:upsertMetric(snapshot)
+  };
+}
+const metricWrites = metricWriteSql(inputMetric);
+const posthogMetricWrites = metricWriteSql(posthogMetricInput);
 
 // D1 limits each bound string to 2,000,000 bytes. Count serialized UTF-8, including JSON delimiters.
 function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRows = Infinity) {
@@ -439,8 +454,10 @@ function withdrawInvoiceCosts(db: D1Database, job: CollectionJob, page: Collecti
 }
 
 function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[],
-  mode: 'snapshot' | 'series' | 'archive' = 'snapshot') {
+  mode: 'snapshot' | 'series' | 'archive' = 'snapshot', posthogAccountKey?: string) {
   const statements: D1PreparedStatement[] = [];
+  const queries = posthogAccountKey ? posthogMetricWrites : metricWrites;
+  const guard = posthogAccountKey ? [posthogAccountKey] : [];
   const batches = jsonBatches(points,point => [
     point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
     point.source,point.quality,point.coverage,point.completeness,point.observedAt,point.periodStart ?? null,
@@ -449,9 +466,8 @@ function persistMetrics(db: D1Database, job: CollectionJob, points: readonly Pro
   for (const encoded of batches) {
     const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
     if (job.historyDate) statements.push(db.prepare(insertBackfillHistory).bind(...args,job.historyDate));
-    else statements.push(db.prepare(mode === 'snapshot' ? insertObservation :
-      mode === 'series' ? insertSeriesHistory : insertSnapshotHistory).bind(...args));
-    if (mode !== 'archive') statements.push(db.prepare(upsertMetric).bind(...args));
+    else statements.push(db.prepare(queries[mode]).bind(...args,...guard));
+    if (mode !== 'archive') statements.push(db.prepare(queries.current).bind(...args,...guard));
   }
   return statements;
 }
@@ -716,8 +732,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       THEN ${collectionRetrySeconds * 1000} ELSE ${processingSeconds * 1000} END
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
-    RETURNING id
-  `).bind(now, job.connectionId, job.generation, job.leaseToken, now, now).first();
+    RETURNING processing_until AS processingUntil
+  `).bind(now, job.connectionId, job.generation, job.leaseToken, now, now).first<{processingUntil:number}>();
   if (!claim) return;
 
   const target = await DB.prepare(`
@@ -752,9 +768,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   let resourceCollection: ReturnType<typeof accountResourceCollection>;
   let page: CollectionPage;
   let dailyBillingCredentials: Record<string,string> | undefined;
+  let posthogScope: Awaited<ReturnType<typeof posthogInvoiceScope>> | undefined;
+  let posthogReceiptAt: string | undefined;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
     if (target.cloudflareDailyBilling) dailyBillingCredentials = values;
+    if (target.providerId === 'posthog') posthogScope = await posthogInvoiceScope(values);
     const adapter = outboundProviders.get(target.providerId);
     resourceCollection = accountResourceCollection(target.providerId,values);
     // Free Tier always reports the live month, including when the queue delivered an older job.
@@ -771,6 +790,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
         ...(target.providerId === 'cloudflare' && {sourceRetryAt:cloudflareR2SourceRetries(target.sources,now)}),
         receivedAt:['github','vercel','cloudflare'].includes(target.providerId) ? snapshotClock : receivedAt});
+    if (posthogScope && !target.cursor && page.withdrawnCosts?.length) posthogReceiptAt = snapshotClock();
     if (target.providerId === 'openai' && page.completedDailyCostWindow) {
       job = {...job,observedAt:snapshotClock()};
       page = stampOpenAICostReceipt(page,job.observedAt);
@@ -805,7 +825,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     const sources = mergeCollectionSources(target.cursor ? target.sources : null,sourceEvidence,
       target.providerId === 'neon' ? 'consumption' : undefined);
     const capabilities = discoverConnectionCapabilities(target.providerId,{observations:[],sources:sourceEvidence});
+    const posthogCommit = target.providerId === 'posthog' ? posthogSnapshotCommit(DB,job,claim.processingUntil) : undefined;
+    if (posthogCommit) job = posthogCommit.job;
     await DB.batch([
+      ...(posthogCommit ? [posthogCommit.begin] : []),
       ...(inventoryError || sourceEvidence?.length
         ? [capabilityWrite(DB,job,inventoryError ? {...capabilities,resources:'permission_required'} : capabilities)] : []),
       ...(retryingContinuation?[]:[DB.prepare(`
@@ -813,7 +836,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
         SELECT ?, id, 'connection_failed', ? FROM connections
         WHERE id = ? AND generation = ? AND lease_token = ?
         ON CONFLICT DO NOTHING
-      `).bind(crypto.randomUUID(), job.observedAt, job.connectionId, job.generation, job.leaseToken)]),
+      `).bind(crypto.randomUUID(),job.observedAt,job.connectionId,job.generation,job.leaseToken)]),
       DB.prepare(`
         UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL,
           collection_cursor = ?, collection_started_at = ?, retry_not_before = ?, retry_count = ?,
@@ -827,6 +850,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     return;
   }
 
+  const posthogCommit = posthogScope ? posthogSnapshotCommit(DB,job,claim.processingUntil) : undefined;
+  if (posthogCommit) job = posthogCommit.job;
   const { observations, resources } = page;
   const archiveReceipt = target.providerId === 'cloudflare' &&
     (page.historicalObservations?.length || page.cloudflareDailyMeterBlock) ? snapshotClock() : undefined;
@@ -862,11 +887,18 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   const abandonOpenAICursor = openai && retry.count > 3;
   const nextCursor = retryCurrentPage ? target.cursor : abandonOpenAICursor ? undefined : page.nextCursor;
   // Cloudflare's closed-day quantities use the archive without changing compaction for live snapshots.
-  const writes = page.historicalObservations === undefined || target.providerId === 'cloudflare' ? persistMetrics(DB,job,points) : [
-    ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
-    ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series')
-  ];
-  writes.push(...persistMetrics(DB,job,historicalObservations,'archive'));
+  const writes = posthogCommit ? [posthogCommit.begin] : [];
+  if (posthogScope && posthogReceiptAt) {
+    writes.push(...posthogVoidInvoiceWrites(DB,job,page,posthogScope,posthogReceiptAt));
+  }
+  const posthogAccountKey = posthogScope?.key;
+  if (page.historicalObservations === undefined || target.providerId === 'cloudflare') {
+    writes.push(...persistMetrics(DB,job,points,'snapshot',posthogAccountKey));
+  } else {
+    writes.push(...persistMetrics(DB,job,points.filter(point => !point.periodEnd),'snapshot',posthogAccountKey),
+      ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series',posthogAccountKey));
+  }
+  writes.push(...persistMetrics(DB,job,historicalObservations,'archive',posthogAccountKey));
   if (target.providerId === 'neon') writes.push(...neonFreeComputeWrites(DB,job,scanStartedAt,page),...neonFreeStorageWrites(DB,job,scanStartedAt,page));
   if (archiveReceipt) writes.push(...cloudflareDailyMeterBlockWrites(DB,job,page,archiveReceipt));
   const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
@@ -1005,10 +1037,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       SELECT c.id, json_extract(r.value, '$.id'), json_extract(r.value, '$.name'), ?
       FROM connections c CROSS JOIN json_each(?) r
       WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
+      ${posthogAccountKey ? `AND ${posthogInvoiceNotVoided('?', "json_extract(r.value, '$.id')")}` : ''}
       ON CONFLICT (connection_id, resource_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at
       WHERE excluded.seen_at >= collection_resources.seen_at
-    `).bind(job.observedAt, encoded, ...lease));
+    `).bind(job.observedAt,encoded,...lease,...(posthogAccountKey ? [posthogAccountKey] : [])));
   }
+
   const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
   const aimlapiCapture = target.providerId==='aimlapi' && !target.cursor &&
     page.aimlapiModelCostDay?.status==='complete' && page.aimlapiWalletEvidence?.debitObservedAt!==undefined;
@@ -1041,6 +1075,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))
+      ${posthogScope ? `AND ${activePosthogInvoiceMetric('metric_current')}` : ''}
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.connectionId,scanStartedAt,JSON.stringify(refreshed),...lease));
   }
@@ -1090,9 +1125,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
         ${resourceFilter}
         ${inventoryFilter}
         ${activityFilter}
+        ${posthogScope ? `AND ${activePosthogInvoiceMetric('metric_current')}` : ''}
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]),
-        ...(activityDate ? [activityDate+'T00:00:00.000Z'] : []), ...lease)
+        ...(activityDate ? [activityDate+'T00:00:00.000Z'] : []),...lease)
     );
   }
   // These collectors return inventory only after a complete scan. Independent reports can fail.
@@ -1101,7 +1137,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.connectionId, scanStartedAt, ...lease));
+    `).bind(job.connectionId,scanStartedAt,...lease));
   }
   if (error) {
     writes.push(DB.prepare(`

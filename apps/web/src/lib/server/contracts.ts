@@ -1,4 +1,5 @@
 import { decryptCredentials, digestToken } from '../../../../../packages/core/src/security.ts';
+import { activePosthogInvoice } from './posthog-invoice-voids.ts';
 import { accountKey, aimlapiWalletCharge, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { currency as checkedCurrency } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -186,7 +187,7 @@ const exactAmount = `(${integerPart} || rtrim('.' || (${fractionPart}), '.'))`;
 const validBilledRecord = `m.billed_cost IS NOT NULL AND m.source_type IN ('provider_api','native_focus') AND m.completeness = 'complete'
   AND m.grain <> 'month_to_date' AND length(m.billed_cost) BETWEEN 1 AND 512
   AND m.billed_cost NOT GLOB '*[^0-9.]*' AND m.billed_cost NOT GLOB '.*' AND m.billed_cost NOT GLOB '*.'
-  AND m.billed_cost NOT LIKE '%.%.%' AND ${activeNovitaInvoice('m')}
+  AND m.billed_cost NOT LIKE '%.%.%' AND ${activeNovitaInvoice('m')} AND ${activePosthogInvoice('m')}
   AND m.metric_id IS NOT '${aimlapiWalletCharge}'
   AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
   AND (p.provider_id <> 'cloudflare' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost')

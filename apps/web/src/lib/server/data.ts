@@ -1,3 +1,4 @@
+import { activePosthogInvoiceMetric, activePosthogInvoiceResource } from './posthog-invoice-voids.ts';
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
@@ -134,7 +135,8 @@ export async function providerConnections(db: D1Database, providerId?: string): 
 }
 
 export async function connectionResourceCounts(db: D1Database): Promise<Record<string,number>> {
-  const rows = await db.prepare(`SELECT connection_id AS id,COUNT(*) AS count FROM collection_resources GROUP BY connection_id`)
+  const rows = await db.prepare(`SELECT m.connection_id AS id,COUNT(*) AS count
+    FROM collection_resources m WHERE ${activePosthogInvoiceResource('m')} GROUP BY m.connection_id`)
     .all<{id:string;count:number}>();
   return Object.fromEntries(rows.results.map(({id,count}) => [id,count]));
 }
@@ -192,7 +194,7 @@ interface MetricQuery {
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
-  const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,auditedCostObservations,currentNorthflankDailyCurrency,
+  const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,activePosthogInvoiceMetric('m'),auditedCostObservations,currentNorthflankDailyCurrency,
     "m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (!options.includeSupersededEvidence) {
     conditions.push(activeGitHubCostDay(),activeVercelTeamObservation(),activeMoonshotBillObservation(),activeOpenRouterObservation,

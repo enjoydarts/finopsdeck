@@ -17,6 +17,7 @@ function database() {
   db.exec(migration('0015_cost_records'));
   db.exec(migration('0037_reported_cost_dates'));
   db.exec(migration('0083_openrouter_activity_receipts'));
+  db.exec(migration('0158_posthog_void_invoices'));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
     ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
     ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),
@@ -462,4 +463,28 @@ test('dashboard daily account revisions retain every native currency from the wi
   const options = {offset:0,limit:4,providerId:'northflank',includeCurrentReports:true};
   const rows = await queryProjectCosts(adapter(db),'p',window,options);
   assert.deepEqual(rows.map(row=>[row.currency,row.amount]),[['EUR','2'],['USD','4']]);
+});
+
+test('project cost attribution excludes a confirmed void invoice while retaining an active invoice in the same period', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec("UPDATE connections SET provider_id = 'posthog' WHERE id = 'a'");
+  db.exec(`INSERT INTO project_allocation_history
+    (connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES ('a','p','Build',10000,'2026-01-01T00:00:00.000Z',NULL)`);
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('a',?,'posthog.invoice_total','cost',?,'money','EUR','api','actual','resource','complete',
+      '2026-02-25T00:00:00.000Z','2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z')`);
+  put.run('invoice/open','0');
+  put.run('invoice/void','9999999999999999.81');
+  const payer = await accountKey('posthog','eu/497f6eca-6276-4993-bfeb-53cbbbba6f08');
+  db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,billed_cost,metric_id,grain,scope,resource_id,completeness,observed_at)
+    VALUES ('a','stored-void','posthog/1','provider_api','invoice',?,'EUR','9999999999999999.81',
+      'posthog.invoice_total','billing_cycle','resource','invoice/void','complete','2026-02-25T00:00:00.000Z')`).run(payer);
+  db.prepare('INSERT INTO posthog_void_invoices VALUES (?,?,?)').run(payer,'invoice/void','2026-03-01T00:00:00.000Z');
+  const amounts = await queryProjectCosts(adapter(db),'p',
+    {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'},{offset:0,limit:10});
+  assert.deepEqual(amounts.map(({point,amount}) => [point.resourceId,amount]),[['invoice/open','0']]);
 });
