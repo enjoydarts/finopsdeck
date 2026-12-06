@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { azureFocusLimits, isAzureFocusPartName, parseAzureFocusExport, type AzureFocusSource } from '../src/lib/server/azure-focus-format.ts';
+import * as nativeFormat from '../src/lib/server/azure-focus-format.ts';
 
 // Synthetic FocusCost data. The shared manifest layout is published in Microsoft's export tutorial.
 const parent = '/providers/Microsoft.Billing/billingAccounts/Acme:EA_1';
@@ -242,4 +243,143 @@ test('raw CSV safety checks formula-like text at common delimiter boundaries and
   }
   assert.equal(ready(withRow({x_note:"'=1+1"})).parts[0]!.csvSafe,false);
   assert.equal(ready(withRow({BilledCost:'-2E-3',x_note:'normal; more, detail'})).parts[0]!.csvSafe,true);
+});
+
+function nativeSource(month:string, rows:Record<string,string>[] = [base], columns = headers) {
+  const [year,num] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year!,num!,0)).toISOString().slice(0,10);
+  const cutoff = new Date(Date.UTC(year!,num!,6)).toISOString().replace('.000Z','Z');
+  return closedNativeMonth(source([{name:'part0.csv',text:csv(rows,columns),count:rows.length}]),month,lastDay,cutoff);
+}
+function closedNativeMonth(input:AzureFocusSource, month:string, lastDay:string, submittedTime:string) {
+  return edit(input,m=>{
+    m.exportConfig.granularity = 'Daily';
+    Object.assign(m.runInfo,{startDate:month+'-01T00:00:00',endDate:lastDay+'T00:00:00Z',submittedTime,runId:'run-'+month});
+  });
+}
+
+test('builds native Azure FOCUS CSV in month and manifest order with an original header and exact cells', () => {
+  const columns = [...headers,'x_EffectiveCostInUsd','Tags'];
+  const correction = {...base,ChargeClass:'Correction',BillingCurrency:'JPY',
+    BilledCost:'-00.0100',EffectiveCost:'3.10e-04',ContractedCost:'000.00',ListCost:'9007199254740993.0001',
+    ChargePeriodStart:'2026-09-01T00:00:00.0000000Z',ChargePeriodEnd:'2026-09-02T00:00:00Z',
+    x_EffectiveCostInUsd:'-5E-02',x_note:'cost, "corrected"\nby Azure',Tags:'{"cost":"batch"}'};
+  const october = closedNativeMonth(source([
+    {name:'part1.csv',text:csv([correction,correction],columns),count:2},
+    {name:'part0.csv',text:csv([base],[...columns].reverse()),count:1}
+  ]),'2026-10','2026-10-31','2026-11-06T00:00:00Z');
+  october.parts.reverse();
+  const november = edit(nativeSource('2026-11',[base],[...columns].reverse()),m=>{
+    m.exportConfig.resourceId = m.exportConfig.resourceId.toUpperCase();
+  });
+  const result = nativeFormat.buildAzureFocusCostUsageExport([november,october]);
+  assert.equal(result.state,'ready');
+  if (result.state !== 'ready') return;
+  assert.deepEqual([result.months,result.rowCount,result.billingAccountId],[['2026-10','2026-11'],4,base.BillingAccountId]);
+  const original = csv([correction,correction,base,base],columns);
+  // Re-publish the exact CSV lexemes with a single header. Normalize only the record separators for the assertion.
+  assert.equal(result.csv.replace(/^\uFEFF/,'').replaceAll('\r\n','\n'),original.slice(1).replaceAll('\r\n','\n'));
+});
+
+test('refuses early snapshots, partial windows, repeated months and runs, and mixed resource or grain', () => {
+  const build = nativeFormat.buildAzureFocusCostUsageExport;
+  const nov = nativeSource('2026-11');
+  const oct = nativeSource('2026-10');
+  assert.deepEqual(build([]),{state:'invalid',reason:'selection'});
+  assert.deepEqual(build([oct,nov,oct,nov]),{state:'invalid',reason:'selection'});
+  for (const bad of [
+    edit(nov,m=>m.runInfo.endDate='2026-11-29T00:00:00Z'),
+    edit(nov,m=>m.runInfo.endDate='2026-12-01T00:00:00Z'),
+    edit(nov,m=>m.runInfo.startDate='2026-11-01T00:00:00.0000001Z'),
+    edit(nov,m=>m.runInfo.submittedTime='2026-12-05T23:59:59.9999999Z'),
+    edit(nov,m=>m.exportConfig.granularity='daily')
+  ]) {
+    assert.deepEqual(build([bad]),{state:'invalid',reason:'selection',billingMonth:'2026-11'});
+  }
+  assert.deepEqual(build([oct,edit(oct,m=>m.runInfo.runId='different')]),{state:'invalid',reason:'duplicate_month',billingMonth:'2026-10'});
+  assert.deepEqual(build([oct,edit(nov,m=>m.runInfo.runId='run-2026-10')]),{state:'invalid',reason:'selection',billingMonth:'2026-11'});
+  assert.deepEqual(build([oct,edit(nov,m=>m.exportConfig.granularity='Monthly')]),{state:'invalid',reason:'scope',billingMonth:'2026-11'});
+  assert.deepEqual(build([oct,edit(nov,m=>{
+    m.exportConfig.resourceId = m.exportConfig.resourceId.replace(/Sample$/,'Second');
+    m.exportConfig.exportName = 'Second';
+  })]),{state:'invalid',reason:'scope',billingMonth:'2026-11'});
+  assert.equal(build([nativeSource('2024-02')]).state,'ready');
+});
+
+test('rejects mixed billing accounts, incompatible headers, malformed values and unsafe spreadsheet tokens', () => {
+  const build = nativeFormat.buildAzureFocusCostUsageExport;
+  const nov = nativeSource('2026-11');
+  assert.deepEqual(build([nativeSource('2026-11',[base,{...base,BillingAccountId:parent+'/billingProfiles/WXYZ'}])]),{
+    state:'invalid',reason:'scope',billingMonth:'2026-11'
+  });
+  assert.deepEqual(build([nativeSource('2026-10',[{...base,BillingAccountId:parent+'/billingProfiles/WXYZ'}]),nov]),{
+    state:'invalid',reason:'scope',billingMonth:'2026-11'
+  });
+  assert.deepEqual(build([nativeSource('2026-10',[base],[...headers,'x_extra']),nov]),{
+    state:'invalid',reason:'columns',billingMonth:'2026-11'
+  });
+  assert.deepEqual(build([nativeSource('2026-11',[{...base,BilledCost:'=1+2'}])]),{
+    state:'invalid',reason:'value',billingMonth:'2026-11'
+  });
+  for (const value of ['=1+2','abc;\t\uFEFF"＠TEST','abc, -cmd','\t\t\r\t+danger']) {
+    assert.deepEqual(build([nativeSource('2026-11',[{...base,x_note:value}])]),{
+      state:'invalid',reason:'unsafe_csv',billingMonth:'2026-11'
+    });
+  }
+  assert.deepEqual(build([edit(nov,m=>{m.blobs[0].dataRowCount++;m.dataRowCount++;})]),{
+    state:'invalid',reason:'archive',billingMonth:'2026-11'
+  });
+});
+
+test('honors both the per-archive and the combined UTF-8 and row limits', () => {
+  const {archives,bytes,rows} = nativeFormat.azureFocusCostUsageExportLimits;
+  assert.deepEqual([archives,bytes,rows],[3,3*azureFocusLimits.bytes,3000]);
+  const row = {...base,x_note:'価格abc'};
+  const monthlyRows = Array< typeof base >(1000).fill(row);
+  const result = nativeFormat.buildAzureFocusCostUsageExport(['2026-09','2026-10','2026-11'].map(month=>nativeSource(month,monthlyRows)));
+  assert.equal(result.state,'ready');
+  if (result.state !== 'ready') return;
+  assert.equal(result.rowCount,3000);
+  assert.ok(Buffer.byteLength(result.csv) <= bytes);
+  assert.equal(nativeFormat.buildAzureFocusCostUsageExport([nativeSource('2026-11',[...monthlyRows,row])]).state,'invalid');
+  assert.equal(nativeFormat.buildAzureFocusCostUsageExport([nativeSource('2026-11',[{...base,x_note:'価'.repeat(131072)}])]).state,'invalid');
+});
+
+function confirmedMetadata(input:AzureFocusSource) {
+  const dataset = ready(input);
+  return {scope:dataset.scope,runId:dataset.runId,deliveredAt:dataset.deliveredAt,rowCount:dataset.rows.length,
+    confirmed:{billingAccountId:dataset.rows[0]?.billingAccountId ?? '',parts:dataset.parts}};
+}
+
+test('preserves an aligned verified body byte for byte and separates the following archive', () => {
+  const octoberText = csv([{...base,x_note:'embedded\r\nline break'}]).slice(0,-2);
+  const october = closedNativeMonth(source([{name:'part0.csv',text:octoberText,count:1}]),
+    '2026-10','2026-10-31','2026-11-06T00:00:00Z');
+  const november = nativeSource('2026-11');
+  const result = nativeFormat.buildAzureFocusCostUsageExport([november,october],
+    [confirmedMetadata(november),confirmedMetadata(october)]);
+  assert.equal(result.state,'ready');
+  if (result.state !== 'ready') return;
+  const headerEnd = octoberText.indexOf('\r\n');
+  const novemberBody = november.parts[0]!.text.split('\r\n').slice(1).join('\r\n');
+  assert.equal(result.csv,octoberText.slice(1,headerEnd)+'\n'+octoberText.slice(headerEnd+2)+'\n'+novemberBody);
+});
+
+test('checks confirmed part safety and metadata and can reorder a verified body', () => {
+  const october = nativeSource('2026-10');
+  const november = nativeSource('2026-11',[{...base,x_note:'memo\nsecond line'}],[...headers].reverse());
+  const archive = confirmedMetadata(november);
+  const result = nativeFormat.buildAzureFocusCostUsageExport([october,november],[confirmedMetadata(october),archive]);
+  assert.equal(result.state,'ready');
+  if (result.state !== 'ready') return;
+  assert.ok(result.csv.endsWith(csv([{...base,x_note:'memo\nsecond line'}]).split('\r\n')[1]+'\n'));
+  for (const [expected, reason] of [
+    [{...archive, rowCount:2},'archive'],
+    [{...archive,confirmed:{...archive.confirmed,parts:[{name:'other.csv',csvSafe:true}]}},'archive'],
+    [{...archive,confirmed:{...archive.confirmed,parts:[{name:'part0.csv',csvSafe:false}]}},'unsafe_csv']
+  ] as const) {
+    assert.deepEqual(nativeFormat.buildAzureFocusCostUsageExport([november],[expected]),{
+      state:'invalid',reason,billingMonth:'2026-11'
+    });
+  }
 });

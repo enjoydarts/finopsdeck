@@ -1941,6 +1941,100 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(azureExport)).status,404);
     assert.equal((await request(azureImportPath+'?/confirm',{data:{preview:azureToken}})).status,409);
 
+    const azureNativePath = azureImportPath + '/cost-usage';
+    const azureNativeExport = azureNativePath + '/export';
+    const saveNativeAzure = async (month,submittedTime,serial,costs,description='Native Azure audit, typed') => {
+      const start=month+'-01';
+      const next=new Date(start+'T00:00:00Z');
+      next.setUTCMonth(next.getUTCMonth()+1);
+      const end=next.toISOString().slice(0,10);
+      const last=new Date(next.getTime()-86_400_000).toISOString().slice(0,10);
+      const run='ba000000-0000-4000-8000-'+String(serial).padStart(12,'0');
+      const parts=costs.map((cost,index)=>{
+        const line={
+          ...azureRow,BilledCost:cost,EffectiveCost:'-0.75',ContractedCost:'2e-4',ListCost:'3.0500',
+          BillingCurrency:month==='2025-08'?'JPY':'USD',BillingPeriodStart:start+'T00:00:00Z',
+          BillingPeriodEnd:end+'T00:00:00Z',ChargePeriodStart:start+'T01:00:00Z',ChargePeriodEnd:start+'T02:00:00Z',
+          ChargeCategory:cost.startsWith('-')?'Credit':'Usage',ChargeDescription:description,
+          x_ExportEvidence:'manifest-audit-marker'
+        };
+        const columns=index===0 ? line : Object.fromEntries(Object.entries(line).toReversed());
+        return {name:'native-'+index+'.csv',text:focusCsv(columns)};
+      });
+      const blobs=parts.map(part=>({blobName:'finopsdeck/'+month.replace('-','')+'/'+run+'/'+part.name,
+        byteCount:Buffer.byteLength(part.text),dataRowCount:1}));
+      const manifest=JSON.parse(azureManifest);
+      manifest.runInfo={executionType:'OnDemand',submittedTime,runId:run,
+        startDate:start+'T00:00:00Z',endDate:last+'T00:00:00Z'};
+      manifest.byteCount=blobs.reduce((sum,part)=>sum+part.byteCount,0);
+      manifest.blobCount=blobs.length;
+      manifest.dataRowCount=blobs.length;
+      manifest.blobs=blobs;
+      const preview=await request(azureImportPath+'?/preview',{
+        body:azureUpload(parts.toReversed(),JSON.stringify(manifest)),headers:{accept:'text/html'}
+      });
+      assert.equal(preview.status,200);
+      const previewToken=(await preview.text()).match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+      assert.ok(previewToken);
+      const confirmed=await request(azureImportPath+'?/confirm',{data:{preview:previewToken}});
+      assert.equal(confirmed.status,303);
+      const id=new URL(confirmed.headers.get('location'),base).searchParams.get('batch');
+      assert.match(id,/^[a-f0-9-]{36}$/);
+      return id;
+    };
+    const lateAzure=await saveNativeAzure('2025-08','2025-09-05T23:59:59Z',101,['1']);
+    const savedAzure=await saveNativeAzure('2025-08','2025-09-06T00:00:00Z',102,['1.000000000000000001','1.000000000000000001']);
+    const laterAzure=await saveNativeAzure('2025-09','2025-10-09T00:00:00Z',103,['-2.50000001']);
+    const savedAzurePage=await request(azureImportPath+'?batch='+laterAzure);
+    assert.equal(savedAzurePage.status,200);
+    assert.match(await savedAzurePage.text(),/data-azure-cost-usage/);
+    const nativeAzurePicker=await request(azureNativePath+'?anchor='+laterAzure);
+    assert.equal(nativeAzurePicker.status,200);
+    const nativeAzurePickerHtml=await nativeAzurePicker.text();
+    assert.match(nativeAzurePickerHtml,/id="azure-cost-usage-download"/);
+    assert.ok(nativeAzurePickerHtml.includes(savedAzure) && nativeAzurePickerHtml.includes(laterAzure));
+    assert.ok(!nativeAzurePickerHtml.includes(lateAzure) && !nativeAzurePickerHtml.includes('manifest-audit-marker'));
+    const [azureViewer,azureAdmin]=[token(),token()];
+    const [azureViewerHash,azureAdminHash]=await Promise.all([digestToken(azureViewer),digestToken(azureAdmin)]);
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES ('azure-native-viewer','viewer','active','en','UTC','USD',?),
+          ('azure-native-admin','admin','active','en','UTC','USD',?)`).bind(observedAt,observedAt),
+      DB.prepare(`INSERT INTO workspace_member_sessions(token_hash,member_id,expires_at)
+        VALUES (?1,'azure-native-viewer',?3),(?2,'azure-native-admin',?3)`).bind(azureViewerHash,azureAdminHash,Date.now()+60*60_000)
+    ]);
+    assert.equal((await request(azureNativePath,{authenticated:false})).status,303);
+    assert.equal((await asMember(azureViewer,azureNativePath)).status,403);
+    assert.equal((await asMember(azureAdmin,azureNativePath)).status,200);
+
+    const queryAzure=new URLSearchParams([['batch',laterAzure],['batch',savedAzure],['anchor',laterAzure]]);
+    const combinedAzureUrl=azureNativeExport+'?'+queryAzure;
+    assert.equal((await asMember(azureViewer,combinedAzureUrl)).status,403);
+    assert.equal((await request(combinedAzureUrl+'&batch='+savedAzure)).status,400);
+    assert.equal((await request(combinedAzureUrl+'&anchor='+savedAzure)).status,400);
+    const combinedAzure=await request(combinedAzureUrl);
+    assert.equal(combinedAzure.status,200);
+    assert.match(combinedAzure.headers.get('content-disposition'),/attachment; filename="[^"]+\.csv"/);
+    assert.match(combinedAzure.headers.get('content-type'),/^text\/csv/);
+    assert.match(combinedAzure.headers.get('cache-control'),/private.*no-store/);
+    assert.equal(combinedAzure.headers.get('x-content-type-options'),'nosniff');
+    const combinedAzureCsv=await combinedAzure.text();
+    assert.equal(combinedAzureCsv.match(/BilledCost,EffectiveCost/g)?.length,1);
+    assert.equal(combinedAzureCsv.match(/1\.000000000000000001/g)?.length,2);
+    assert.equal(combinedAzureCsv.match(/"1\.000000000000000001","-0\.75","2e-4","3\.0500","JPY"/g)?.length,2);
+    assert.match(combinedAzureCsv,/"-2\.50000001","-0\.75","2e-4","3\.0500","USD"/);
+    assert.ok(combinedAzureCsv.indexOf('1.000000000000000001')<combinedAzureCsv.indexOf('-2.50000001'));
+    assert.match(combinedAzureCsv,/x_ExportEvidence/);
+    assert.match(combinedAzureCsv,/"Native Azure audit, typed"/);
+
+    const revisedAzure=await saveNativeAzure('2025-08','2025-09-08T00:00:00Z',104,['6']);
+    assert.equal((await request(combinedAzureUrl)).status,409);
+    assert.equal((await request(azureImportPath+'?/undo',{data:{batchId:revisedAzure}})).status,303);
+    assert.equal(await (await request(combinedAzureUrl)).text(),combinedAzureCsv);
+    const unsafeNative=await saveNativeAzure('2025-07','2025-08-06T00:00:00Z',105,['1'],'=synthetic marker');
+    assert.equal((await request(azureNativeExport+'?batch='+unsafeNative)).status,409);
+    assert.equal((await request(azureNativeExport+'?batch='+lateAzure)).status,409);
+
     const awsImportPath = importPath + '/aws';
     const awsExec = '0c030000-0000-4000-8000-000000000001';
     const awsLine = {

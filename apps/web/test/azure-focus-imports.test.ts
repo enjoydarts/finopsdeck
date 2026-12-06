@@ -5,6 +5,8 @@ import {test} from 'node:test';
 import {createToken} from '../../../packages/core/src/security.ts';
 import {azureFocusPreviewFormLimit,confirmAzureFocusImport,createAzureFocusPreview,listAzureFocusImports,
   loadAzureFocusImport,loadAzureFocusSource,undoAzureFocusImport} from '../src/lib/server/azure-focus-imports.ts';
+import {listAzureFocusCostUsageCandidates,loadAzureFocusCostUsageArchive,
+  readAzureCostUsageExportIds} from '../src/lib/server/azure-focus-cost-usage-export.ts';
 import {loadAzureFocusMonthComparison} from '../src/lib/server/azure-focus-month-comparison.ts';
 
 const now = '2026-12-02T12:00:00.000Z';
@@ -211,7 +213,7 @@ function fixture(observeRead?:(result:unknown)=>void) {
     if (result.state !== 'saved') assert.fail(JSON.stringify(result));
     return {draft,id:result.id};
   }
-  return {db,key,tryPreview,confirm,preview,save,[Symbol.dispose]:() => sql.close()};
+  return {db,key,sql,tryPreview,confirm,preview,save,[Symbol.dispose]:() => sql.close()};
 }
 
 test('the last page transfers only its rows and keeps the four archived FOCUS amounts',async()=>{
@@ -358,4 +360,204 @@ test('delivered runs within one millisecond retain Azure ordering and history ad
   assert.equal(last.before,first.next);
   assert.equal(last.next,null);
   assert.deepEqual([...first.items,...last.items].map(batch=>batch.id).sort(),ids.sort());
+});
+
+function nativeRun(run:number,month:string,{name='daily',granularity='Daily',submitted='2026-11-06T00:00:00Z',rows=1}={}) {
+  const [year,n]=month.split('-').map(Number) as [number,number];
+  const last=new Date(Date.UTC(year,n,0)).toISOString().slice(0,10)+'T00:00:00Z';
+  const exclusive=new Date(Date.UTC(year,n,1)).toISOString().slice(0,10)+'T00:00:00Z';
+  const first=month+'-01T00:00:00Z';
+  const input=exportRun(run,6,[Array.from({length:rows},(_,i)=>({
+    BillingPeriodStart:first,BillingPeriodEnd:exclusive,ChargePeriodStart:first,
+    ChargePeriodEnd:month+'-02T00:00:00Z',ServiceName:'native meter '+i
+  }))],first,last);
+  const manifest=JSON.parse(input.manifest);
+  Object.assign(manifest.exportConfig,{resourceId:subscription+'/providers/Microsoft.CostManagement/exports/'+name,
+    exportName:name,granularity});
+  manifest.runInfo.submittedTime=submitted;
+  input.manifest=JSON.stringify(manifest);
+  return input;
+}
+
+test('accepts only one to three distinct canonical UUIDs for Azure native exports',()=>{
+  const ids=['aaaaaaaa-bbbb-4000-8000-000000000000','aaaaaaaa-bbbb-4000-8000-000000000001',
+    'aaaaaaaa-bbbb-4000-8000-000000000002','aaaaaaaa-bbbb-4000-8000-000000000003'];
+  assert.deepEqual(readAzureCostUsageExportIds([ids[0]!.toUpperCase(),ids[1],ids[2]]),ids.slice(0,3));
+  for (const invalid of [[],ids,[ids[0],ids[0]!.toUpperCase()],[{}],[' '+ids[0]]]) {
+    assert.equal(readAzureCostUsageExportIds(invalid),null);
+  }
+});
+
+test('Azure native downloads prove the latest non-undone revision in one snapshot',async()=>{
+  let reads=0;
+  using f=fixture(()=>{reads++;});
+  const input=nativeRun(1,'2026-10');
+  // Confirm a different upload order from the provider manifest order.
+  const part=input.parts[0]!;
+  const manifest=JSON.parse(input.manifest);
+  input.parts.unshift({name:'empty.csv',text:part.text.split('\r\n')[0]+'\r\n'});
+  manifest.blobs.push({blobName:'folder/empty.csv',byteCount:Buffer.byteLength(input.parts[0]!.text),dataRowCount:0});
+  manifest.blobCount++;
+  manifest.byteCount+=manifest.blobs[1].byteCount;
+  input.manifest='\uFEFF'+JSON.stringify(manifest);
+  const older=await f.save(input);
+  const newer=await f.save(nativeRun(2,'2026-10',{submitted:'2026-11-06T00:00:00.0000001Z'}));
+  reads=0;
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[older.id]),{state:'invalid',reason:'unavailable'});
+  assert.equal(reads,1);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[newer.id],older.id),{state:'invalid',reason:'unavailable'});
+  assert.equal(await undoAzureFocusImport(f.db,newer.id,now),true);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[newer.id]),{state:'invalid',reason:'unavailable'});
+  reads=0;
+  const restored=await loadAzureFocusCostUsageArchive(f.db,[older.id]);
+  assert.equal(reads,1);
+  assert.equal(restored.state,'ready');
+  assert.deepEqual([restored.months,restored.rowCount],[['2026-10'],1]);
+  assert.match(restored.csv,/native meter 0/);
+});
+
+test('Azure native downloads require the same full export resource and granularity as the anchor and other selections',async()=>{
+  using f=fixture();
+  const anchor=await f.save(nativeRun(1,'2026-10'));
+  const annual=await f.save(nativeRun(2,'2026-09',{name:'another-export'}));
+  const monthly=await f.save(nativeRun(3,'2026-08',{granularity:'Monthly'}));
+  const matching=await f.save(nativeRun(4,'2026-07',{name:'DAILY'}));
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[annual.id],anchor.id),{state:'invalid',reason:'scope'});
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[anchor.id,monthly.id]),{state:'invalid',reason:'scope'});
+  const result=await loadAzureFocusCostUsageArchive(f.db,[anchor.id,matching.id],anchor.id);
+  assert.equal(result.state,'ready');
+  assert.deepEqual(result.months,['2026-07','2026-10']);
+});
+
+test('Azure native archive corruption is detected before serving a download',async()=>{
+  using f=fixture();
+  const {id}=await f.save(nativeRun(1,'2026-10'));
+  const original=f.sql.prepare('SELECT source_manifest AS manifest,source_parts AS parts FROM azure_focus_batches WHERE id=?').get(id)!;
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts='[{\"name\":\"part0.csv\",\"text\":7}]' WHERE id=?").run(id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive'});
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts=?,source_manifest=source_manifest||' ' WHERE id=?").run(original.parts!,id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive'});
+  f.sql.prepare("UPDATE azure_focus_batches SET source_manifest=?,row_count=2 WHERE id=?").run(original.manifest!,id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive',billingMonth:'2026-10'});
+});
+
+test('Azure native downloads reject oversized archive fields before they cross the binding',async()=>{
+  let transferred=0;
+  using f=fixture(result=>{transferred=Buffer.byteLength(JSON.stringify(result));});
+  const {id}=await f.save(nativeRun(1,'2026-10'));
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts=json_array(?) WHERE id=?").run(' '.repeat(1_800_001),id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'limit'});
+  assert.ok(transferred<2000);
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts='[]',source_manifest=source_manifest||? WHERE id=?").run(' '.repeat(16_385),id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'limit'});
+  assert.ok(transferred<2000);
+});
+
+test('Azure native candidates are metadata-only and enforce day-six UTC, active revisions and anchor scope',async()=>{
+  let read:unknown;
+  using f=fixture(result=>{read=result;});
+  const older=await f.save(nativeRun(1,'2026-10',{submitted:'2026-11-05T23:59:59.9999999Z'}));
+  const {id}=await f.save(nativeRun(2,'2026-10'));
+  const early=await f.save(nativeRun(3,'2026-09',{submitted:'2026-10-05T23:59:59.9999999Z'}));
+  const other=await f.save(nativeRun(4,'2026-08',{name:'other'}));
+  const partial=nativeRun(5,'2026-07');
+  partial.manifest=partial.manifest.replace('2026-07-31','2026-07-30');
+  await f.save(partial);
+  const report=await listAzureFocusCostUsageCandidates(f.db,{anchor:id,selected:[id,older.id,early.id]});
+  assert.deepEqual(report.candidates,[{
+    id,resourceId:subscription+'/providers/microsoft.costmanagement/exports/daily',grain:'Daily',periodStart:octStart,periodEnd:octEnd,
+    deliveredAt:'2026-11-06T00:00:00.0000000Z',rowCount:1
+  }]);
+  assert.deepEqual(report.anchorCandidate,report.candidates[0]);
+  assert.deepEqual(report.selectedCandidates,report.candidates);
+  assert.doesNotMatch(JSON.stringify(read),/native meter 0|source_manifest|source_parts/);
+  assert.equal((await listAzureFocusCostUsageCandidates(f.db,{anchor:older.id})).anchorCandidate,null);
+  assert.equal((await listAzureFocusCostUsageCandidates(f.db,{})).candidates.some(batch=>batch.id===other.id),true);
+});
+
+test('Azure native downloads withhold source payload for active archives submitted before the cutoff',async()=>{
+  let snapshots:unknown[]=[];
+  using f=fixture(result=>{snapshots.push(result);});
+  const early=await f.save(nativeRun(1,'2026-10',{submitted:'2026-11-05T23:59:59.9999999Z'}));
+  const eligible=await f.save(nativeRun(2,'2026-09',{submitted:'2026-10-06T00:00:00Z'}));
+  snapshots=[];
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[eligible.id,early.id]),{state:'invalid',reason:'selection'});
+  assert.equal(snapshots.length,1);
+  assert.doesNotMatch(JSON.stringify(snapshots),/native meter|blobName/);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[eligible.id],early.id),{state:'invalid',reason:'unavailable'});
+  assert.equal((await loadAzureFocusCostUsageArchive(f.db,[eligible.id])).state,'ready');
+});
+
+test('Azure native candidate cursors page both ways across equal creation times',async()=>{
+  using f=fixture();
+  for (let index=0;index<41;index++) {
+    const month=new Date(Date.UTC(2020,index,1)).toISOString().slice(0,7);
+    await f.save(nativeRun(index+1,month));
+  }
+  const first=await listAzureFocusCostUsageCandidates(f.db,{});
+  assert.equal(first.candidates.length,20);
+  assert.equal(first.previous,null);
+  assert.ok(first.next);
+  const second=await listAzureFocusCostUsageCandidates(f.db,{before:first.next,selected:[first.candidates[0]!.id]});
+  assert.equal(second.candidates.length,20);
+  assert.deepEqual(second.selectedCandidates,[first.candidates[0]]);
+  assert.equal(second.previous,'');
+  assert.ok(second.next);
+  const third=await listAzureFocusCostUsageCandidates(f.db,{before:second.next});
+  assert.equal(third.candidates.length,1);
+  assert.equal(third.previous,first.next);
+  assert.equal(third.next,null);
+  assert.equal(new Set([...first.candidates,...second.candidates,...third.candidates].map(batch=>batch.id)).size,41);
+});
+
+test('Azure native archive refuses disagreements in its confirmed part names and safety flags',async()=>{
+  using f=fixture();
+  const {id}=await f.save(nativeRun(1,'2026-10'));
+  const original=f.sql.prepare('SELECT report,source_parts AS parts FROM azure_focus_batches WHERE id=?').get(id)!;
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts=json_set(source_parts,'$[0].csvSafe',json('false')) WHERE id=?").run(id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive'});
+  f.sql.prepare("UPDATE azure_focus_batches SET source_parts=?,report=json_set(report,'$.parts[0].name','wrong.csv') WHERE id=?")
+    .run(original.parts!,id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive'});
+  f.sql.prepare("UPDATE azure_focus_batches SET report=json_set(?,'$.rows',json('[]')) WHERE id=?").run(original.report!,id);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[id]),{state:'invalid',reason:'archive',billingMonth:'2026-10'});
+});
+
+test('Azure native archives with missing confirmation evidence rerun the native checks',async()=>{
+  using f=fixture();
+  const clean=await f.save(nativeRun(1,'2026-10'));
+  const run=nativeRun(2,'2026-09');
+  const text=run.parts[0]!.text.replace('native meter 0','=1+1');
+  const manifest=JSON.parse(run.manifest);
+  manifest.byteCount=manifest.blobs[0].byteCount=Buffer.byteLength(text);
+  run.parts[0]!.text=text;
+  run.manifest=JSON.stringify(manifest);
+  const unsafe=await f.save(run);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[unsafe.id]),{state:'invalid',reason:'unsafe_csv',billingMonth:'2026-09'});
+
+  f.sql.prepare("UPDATE azure_focus_batches SET report=json_remove(report,'$.parts'),source_parts=json_remove(source_parts,'$[0].csvSafe')")
+    .run();
+  assert.equal((await loadAzureFocusCostUsageArchive(f.db,[clean.id])).state,'ready');
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[unsafe.id]),{state:'invalid',reason:'unsafe_csv',billingMonth:'2026-09'});
+});
+
+test('Azure native provenance groups archived billing account IDs case-insensitively',async()=>{
+  using f=fixture();
+  const withAccounts=(run:number,month:string,secondAccount:string)=>{
+    const input=nativeRun(run,month,{rows:2});
+    const [header,first,second]=input.parts[0]!.text.split('\r\n');
+    const text=[header,first,second!.replace(costRow.BillingAccountId,secondAccount),''].join('\r\n');
+    const manifest=JSON.parse(input.manifest);
+    manifest.byteCount=manifest.blobs[0].byteCount=Buffer.byteLength(text);
+    input.parts[0]!.text=text;
+    input.manifest=JSON.stringify(manifest);
+    return input;
+  };
+  const matching=await f.save(withAccounts(1,'2026-10',costRow.BillingAccountId.toLowerCase()));
+  const mixed=await f.save(withAccounts(2,'2026-09','/providers/Microsoft.Billing/billingAccounts/67890'));
+  const result=await loadAzureFocusCostUsageArchive(f.db,[matching.id]);
+  assert.equal(result.state,'ready');
+  assert.equal(result.billingAccountId,costRow.BillingAccountId);
+  assert.equal(result.rowCount,2);
+  assert.deepEqual(await loadAzureFocusCostUsageArchive(f.db,[mixed.id]),{state:'invalid',reason:'scope',billingMonth:'2026-09'});
 });

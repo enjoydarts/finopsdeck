@@ -5,6 +5,7 @@ import {azureFocusPreviewFormLimit,confirmAzureFocusImport,createAzureFocusPrevi
   loadAzureFocusImport,undoAzureFocusImport} from '$lib/server/azure-focus-imports';
 import {loadAzureFocusMonthComparison} from '$lib/server/azure-focus-month-comparison';
 import {readForm} from '$lib/server/forms';
+import {hasWorkspacePermission} from '$lib/server/workspace-permissions';
 import type {Actions,PageServerLoad} from './$types';
 
 function parseId(value:unknown) {
@@ -35,7 +36,8 @@ export const load:PageServerLoad = async ({locals,url}) => {
   const selected = batch?.batch;
   const comparisonOpen = selected?.active === true && url.searchParams.get('compare') === '1';
   const monthComparison = comparisonOpen ? await loadAzureFocusMonthComparison(DB,selected.id) : null;
-  return {limits:azureFocusLimits,history,batch,comparisonOpen,monthComparison};
+  return {limits:azureFocusLimits,history,batch,comparisonOpen,monthComparison,
+    canConsolidate:hasWorkspacePermission(locals.member?.role,'admin')};
 };
 
 export const actions:Actions = {

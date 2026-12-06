@@ -7,6 +7,7 @@
   let { data, form }: PageProps = $props();
   const importsPath = '/costs/imports';
   const azurePath = importsPath + '/azure';
+  const costUsagePath = azurePath + '/cost-usage';
   const batchHeading = 'azure-focus-batch';
   const comparisonHeading = 'azure-focus-month-comparison';
   const previewHeading = 'azure-focus-preview';
@@ -86,7 +87,12 @@
     <h1>{t(locale, 'azureFocus.title')}</h1>
     <p class="page-description">{t(locale, 'azureFocus.description')}</p>
   </div>
-  <a class="button button-secondary" href={importsPath}>{t(locale, 'invoiceImport.title')}</a>
+  <div class="header-actions">
+    {#if data.canConsolidate}
+      <a class="button button-secondary" href={costUsagePath} data-azure-cost-usage>{t(locale, 'azureNativeExport.title')}</a>
+    {/if}
+    <a class="button button-secondary" href={importsPath}>{t(locale, 'invoiceImport.title')}</a>
+  </div>
 </header>
 
 {#if form?.fileError}
@@ -166,7 +172,7 @@
       </p>
     {/if}
     {@render detailRows(preview, previewHeading, preview.rowCount)}
-    <div class="source-files">
+    <div class="source-files" id="azure-focus-original-files">
       <h3>{t(locale, 'azureFocus.partitions')}</h3>
       <ul>
         {#each preview.parts as part (part.name)}
@@ -258,6 +264,14 @@
           toggleHref={selectionHref(batch.id, data.history.before,
             data.comparisonOpen ? batchHeading : comparisonHeading, detail.page, !data.comparisonOpen)}
           previousHref={previous ? selectionHref(previous.id, data.history.before, batchHeading, 1, false) : null} />
+        {#if data.canConsolidate}
+          <div class="action-row panel-actions">
+            <a class="button button-secondary"
+              href={costUsagePath + '?' + new URLSearchParams({ anchor: batch.id, batch: batch.id })}>
+              {t(locale, 'azureNativeExport.title')}
+            </a>
+          </div>
+        {/if}
       {/if}
       {@render detailRows(detail, batchHeading)}
       {#if detail.totalPages > 1}
@@ -279,7 +293,7 @@
           {/if}
         </nav>
       {/if}
-      <div class="source-files">
+      <div class="source-files" id="azure-focus-original-files">
         <h3>{t(locale, 'azureFocus.originalFiles')}</h3>
         <ul>
           <li><a href={exportPath} download>{t(locale, 'azureFocus.manifest')}</a></li>
@@ -408,6 +422,12 @@
 {/snippet}
 
 <style>
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
   .upload-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));

@@ -1,6 +1,9 @@
 import { combineDecimals, decimal, JsonNumber, parseLosslessJson } from '../../../../../packages/plugin-sdk/src/validation.ts';
 
 export const azureFocusLimits = {manifestBytes:16384, bytes:393216, parts:12, rows:1000, columns:128} as const;
+export const azureFocusCostUsageExportLimits = {
+  archives:3, rows:3 * azureFocusLimits.rows, bytes:3 * azureFocusLimits.bytes
+} as const;
 export interface AzureFocusSource {manifest: string; parts: {name:string; text:string}[]}
 export interface AzureFocusIssue {
   code: 'manifest' | 'version' | 'scope' | 'parts' | 'bytes' | 'rows' | 'header' | 'value' | 'limit';
@@ -20,6 +23,18 @@ export interface AzureFocusDataset {
   runId:string; deliveredAt:string; dataVersion:'1.0r2';
   rows:AzureFocusRow[]; totals:AzureFocusTotal[]; parts:{name:string; csvSafe:boolean}[]; semanticKey:string;
 }
+export interface AzureFocusArchiveMetadata {
+  scope:AzureFocusDataset['scope'];
+  runId:string;
+  deliveredAt:string;
+  rowCount:number;
+  // Only supplied by the archive loader after verifying the confirmed source and report evidence.
+  confirmed?:{billingAccountId:string; parts:readonly {name:string; csvSafe:boolean}[]};
+}
+type ExportReason = 'selection' | 'scope' | 'duplicate_month' | 'columns' | 'value' | 'unsafe_csv' | 'limit' | 'archive';
+type CostUsageExport =
+  | {state:'ready'; csv:string; rowCount:number; billingAccountId:string; months:string[]}
+  | {state:'invalid'; reason:ExportReason; billingMonth?:string};
 type Result = {state:'ready'; dataset:AzureFocusDataset} | {state:'invalid'; issues:AzureFocusIssue[]};
 
 const required = [
@@ -40,7 +55,8 @@ const numeric = new Set(['BilledCost','EffectiveCost','ContractedCost','ListCost
 const dateColumns = ['BillingPeriodStart','BillingPeriodEnd','ChargePeriodStart','ChargePeriodEnd'] as const;
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const categories = new Set(['Usage','Purchase','Tax','Credit','Adjustment']);
-const formula = /^[\s\p{Cc}\p{Cf}"']*[=+@\-＝＋＠－]/u;
+// A spreadsheet may interpret delimiters even inside a quoted text field.
+const formula = /(?:^|[;,\t\r\n])(?:(?![\t\r\n])[\s\p{Cc}\p{Cf}"'])*[=+@\-＝＋＠－]/u;
 const extensionColumn = /^x_[A-Za-z0-9_]+(?![\s\S])/;
 const encoder = new TextEncoder();
 type Position = Omit<AzureFocusIssue,'code'>;
@@ -96,13 +112,13 @@ function conciseUtc(time:string):string {
 
 const subscriptionPath = /^\/subscriptions\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})(?![\s\S])/i;
 const billingPath = /^\/providers\/microsoft\.billing\/billingaccounts\/([a-z\d][a-z\d.:_-]*)(?:\/billingprofiles\/([a-z\d][a-z\d._-]*))?(?![\s\S])/i;
-function exportParent(config:Record<string, unknown>):string {
+function exportParent(config:Record<string, unknown>) {
   if (typeof config.resourceId !== 'string' || typeof config.exportName !== 'string') reject('scope');
   const match = /^(\/.+)\/providers\/microsoft\.costmanagement\/exports\/([a-z\d][a-z\d._-]*)(?![\s\S])/i.exec(config.resourceId);
   if (!match || match[2]!.toLowerCase() !== config.exportName.toLowerCase()) reject('scope');
   const parent = match[1]!.toLowerCase();
   if (!subscriptionPath.test(parent) && !billingPath.test(parent)) reject('scope');
-  return parent;
+  return {parent,resourceId:config.resourceId.toLowerCase()};
 }
 function readManifest(text:string) {
   bytes(text,azureFocusLimits.manifestBytes);
@@ -115,7 +131,7 @@ function readManifest(text:string) {
   const run = record(m.runInfo);
   if (m.manifestVersion !== '2024-04-01' || config.type !== 'FocusCost' || config.dataVersion !== '1.0r2' ||
     delivery.fileFormat !== 'Csv' || delivery.compressionMode !== 'None') reject('version');
-  const resourceId = exportParent(config);
+  const {parent:resourceId,resourceId:exportResourceId} = exportParent(config);
   const start = utc(run.startDate,true);
   const end = utc(run.endDate,true);
   const deliveredAt = utc(run.submittedTime);
@@ -134,29 +150,61 @@ function readManifest(text:string) {
   if (new Set(blobs.map(b=>b.name)).size !== blobs.length) reject('parts');
   if (blobs.reduce((sum,b) => sum+b.bytes,0) !== byteCount) reject('bytes');
   if (blobs.reduce((sum,b) => sum+b.rows,0) !== rowCount) reject('rows');
-  return {scope:{resourceId,periodStart:conciseUtc(start),periodEnd:conciseUtc(end)},runId:run.runId,deliveredAt,blobs};
+  return {scope:{resourceId,periodStart:conciseUtc(start),periodEnd:conciseUtc(end)},
+    exportResourceId,granularity:config.granularity,
+    runId:run.runId,deliveredAt,blobs,rowCount};
 }
 
-function* records(text:string, file:string) {
-  // Match a whole cell and separator so malformed quotes or a bare CR cannot be skipped.
-  const cell = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\n|(?![\s\S]))/y;
+type CsvMode = 'read' | 'export' | 'confirmed';
+function* records(text:string, file:string, mode:CsvMode) {
   let offset = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
   let line = 1;
   while (offset < text.length) {
     const row = line;
     const cells:string[] = [];
-    let delimiter:string;
+    const encoded:string[] | undefined = mode === 'read' ? undefined : [];
+    const decode = mode !== 'confirmed' || row === 1;
+    let separator:number;
+    let columns = 0;
     do {
-      if (cells.length === azureFocusLimits.columns) reject('limit',{file,row});
-      cell.lastIndex = offset;
-      const match = cell.exec(text);
-      if (!match) reject(row === 1 ? 'header' : 'value',{file,row});
-      cells.push(match[1] === undefined ? match[2]! : match[1].replaceAll('""','"'));
-      line += match[0].split('\n').length - 1;
-      offset = cell.lastIndex;
-      delimiter = match[3]!;
-    } while (delimiter === ',');
-    yield {row,cells};
+      if (columns++ === azureFocusLimits.columns) reject('limit',{file,row});
+      const start = offset;
+      let end = start;
+      // Resolve escaped pairs before accepting the next closing quote.
+      if (text.charCodeAt(start) === 34) {
+        let close = text.indexOf('"',start+1);
+        let escaped = false;
+        while (close >= 0 && text.charCodeAt(close+1) === 34) {
+          escaped = true;
+          close = text.indexOf('"',close+2);
+        }
+        if (close < 0) reject(row === 1 ? 'header' : 'value',{file,row});
+        end = close+1;
+        if (decode) {
+          const value = text.slice(start+1,close);
+          cells.push(escaped ? value.replaceAll('""','"') : value);
+          for (let nl = value.indexOf('\n'); nl >= 0; nl = value.indexOf('\n',nl+1)) line++;
+        }
+        encoded?.push(text.slice(start,end));
+      } else {
+        while (end < text.length) {
+          const ch = text.charCodeAt(end);
+          if (ch === 44 || ch === 10 || ch === 13 || ch === 34) break;
+          end++;
+        }
+        const value = text.slice(start,end);
+        if (decode) cells.push(value);
+        encoded?.push(value);
+      }
+      separator = text.charCodeAt(end);
+      if (separator === 44) offset = end+1;
+      else if (separator === 10 || (separator === 13 && text.charCodeAt(end+1) === 10)) {
+        offset = end+(separator === 13 ? 2 : 1);
+        line++;
+      } else if (end === text.length) offset = end;
+      else reject(row === 1 ? 'header' : 'value',{file,row});
+    } while (separator === 44);
+    yield {row,cells,encoded,nextOffset:offset};
   }
 }
 
@@ -170,12 +218,11 @@ function validateHeaders(cells:string[], file:string, subscription:boolean):stri
   return [...cells].sort();
 }
 
-function amount(value:string, position:Position):string {
-  if (value.length > 128) reject('limit',position);
-  const token = /^(-?)(\d+)(\.\d+)?(?:[eE]([+-]?\d+))?(?![\s\S])/.exec(value);
-  if (!token) reject('value',position);
-  if (Math.abs(Number(token[4] ?? '0')) > 100) reject('limit',position);
-  return decimal(value.replace(/^(-?)0+(?=\d)/,'$1'));
+function validateAmount(value:string, position:Position, column:string) {
+  if (value.length > 128) reject('limit',{...position,column});
+  const token = /^-?\d+(?:\.\d+)?(?:[eE]([+-]?\d+))?(?![\s\S])/.exec(value);
+  if (!token) reject('value',{...position,column});
+  if (token[1] !== undefined && Math.abs(Number(token[1])) > 100) reject('limit',{...position,column});
 }
 
 function checkRowScope(fields:Record<string,string>, resourceId:string, position:Position) {
@@ -199,8 +246,9 @@ function checkRowScope(fields:Record<string,string>, resourceId:string, position
     reject('scope',{...position,column:'x_BillingProfileId'});
   }
 }
-function normalizeRow(fields:Record<string,string>, file:string, row:number, scope:string) {
-  const position = {file,row};
+function validateRow(
+  fields:Record<string,string>, scope:string, position:Position, parseDate:(value:string | undefined)=>string | null = utc
+) {
   for (const key of required) {
     if (key === 'ServiceName' && fields.ServiceName === '' &&
       (fields.ChargeCategory === 'Purchase' || fields.ChargeCategory === 'Adjustment')) continue;
@@ -210,19 +258,25 @@ function normalizeRow(fields:Record<string,string>, file:string, row:number, sco
   if (!categories.has(fields.ChargeCategory!)) reject('value',{...position,column:'ChargeCategory'});
   if (fields.ChargeClass && fields.ChargeClass !== 'Correction') reject('value',{...position,column:'ChargeClass'});
   checkRowScope(fields,scope,position);
-  for (const column of dateColumns) {
-    const time = utc(fields[column]);
+  const dates = dateColumns.map(column=>{
+    const time = parseDate(fields[column]);
     if (!time) reject('value',{...position,column});
-    fields[column] = time;
-  }
-  if (fields.BillingPeriodStart! >= fields.BillingPeriodEnd!) reject('value',{...position,column:'BillingPeriodEnd'});
-  if (fields.ChargePeriodStart! >= fields.ChargePeriodEnd!) reject('value',{...position,column:'ChargePeriodEnd'});
-  for (const column of dateColumns) fields[column] = conciseUtc(fields[column]!);
+    return time;
+  });
+  if (dates[0]! >= dates[1]!) reject('value',{...position,column:'BillingPeriodEnd'});
+  if (dates[2]! >= dates[3]!) reject('value',{...position,column:'ChargePeriodEnd'});
+  return dates;
+}
+function normalizeRow(fields:Record<string,string>, file:string, row:number, scope:string) {
+  const position = {file,row};
+  const dates = validateRow(fields,scope,position);
+  for (const [i,column] of dateColumns.entries()) fields[column] = conciseUtc(dates[i]!);
   let csvSafe = true;
   for (const [column,value] of Object.entries(fields)) {
-    if (numeric.has(column) && value !== '') fields[column] = amount(value,{...position,column});
-    // Spreadsheet delimiter/quoting choices vary when opening original CSV bytes.
-    else if (csvSafe && value.split(/[;,\t\r\n]/).some(segment => formula.test(segment))) csvSafe = false;
+    if (numeric.has(column) && value !== '') {
+      validateAmount(value,position,column);
+      fields[column] = decimal(value.replace(/^(-?)0+(?=\d)/,'$1'));
+    } else if (csvSafe && formula.test(value)) csvSafe = false;
   }
   const normalized:AzureFocusRow = {file,row,currency:fields.BillingCurrency!,service:fields.ServiceName || null,
     resourceId:fields.ResourceId || null,chargeStart:fields.ChargePeriodStart!,chargeEnd:fields.ChargePeriodEnd!,
@@ -247,11 +301,15 @@ function billingTotals(rows:AzureFocusRow[]) {
   return [...totals.keys()].sort().map(key=>totals.get(key)!);
 }
 
-function readExport(source:AzureFocusSource):AzureFocusDataset {
+function sourceManifest(source:AzureFocusSource) {
   if (!source || typeof source.manifest !== 'string' || !Array.isArray(source.parts)) reject('manifest');
   if (source.parts.length > azureFocusLimits.parts) reject('limit');
   const manifest = readManifest(source.manifest);
   if (source.parts.length !== manifest.blobs.length) reject('parts');
+  return manifest;
+}
+type Manifest = ReturnType<typeof sourceManifest>;
+function sourceParts(source:AzureFocusSource) {
   const uploads = new Map<string,{text:string; bytes:number}>();
   let size = 0;
   for (const part of source.parts) {
@@ -260,20 +318,34 @@ function readExport(source:AzureFocusSource):AzureFocusDataset {
     size += length;
     uploads.set(part.name,{text:part.text,bytes:length});
   }
-  let schema:string[] | undefined;
-  const rows:AzureFocusRow[] = [];
-  const parts:AzureFocusDataset['parts'] = [];
-  const semanticRows:string[] = [];
+  return uploads;
+}
+
+function* readParts(source:AzureFocusSource, manifest:Manifest, mode:CsvMode = 'read') {
+  const uploads = sourceParts(source);
+  const subscription = subscriptionPath.test(manifest.scope.resourceId);
   for (const blob of manifest.blobs) {
     const file = blob.name;
     const upload = uploads.get(file);
     if (!upload) reject('parts');
     if (upload.bytes !== blob.bytes) reject('bytes',{file});
-    const lines = records(upload.text,file);
+    const lines = records(upload.text,file,mode);
     const header = lines.next();
     if (header.done) reject('header',{file,row:1});
     const headers = header.value.cells;
-    const sorted = validateHeaders(headers,file,subscriptionPath.test(manifest.scope.resourceId));
+    const sorted = validateHeaders(headers,file,subscription);
+    yield {file,headers,sorted,lines,expectedRows:blob.rows,encodedHeader:header.value.encoded,
+      body:mode === 'confirmed' ? upload.text.slice(header.value.nextOffset) : ''};
+  }
+}
+
+function readExport(source:AzureFocusSource):AzureFocusDataset {
+  const manifest = sourceManifest(source);
+  let schema:string[] | undefined;
+  const rows:AzureFocusRow[] = [];
+  const parts:AzureFocusDataset['parts'] = [];
+  const semanticRows:string[] = [];
+  for (const {file,headers,sorted,lines,expectedRows} of readParts(source,manifest)) {
     if (schema && (schema.length !== sorted.length || schema.some((name,i) => name !== sorted[i]))) reject('header',{file,row:1});
     schema = sorted;
     let csvSafe = true;
@@ -288,7 +360,7 @@ function readExport(source:AzureFocusSource):AzureFocusDataset {
       semanticRows.push(JSON.stringify(sorted.map(name=>fields[name])));
       count++;
     }
-    if (count !== blob.rows) reject('rows',{file});
+    if (count !== expectedRows) reject('rows',{file});
     parts.push({name:file,csvSafe});
   }
   return {scope:manifest.scope,runId:manifest.runId,deliveredAt:manifest.deliveredAt,dataVersion:'1.0r2',
@@ -298,6 +370,162 @@ export function parseAzureFocusExport(source:AzureFocusSource):Result {
   try { return {state:'ready',dataset:readExport(source)}; }
   catch (error) {
     if (error instanceof FormatError) return {state:'invalid',issues:[error.issue]};
+    throw error;
+  }
+}
+
+function fullExportMonth(manifest:Manifest, month:string) {
+  const {periodStart,periodEnd} = manifest.scope;
+  const first = month+'-01T00:00:00Z';
+  if (periodStart !== first) return false;
+  const next = new Date(first);
+  const last = new Date(next);
+  last.setUTCMonth(last.getUTCMonth()+1,0);
+  next.setUTCMonth(next.getUTCMonth()+1,6);
+  // The Azure manifest uses the last included date. Azure's prior-month reruns continue through day 5.
+  return periodEnd === last.toISOString().replace('.000Z','Z') &&
+    next.getUTCFullYear() <= 9999 && manifest.deliveredAt >= next.toISOString().replace('.000Z','.0000000Z');
+}
+
+function matchesArchive(manifest:Manifest, expected:AzureFocusArchiveMetadata) {
+  const {scope,runId,deliveredAt,rowCount} = expected;
+  return manifest.scope.resourceId === scope.resourceId && manifest.scope.periodStart === scope.periodStart &&
+    manifest.scope.periodEnd === scope.periodEnd && manifest.runId === runId &&
+    manifest.deliveredAt === deliveredAt && manifest.rowCount === rowCount;
+}
+
+const validationHeaders = [...required,'SubAccountId','x_BillingAccountId','x_BillingProfileId'];
+
+const exportReason:Record<AzureFocusIssue['code'],ExportReason> = {
+  manifest:'archive',version:'archive',scope:'scope',parts:'archive',bytes:'archive',rows:'archive',
+  header:'columns',value:'value',limit:'limit'
+};
+
+export function buildAzureFocusCostUsageExport(
+  sources:readonly AzureFocusSource[],
+  expected?:readonly AzureFocusArchiveMetadata[]
+):CostUsageExport {
+  if (sources.length < 1 || sources.length > azureFocusCostUsageExportLimits.archives) {
+    return {state:'invalid',reason:'selection'};
+  }
+  if (expected && expected.length !== sources.length) return {state:'invalid',reason:'archive'};
+  let billingMonth:string | undefined;
+  const invalid = (reason:ExportReason):CostUsageExport =>
+    billingMonth === undefined ? {state:'invalid',reason} : {state:'invalid',reason,billingMonth};
+  try {
+    const archives = sources.map((source,i)=>{
+      const manifest = sourceManifest(source);
+      return {source,manifest,month:manifest.scope.periodStart.slice(0,7),expected:expected?.[i]};
+    }).sort((a,b)=>a.month < b.month ? -1 : a.month > b.month ? 1 : 0);
+
+    const baseline = archives[0]!.manifest;
+    const months = new Set<string>();
+    const runs = new Set<string>();
+    for (const {manifest,month,expected:archive} of archives) {
+      billingMonth = month;
+      if (archive && !matchesArchive(manifest,archive)) return invalid('archive');
+      if ((manifest.granularity !== 'Daily' && manifest.granularity !== 'Monthly') || !fullExportMonth(manifest,month)) {
+        return invalid('selection');
+      }
+      if (months.has(month)) return invalid('duplicate_month');
+      const run = manifest.runId.toLowerCase();
+      if (runs.has(run)) return invalid('selection');
+      if (manifest.granularity !== baseline.granularity ||
+        manifest.exportResourceId !== baseline.exportResourceId) return invalid('scope');
+      months.add(month);
+      runs.add(run);
+    }
+
+    let billingAccountId = '';
+    let billingAccountKey = '';
+    function selectAccount(account:string) {
+      const key = account.toLowerCase();
+      if (billingAccountId) return key === billingAccountKey;
+      billingAccountId = account;
+      billingAccountKey = key;
+      return true;
+    }
+    let rowCount = 0;
+    let schema:string[] | undefined;
+    let outputColumns:string[] | undefined;
+    const output:string[] = [];
+    for (const {source,manifest,month,expected:archive} of archives) {
+      billingMonth = month;
+      const confirmed = archive?.confirmed;
+      const safety = confirmed && new Map(confirmed.parts.map(part=>[part.name,part.csvSafe]));
+      if (confirmed && (safety!.size !== manifest.blobs.length || confirmed.parts.length !== manifest.blobs.length ||
+        Boolean(confirmed.billingAccountId) !== (manifest.rowCount > 0))) return invalid('archive');
+      if (confirmed?.billingAccountId && !selectAccount(confirmed.billingAccountId)) return invalid('scope');
+      let archiveRows = 0;
+      const dates = new Map<string,string>();
+      function parseDate(value:string | undefined) {
+        if (value === undefined) return null;
+        const previous = dates.get(value);
+        if (previous !== undefined) return previous;
+        const parsed = utc(value);
+        if (parsed && dates.size < 128) dates.set(value,parsed);
+        return parsed;
+      }
+      const mode = confirmed ? 'confirmed' : 'export';
+      for (const {file,headers,sorted,lines,expectedRows,encodedHeader,body} of readParts(source,manifest,mode)) {
+        if (safety) {
+          const safe = safety.get(file);
+          if (typeof safe !== 'boolean') return invalid('archive');
+          if (!safe) return invalid('unsafe_csv');
+        }
+        if (!schema) {
+          schema = sorted;
+          outputColumns = headers;
+          output.push(encodedHeader!.join(',')+'\n');
+        } else if (schema.length !== sorted.length || schema.some((name,i)=>name !== sorted[i])) return invalid('columns');
+        const order = outputColumns!.map(name=>headers.indexOf(name));
+        if (confirmed && order.every((index,i)=>index === i)) {
+          // The identical verified CSV needs no row decoding when its columns already align.
+          if ((body.length === 0) !== (expectedRows === 0)) return invalid('archive');
+          if (body) output.push(body.endsWith('\n') ? body : body+'\n');
+          archiveRows += expectedRows;
+          rowCount += expectedRows;
+          continue;
+        }
+        const numericColumns = headers.map(name=>numeric.has(name));
+        const bindings = validationHeaders.map(name=>({name,index:headers.indexOf(name)})).filter(({index})=>index >= 0);
+        const fields:Record<string,string> = Object.create(null);
+        const projected:string[] = [];
+        let partRows = 0;
+        for (const {row,cells,encoded} of lines) {
+          rowCount++;
+          archiveRows++;
+          if (rowCount > azureFocusCostUsageExportLimits.rows || archiveRows > azureFocusLimits.rows) return invalid('limit');
+          if (encoded!.length !== headers.length) return invalid('value');
+          const position = {file,row};
+          if (!confirmed) {
+            for (const {name,index} of bindings) fields[name] = cells[index]!;
+            validateRow(fields,manifest.scope.resourceId,position,parseDate);
+            if (!selectAccount(fields.BillingAccountId!)) return invalid('scope');
+            for (let i=0;i<cells.length;i++) {
+              const value = cells[i]!;
+              if (!value) continue;
+              if (numericColumns[i]) validateAmount(value,position,headers[i]!);
+              else if (formula.test(value)) return invalid('unsafe_csv');
+            }
+          }
+
+          for (let i=0;i<order.length;i++) projected[i] = encoded![order[i]!]!;
+          output.push(projected.join(',')+'\n');
+          partRows++;
+        }
+        if (partRows !== expectedRows) return invalid('archive');
+      }
+      if (archiveRows !== manifest.rowCount) return invalid('archive');
+    }
+
+    if (rowCount > azureFocusCostUsageExportLimits.rows) return invalid('limit');
+    if (!billingAccountId) return invalid('scope');
+    const csv = output.join('');
+    if (encoder.encode(csv).length > azureFocusCostUsageExportLimits.bytes) return invalid('limit');
+    return {state:'ready',csv,rowCount,billingAccountId,months:[...months]};
+  } catch (error) {
+    if (error instanceof FormatError) return invalid(exportReason[error.issue.code]);
     throw error;
   }
 }
