@@ -17,6 +17,7 @@ import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
 import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 import { loadVercelCostBreakdown } from './vercel-cost-breakdown.ts';
+import { computeVercelSpendDrivers, type VercelSpendDrivers } from './vercel-spend-drivers.ts';
 import { addDisplayConversions } from './fx.ts';
 export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi'] as const;
 export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi']);
@@ -46,6 +47,7 @@ type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][num
   openRouterSpendDrivers?:OpenRouterSpendDrivers;
   moonshotProductCoverage?:DetailCoverage;
   vercelProductCoverage?:DetailCoverage;
+  vercelSpendDrivers?:VercelSpendDrivers;
   vercelTeamCoverage?:DetailCoverage;
   vercelTeams?:ReturnType<typeof compareCostChanges>['comparisons'][number]['services'];
 };
@@ -254,9 +256,9 @@ function cloudflareServiceDimension(windows: CostChangeWindows, receipts: DailyC
 type VercelBreakdown = Awaited<ReturnType<typeof loadVercelCostBreakdown>>;
 
 async function vercelBreakdowns(db:D1Database,connectionId:string,receipts:DailyCostReading[],
-  payer?:string|null,observedThrough?:string):Promise<VercelBreakdown> {
+  payer?:string|null,observedThrough?:string,includeProductUsage=true):Promise<VercelBreakdown> {
   if (!payer || !observedThrough) return {products:null,teams:null};
-  return loadVercelCostBreakdown(db,connectionId,payer,receipts,observedThrough).catch(()=>({products:null,teams:null}));
+  return loadVercelCostBreakdown(db,connectionId,payer,receipts,observedThrough,includeProductUsage).catch(()=>({products:null,teams:null}));
 }
 
 function vercelDimension(windows:CostChangeWindows,receipts:DailyCostReading[],
@@ -286,7 +288,7 @@ async function loadServiceDimension(db: D1Database, provider: Provider, connecti
     case 'cloudflare': return cloudflareServiceDimension(windows,receipts);
     case 'moonshot': return moonshotProductDimension(db,connectionId,windows,receipts,observedThrough).catch(unavailable);
     case 'vercel': {
-      const {products,productsLimited}=await vercelBreakdowns(db,connectionId,receipts,payer,observedThrough);
+      const {products,productsLimited}=await vercelBreakdowns(db,connectionId,receipts,payer,observedThrough,false);
       return vercelDimension(windows,receipts,products,'products',productsLimited);
     }
     case 'openrouter': {
@@ -477,6 +479,16 @@ export async function loadCostChanges(db: D1Database, options: {
       if (teams.state==='ready') {
         const next:NativeComparison={...comparison,vercelTeams:teams.dimension,vercelTeamCoverage:'complete'};
         if (reportFits({...report,comparisons:[next]})) comparison=next;
+      }
+      const drivers:VercelSpendDrivers=comparison.vercelProductCoverage==='complete' && details.products && details.productUsage
+        ? computeVercelSpendDrivers(windows,rows,details.products,details.productUsage)
+        : {state:details.productUsageLimited || (details.productUsage && comparison.vercelProductCoverage==='too_many')
+          ? 'too_many' : 'unavailable'};
+      const withDrivers:NativeComparison={...comparison,vercelSpendDrivers:drivers};
+      if (reportFits({...report,comparisons:[withDrivers]})) comparison=withDrivers;
+      else if (drivers.state==='ready') {
+        const limited:NativeComparison={...comparison,vercelSpendDrivers:{state:'too_many'}};
+        if (reportFits({...report,comparisons:[limited]})) comparison=limited;
       }
       report.comparisons=[comparison];
     }

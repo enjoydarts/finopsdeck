@@ -19,8 +19,17 @@ export interface VercelCostBreakdownItem {
   readonly amount: string;
 }
 
+export interface VercelProductUsageItem {
+  readonly id: string;
+  readonly unit: string;
+  readonly quantity: string;
+  readonly effectiveCost: string;
+}
+
 export interface VercelCostBreakdownEvidence {
   readonly products?: readonly VercelCostBreakdownItem[];
+  /** Present with products for a verified partition. Each entry covers every row of that SKU. */
+  readonly productUsage?: readonly VercelProductUsageItem[];
   readonly teams?: readonly VercelCostBreakdownItem[];
   /** Included with teams. Sum of BilledCost for rows that explicitly have a null SubAccountId. */
   readonly teamUnallocated?: string;
@@ -32,6 +41,15 @@ export const vercelBreakdownMaxBytes = 16_384;
 export function isVercelBreakdownText(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value &&
     value.isWellFormed() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+}
+
+const currencyCodes = new Set(Intl.supportedValuesOf('currency'));
+const monetaryUnits = /\p{Sc}|(?<![\p{L}\p{M}])(?:MIUs?|managed[\s_-]+infrastructure[\s_-]+units?|credits?|dollars?|cents?|money|currency)(?![\p{L}\p{M}])/iu;
+
+export function isVercelConsumedUnit(value: unknown): value is string {
+  if (!isVercelBreakdownText(value) || monetaryUnits.test(value)) return false;
+  const tokens = value.split(/[^\p{L}\p{M}]+/u);
+  return !tokens.some(token => currencyCodes.has(token.toUpperCase()));
 }
 
 export interface CostEvidence extends CostAmounts {

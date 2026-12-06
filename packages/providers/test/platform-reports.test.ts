@@ -256,7 +256,7 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
     resourceId:'organization/org_example',observedAt:'2026-11-29T11:00:00.000Z',source:'api',quality:'actual',
     coverage:'account',completeness:'complete',reportedDate:'2026-11-28',periodStart:vercelStart,periodEnd:vercelEnd,
     costEvidence:{vercelChargeKind:'adjustment',billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3',
-      vercelBreakdown:{products:[{id:'credits',label:'Credits',amount:'-2.1'},
+      vercelBreakdown:{productUsage:[],products:[{id:'credits',label:'Credits',amount:'-2.1'},
         {id:'functions',label:'Functions',amount:'19.000000000000000123'}]}}
   })
   const [charge] = await mapCostRecords('vercel','connection',rows)
@@ -289,7 +289,7 @@ test('Vercel groups native billed amounts by stable SKU and team and records onl
     const [total] = await collectBreakdown(entries)
     assert.equal(total?.value,'-2.099999999999999999')
     assert.deepEqual(total?.costEvidence?.vercelBreakdown,{
-      products:[{id:'data GB',label:'Data Transfer',amount:'0'},
+      productUsage:[],products:[{id:'data GB',label:'Data Transfer',amount:'0'},
         {id:'data/GB',label:'Data Transfer',amount:'0.000000000000000001'},
         {id:'subscription',label:'Base fee',amount:'-2.1'}],
       teams:[{id:'team_alpha',label:'Alpha',amount:'0.000000000000000001'},{id:'team_beta',label:'Alpha',amount:'0'}],
@@ -318,7 +318,7 @@ test('Vercel withholds each malformed or conflicting breakdown independently whi
     {SubAccountName:undefined},{SubAccountName:'Beta'},{SubAccountName:'Alpha\u2029Beta'}]) {
     const [total] = await collectBreakdown([breakdownCharge,{...breakdownCharge,...patch}])
     assert.equal(total?.value,'4')
-    assert.deepEqual(total?.costEvidence?.vercelBreakdown,{products:[product]})
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown,{products:[product],productUsage:[]})
   }
   const [total,quantity] = await collectBreakdown([{...breakdownCharge,ServiceName:null,SubAccountName:null,
     ConsumedQuantity:'5.25',ConsumedUnit:'GB'}])
@@ -326,13 +326,82 @@ test('Vercel withholds each malformed or conflicting breakdown independently whi
   assert.deepEqual([total?.value,quantity?.value],['2','5.25'])
 })
 
+const usageCharge = {...breakdownCharge,ChargeCategory:'Usage',ChargeClass:null,
+  EffectiveCost:'2.25',ConsumedQuantity:'5',ConsumedUnit:'GB',PricingQuantity:'99',PricingUnit:'MIUs'}
+
+test('Vercel keeps the billed observation, evidence and cost record aligned when the daily sum loses scale', async () => {
+  const points = await collectBreakdown([
+    {...usageCharge,BilledCost:'0.25',EffectiveCost:'0.25'},
+    {...usageCharge,BilledCost:'0.75',EffectiveCost:'0.75'}
+  ])
+  const [total] = points
+  const [record] = await mapCostRecords('vercel','connection',points)
+  assert.equal(total?.value,'1')
+  assert.equal(record?.billedCost,'1')
+  assert.equal(total?.costEvidence?.billedCost,record.billedCost)
+  assert.deepEqual(total.costEvidence?.vercelBreakdown,{
+    products:[{id:usageCharge.SkuId,label:usageCharge.ServiceName,amount:'1'}],
+    productUsage:[{id:usageCharge.SkuId,unit:'GB',quantity:'10',effectiveCost:'1'}],
+    teams:[{id:usageCharge.SubAccountId,label:usageCharge.SubAccountName,amount:'1'}],teamUnallocated:'0'
+  })
+})
+
+test('Vercel sums exact native usage and effective cost per SKU across team rows and preserves funded usage', async () => {
+  const rows = [{...usageCharge,ConsumedQuantity:JSON.rawJSON('9007199254740993.000000000000000001'),EffectiveCost:JSON.rawJSON('2.000000000000000001')},
+    {...usageCharge,BilledCost:'0',EffectiveCost:'0.000000000000000019',ConsumedQuantity:'0.125',SubAccountId:null},
+    {...usageCharge,SkuId:'A',ConsumedQuantity:'0',BilledCost:'0',EffectiveCost:'0'}]
+  for (const entries of [rows,rows.toReversed()]) {
+    const points = await collectBreakdown(entries)
+    const total = points[0]!
+    assert.deepEqual(total.costEvidence?.vercelBreakdown?.productUsage,[
+      {id:'A',unit:'GB',quantity:'0',effectiveCost:'0'},
+      {id:'data/GB',unit:'GB',quantity:'9007199254740993.125000000000000001',effectiveCost:'2.00000000000000002'}])
+    assert.equal(total.value,'2')
+    assert.deepEqual(total.costEvidence?.vercelBreakdown?.teams,[{id:'team_alpha',label:'Alpha',amount:'2'}])
+    assert.equal(points.find(p=>p.metricId==='vercel.daily_pricing_quantity' && p.resourceId.endsWith('/data%2FGB/MIUs'))?.value,'198')
+  }
+})
+
+test('Vercel withholds usage evidence for an entire SKU with a non-comparable row and preserves sibling SKUs', async () => {
+  const sibling = {...usageCharge,SkuId:'other'}
+  for (const patch of [{ConsumedUnit:'bytes'},{ConsumedUnit:null,ConsumedQuantity:null},{ConsumedQuantity:'-0.1'},
+    {ConsumedQuantity:'0'}, {ConsumedQuantity:'0',BilledCost:'0',EffectiveCost:'0.1'},
+    {ChargeCategory:'Purchase'},{ChargeCategory:'Adjustment'},{ChargeClass:'Correction'},{ChargeClass:undefined},
+    {BilledCost:'-1'},{EffectiveCost:null},{EffectiveCost:'1.999999999999999999'}]) {
+    const [total] = await collectBreakdown([usageCharge,{...usageCharge,...patch},usageCharge,sibling])
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown?.productUsage,[
+      {id:'other',unit:'GB',quantity:'5',effectiveCost:'2.25'}],JSON.stringify(patch))
+    assert.equal(total?.costEvidence?.vercelBreakdown?.products?.length,2)
+  }
+})
+
+test('Vercel excludes monetary and malformed consumed units while retaining the original quantity metrics', async () => {
+  for (const unit of ['USD','eur','USD/GB','USD (gross)','USD per month','eUr per hour','GB_USD',
+    'MIU','MIUs','MIU/GB','MIU (gross)','MIU per month','mius_per_GB','Managed Infrastructure Units',
+    'managed-infrastructure-unit per GB','credits','$',' GB','x'.repeat(257)]) {
+    const [total,,consumed] = await collectBreakdown([{...usageCharge,ConsumedUnit:unit}])
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown?.productUsage,[],unit)
+    assert.deepEqual([consumed?.metricId,consumed?.value],['vercel.daily_consumed_quantity','5'])
+  }
+  for (const unit of ['GB-hours','GB-Months','CPU seconds','milliunits','neurons']) {
+    const [total] = await collectBreakdown([{...usageCharge,ConsumedUnit:unit}])
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown?.productUsage,[
+      {id:usageCharge.SkuId,unit,quantity:'5',effectiveCost:'2.25'}],unit)
+  }
+})
+
 test('Vercel enforces daily group counts and UTF-8 byte budgets on each breakdown independently', async () => {
-  const rows = Array.from({length:129},(_,i) => ({...breakdownCharge,SkuId:'sku'+i}))
+  const rows = Array.from({length:129},(_,i) => ({...usageCharge,SkuId:'sku'+i}))
   const atLimit = await collectBreakdown(rows.slice(0,128))
   assert.equal(atLimit[0]?.costEvidence?.vercelBreakdown?.products?.length,128)
+  assert.equal(atLimit[0]?.costEvidence?.vercelBreakdown?.productUsage?.length,128)
   const [excessProducts] = await collectBreakdown(rows)
+  assert.equal(excessProducts?.costEvidence?.vercelBreakdown?.productUsage,undefined)
   assert.equal(excessProducts?.costEvidence?.vercelBreakdown?.products,undefined)
   assert.deepEqual(excessProducts?.costEvidence?.vercelBreakdown?.teams,[{id:'team_alpha',label:'Alpha',amount:'258'}])
+  const [excessUsageBytes] = await collectBreakdown(rows.slice(0,50).map(row => ({...row,ConsumedUnit:'日'.repeat(128)})))
+  assert.equal(excessUsageBytes?.costEvidence?.vercelBreakdown?.products?.length,50)
+  assert.equal(excessUsageBytes?.costEvidence?.vercelBreakdown?.productUsage,undefined)
   const [excessTeamBytes] = await collectBreakdown(rows.slice(0,50).map((row,i) => ({
     ...row,SubAccountId:'team_'+i,SubAccountName:'日'.repeat(128)})))
   assert.equal(excessTeamBytes?.value,'100')

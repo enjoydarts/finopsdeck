@@ -7,6 +7,7 @@
   import GitHubSpendDrivers from './GitHubSpendDrivers.svelte';
   import OpenAiArchiveComparison from './OpenAiArchiveComparison.svelte';
   import OpenRouterSpendDrivers from './OpenRouterSpendDrivers.svelte';
+  import VercelSpendDrivers from './VercelSpendDrivers.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -428,6 +429,9 @@
     {/if}
     {#if github && currency === 'USD' && 'githubSpendDrivers' in comparison && comparison.githubSpendDrivers}
       <GitHubSpendDrivers {locale} drivers={comparison.githubSpendDrivers} delta={comparison.delta} />
+    {/if}
+    {#if vercel && !data.focus && currency === 'USD' && 'vercelSpendDrivers' in comparison && comparison.vercelSpendDrivers}
+      <VercelSpendDrivers {locale} drivers={comparison.vercelSpendDrivers} />
     {/if}
     {#if !data.focus && displayCurrency !== currency}
       {@const fxHeading = headingId + '-fx'}

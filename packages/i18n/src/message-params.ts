@@ -60,6 +60,8 @@ export const messageParamNames = {
   "costChanges.fxUnavailable": ["date"],
   "costChanges.githubDriversMore": ["shown","total"],
   "costChanges.openRouterDriversTokenAverage": ["count"],
+  "costChanges.vercelDriversCoverage": ["comparable","excluded","shown"],
+  "costChanges.vercelDriversQuantity": ["unit"],
   "dashboard.attentionLimit": ["count"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],

@@ -749,6 +749,11 @@ const githubSkuSpendDrivers = object({
   previousQuantity:nullable(decimal),currentQuantity:nullable(decimal),
   previousRate:nullable(decimal),currentRate:nullable(decimal)
 });
+const vercelDriverEffects = {volumeEffect:decimal,unitCostEffect:decimal,commitmentEffect:decimal,residual:decimal};
+const vercelDriverItem = object({
+  id:{...text,pattern:'^sku/.+$'},label:text,unit:text,previousQuantity:decimal,currentQuantity:decimal,delta:decimal,
+  previousAverageEffectiveCost:decimal,currentAverageEffectiveCost:decimal,...vercelDriverEffects
+});
 const costChangeComparison = object({
   ...costChangeComparisonFields,
   moonshotProductCoverage:{
@@ -758,6 +763,11 @@ const costChangeComparison = object({
   vercelProductCoverage: {
     ...choices('complete','unavailable','too_many'),
     description:'Optional for Vercel. Complete means exact billed product amounts in services reconcile to every compared Pacific day. Historical captures without product proof leave coverage unavailable.'
+  },
+  vercelSpendDrivers: {
+    description:'Optional Vercel USD effects based on reconciled FOCUS consumption, EffectiveCost and BilledCost in the matched Pacific-day receipts. Volume, average effective unit cost, commitment coverage and the signed residual add to the native billed delta. Summary amounts use the displayed products. Excluded and undisplayed changes remain in the residual.',
+    oneOf:[object({state:choices('unavailable','too_many')}),object({state:literal('ready'),...vercelDriverEffects,
+      comparableProducts:integers(1),excludedProducts:integers(0),items:{...array(vercelDriverItem),minItems:1,maxItems:12}})]
   },
   vercelTeamCoverage: {
     ...choices('complete','unavailable','too_many'),

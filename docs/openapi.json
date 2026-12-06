@@ -8406,6 +8406,154 @@
                   ],
                   "description": "Optional for Vercel. Complete means exact billed product amounts in services reconcile to every compared Pacific day. Historical captures without product proof leave coverage unavailable."
                 },
+                "vercelSpendDrivers": {
+                  "description": "Optional Vercel USD effects based on reconciled FOCUS consumption, EffectiveCost and BilledCost in the matched Pacific-day receipts. Volume, average effective unit cost, commitment coverage and the signed residual add to the native billed delta. Summary amounts use the displayed products. Excluded and undisplayed changes remain in the residual.",
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "state"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "too_many"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "state",
+                        "volumeEffect",
+                        "unitCostEffect",
+                        "commitmentEffect",
+                        "residual",
+                        "comparableProducts",
+                        "excludedProducts",
+                        "items"
+                      ],
+                      "properties": {
+                        "state": {
+                          "const": "ready"
+                        },
+                        "volumeEffect": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "unitCostEffect": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "commitmentEffect": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "residual": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "comparableProducts": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "excludedProducts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "label",
+                              "unit",
+                              "previousQuantity",
+                              "currentQuantity",
+                              "delta",
+                              "previousAverageEffectiveCost",
+                              "currentAverageEffectiveCost",
+                              "volumeEffect",
+                              "unitCostEffect",
+                              "commitmentEffect",
+                              "residual"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^sku/.+$"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "previousQuantity": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currentQuantity": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "delta": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "previousAverageEffectiveCost": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currentAverageEffectiveCost": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "volumeEffect": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "unitCostEffect": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "commitmentEffect": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "residual": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "minItems": 1,
+                          "maxItems": 12
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                },
                 "vercelTeamCoverage": {
                   "type": "string",
                   "enum": [

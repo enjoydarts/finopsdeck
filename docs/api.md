@@ -192,6 +192,8 @@ Set `displayCurrency` to a supported uppercase currency code to add `data.fx` fo
 
 `GET /api/v1/health` reports this instance's UTC Queue reservation limit, reserves, reset time, and aggregate collection state.
 
+`vercelSpendDrivers` on an eligible Vercel comparison splits the original USD `BilledCost` change into `volumeEffect`, `unitCostEffect`, `commitmentEffect`, and `residual`. A product needs native `ConsumedQuantity` in the same `ConsumedUnit` for both windows and verified daily `EffectiveCost` and `BilledCost`. The unit effect reflects a change in average effective cost per consumed unit. The signed commitment effect is the change in `BilledCost − EffectiveCost`. Summary amounts use at most 12 displayed products. Excluded and undisplayed contributions remain in the residual. `unavailable` indicates missing or incomparable evidence. `too_many` indicates a query or response limit. [Vercel audit](audits/vercel.md#product-drivers-of-billed-cost-changes)
+
 ### OpenRouter unit costs
 
 `GET /api/v1/openrouter-unit-costs` accepts one `connectionId` UUID and inclusive `from` and `to` UTC dates. Select up to 31 completed dates. Each saved charge and each quantity must match the same account and active collection receipt. The report returns its date range, native USD amount and coverage counts. An unmatched connection yields missing dates and a null result. Empty, withdrawn and conflicting cost evidence withholds the period result.

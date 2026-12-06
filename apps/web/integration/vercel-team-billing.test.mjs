@@ -56,7 +56,8 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
         ['Bearer fixture-token-team_child', ['team_child', 'org_parent']],
         ['Bearer fixture-token-team_exact_parent', ['team_exact', 'org_parent']],
         ['Bearer fixture-token-team_empty', ['team_exact', 'empty']],
-        ['Bearer fixture-token-team_zero', ['team_exact', 'zero']]
+        ['Bearer fixture-token-team_zero', ['team_exact', 'zero']],
+        ['Bearer fixture-token-team_fraction', ['team_fraction', 'fraction']]
       ]);
       const [requestedTeam, payer] = profiles.get(request.headers.get('authorization')) ?? [];
       if (request.method !== 'GET' || url.origin !== 'https://api.vercel.com' ||
@@ -67,7 +68,7 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
       }
       if (payer === 'empty') return new Response('',{headers:{'content-type':'application/jsonl'}});
       const data = {
-        BillingAccountId: payer === 'zero' ? teamId : payer,
+        BillingAccountId: payer === 'zero' || payer === 'fraction' ? teamId : payer,
         SubAccountId: teamId,
         SubAccountName: 'Fixture team',
         SkuId: 'product_fixture',
@@ -78,12 +79,18 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
         ChargeCategory: 'Usage',
         ChargeClass: null
       };
-      if (payer === 'zero') return new Response(JSON.stringify({...data,BilledCost:'-0',EffectiveCost:0}),
+      if (payer === 'zero') return new Response(JSON.stringify({...data,BilledCost:'-0',EffectiveCost:0,
+        ConsumedQuantity:0,ConsumedUnit:'Requests'}),
         {headers:{'content-type':'application/jsonl'}});
+      if (payer === 'fraction') return new Response([0.25,0.75].map(BilledCost=>
+        JSON.stringify({...data,BilledCost,EffectiveCost:BilledCost,ConsumedQuantity:1,ConsumedUnit:'Requests'})
+      ).join('\\n'),{headers:{'content-type':'application/jsonl'}});
       const row = JSON.stringify(data).slice(0, -1);
+      const creditRow = JSON.stringify({...data,ChargeCategory:'Credit',SkuId:'adjustment_fixture',ServiceName:'Fixture credit'}).slice(0, -1);
       // Keep long decimals as JSON number tokens so the test exercises lossless parsing.
-      const charge = row + ',"BilledCost":8.000000000000000019,"EffectiveCost":10.45,"ListCost":12.1,"ContractedCost":11.75}';
-      const credit = row + ',"BilledCost":-2.75,"EffectiveCost":-4.15,"ListCost":-3.4,"ContractedCost":-2.71}';
+      const charge = row + ',"BilledCost":8.000000000000000019,"EffectiveCost":10.45,"ListCost":12.1,"ContractedCost":11.75,' +
+        '"ConsumedQuantity":12.500000000000000001,"ConsumedUnit":"Requests","PricingQuantity":10.45,"PricingUnit":"USD"}';
+      const credit = creditRow + ',"BilledCost":-2.75,"EffectiveCost":-4.15,"ListCost":-3.4,"ContractedCost":-2.71}';
       return new Response(charge + '\\n' + credit + '\\n', {headers:{'content-type':'application/jsonl'}});
     };
   `);
@@ -153,11 +160,15 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     assert.equal(adjustedProvenance.billedCost,billed);
     assert.equal(adjustedProvenance.payer,await accountKey('vercel','team/team_exact'));
     assert.equal(await readProvenance(child.id),null);
-    const readBreakdown = id => DB.prepare(`SELECT products,teams,team_unallocated AS unallocated,billed_cost AS billedCost
+    const readBreakdown = id => DB.prepare(`SELECT products,teams,team_unallocated AS unallocated,billed_cost AS billedCost,product_usage AS productUsage
       FROM vercel_daily_cost_breakdowns WHERE connection_id=?`).bind(id).first();
     const detail = await readBreakdown(exact.id);
     assert.equal(detail.billedCost,billed);
-    assert.deepEqual(JSON.parse(detail.products),[{id:'product_fixture',label:'Fixture product',amount:billed}]);
+    assert.deepEqual(JSON.parse(detail.products),[{id:'adjustment_fixture',label:'Fixture credit',amount:'-2.75'},
+      {id:'product_fixture',label:'Fixture product',amount:'8.000000000000000019'}]);
+    assert.deepEqual(JSON.parse(detail.productUsage),[
+      {id:'product_fixture',unit:'Requests',quantity:'12.500000000000000001',effectiveCost:'10.45'}
+    ]);
     assert.deepEqual(JSON.parse(detail.teams),[{id:'team_exact',label:'Fixture team',amount:billed}]);
     assert.equal(detail.unallocated,'0');
     assert.equal(await readBreakdown(child.id),null);
@@ -253,11 +264,26 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     const refreshedDetail = await readBreakdown(zero.id);
     assert.deepEqual(JSON.parse(refreshedDetail.products),[{id:'product_fixture',label:'Fixture product',amount:'0'}]);
     assert.deepEqual(JSON.parse(refreshedDetail.teams),[{id:'team_exact',label:'Fixture team',amount:'0'}]);
+    assert.deepEqual(JSON.parse(refreshedDetail.productUsage),[
+      {id:'product_fixture',unit:'Requests',quantity:'0',effectiveCost:'0'}
+    ]);
     assert.equal(refreshedDetail.billedCost,'0');
 
     const latest = await DB.prepare(`SELECT mapping_version,billed_cost FROM cost_records WHERE billing_account_key=?
       ORDER BY observed_at DESC LIMIT 1`).bind(receipt.billing_account_key).first();
     assert.deepEqual(latest,{mapping_version:'vercel/2',billed_cost:'0'});
+    await submit('team_fraction','team_fraction');
+    const fraction=(await settledConnections(DB,6)).find(row=>row.label==='team_fraction');
+    assert.deepEqual([fraction.status,fraction.last_error],['connected',null]);
+    assert.deepEqual(costRows(await readMetrics('costs',fraction.id)),
+      [['vercel.daily_billed_cost','team/team_fraction','1','USD']]);
+    const fractionDetail=await readBreakdown(fraction.id);
+    assert.equal(fractionDetail.billedCost,'1');
+    assert.deepEqual(JSON.parse(fractionDetail.products),[{id:'product_fixture',label:'Fixture product',amount:'1'}]);
+    assert.deepEqual(JSON.parse(fractionDetail.teams),[{id:'team_fraction',label:'Fixture team',amount:'1'}]);
+    assert.deepEqual(JSON.parse(fractionDetail.productUsage),
+      [{id:'product_fixture',unit:'Requests',quantity:'2',effectiveCost:'1'}]);
+
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

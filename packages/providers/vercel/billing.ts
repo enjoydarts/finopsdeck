@@ -1,6 +1,6 @@
-import { combineDecimals, createProviderHttp, decimal, instant, isVercelBreakdownText, object, previousPacificDay, ProviderError,
+import { combineDecimals, createProviderHttp, decimal, instant, isVercelBreakdownText, isVercelConsumedUnit, object, previousPacificDay, ProviderError,
   vercelBreakdownMaxBytes, vercelBreakdownMaxGroups, type CollectionPage, type Manifest, type VercelChargeKind,
-  type VercelCostBreakdownItem } from '../../plugin-sdk/src/index.ts'
+  type VercelCostBreakdownItem, type VercelProductUsageItem } from '../../plugin-sdk/src/index.ts'
 import { addDecimal } from '../../pricing/src/decimal.ts'
 import type { Adapter, RawMetric, ReadContext } from '../src/collectors.ts'
 import { observations } from '../src/observations.ts'
@@ -52,9 +52,31 @@ function addBilledGroup(groups: BreakdownGroups | undefined, id: unknown, label:
   return groups
 }
 
-function boundedBreakdown(groups: BreakdownGroups | undefined) {
+function addProductUsage(groups: Map<string,VercelProductUsageItem|null>, row: Record<string,unknown>, billed: string) {
+  const {SkuId:id,ConsumedUnit:unit} = row
+  if (typeof id !== 'string') return
+  const prior = groups.get(id)
+  if (prior === null) return // One ineligible row disqualifies this SKU for the entire day.
+  const effectiveCost = row.EffectiveCost == null ? undefined : decimal(row.EffectiveCost)
+  const quantity = row.ConsumedQuantity == null ? undefined : decimal(row.ConsumedQuantity)
+  if (row.ChargeCategory !== 'Usage' || row.ChargeClass !== null || billed.startsWith('-') ||
+      effectiveCost === undefined || combineDecimals(effectiveCost,billed,'subtract').startsWith('-') ||
+      !isVercelConsumedUnit(unit) || (prior && prior.unit !== unit) || quantity === undefined || quantity.startsWith('-') ||
+      (quantity === '0' && effectiveCost !== '0')) {
+    groups.set(id,null)
+    return
+  }
+  groups.set(id,{id,unit,quantity:prior ? addDecimal(prior.quantity,quantity) : quantity,
+    effectiveCost:prior ? addDecimal(prior.effectiveCost,effectiveCost) : effectiveCost})
+}
+
+function boundedBreakdown<T extends object>(groups: Map<string,T|null> | undefined) {
   if (!groups) return undefined
-  const items = [...groups.keys()].sort().map(id => groups.get(id)!)
+  const items: T[] = []
+  for (const id of [...groups.keys()].sort()) {
+    const item = groups.get(id)
+    if (item) items.push(item)
+  }
   return new TextEncoder().encode(JSON.stringify(items)).byteLength <= vercelBreakdownMaxBytes ? items : undefined
 }
 
@@ -67,6 +89,7 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
   const billingAccountId = ctx.resourceId.slice(team ? 'team/'.length : 'organization/'.length)
   let billedCost = '0'
   let productGroups: BreakdownGroups | undefined = new Map()
+  const usageGroups = new Map<string,VercelProductUsageItem|null>()
   let teamGroups: BreakdownGroups | undefined = new Map()
   let teamUnallocated = '0'
   let vercelChargeKind: VercelChargeKind = 'usage'
@@ -95,8 +118,9 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
     if (row.BillingCurrency !== 'USD') throw new ProviderError('invalid_response')
     const amount = decimal(row.BilledCost)
     vercelChargeKind = classifyCharge(vercelChargeKind,row,amount)
-    billedCost = combineDecimals(billedCost,amount,'add')
+    billedCost = addDecimal(billedCost,amount)
     productGroups = addBilledGroup(productGroups,row.SkuId,row.ServiceName,amount)
+    if (productGroups) addProductUsage(usageGroups,row,amount)
     if (teamGroups) {
       if (row.SubAccountId === null) teamUnallocated = addDecimal(teamUnallocated,amount)
       else if (typeof row.SubAccountId === 'string' && vercelTeamIdPattern.test(row.SubAccountId)) {
@@ -117,12 +141,14 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
   }
   if (team && teamReportPayer !== billingAccountId) throw new ProviderError('vercel_organization_billed')
   const products = boundedBreakdown(productGroups)
+  const productUsage = products && boundedBreakdown(usageGroups)
   const teams = boundedBreakdown(teamGroups)
   const {EffectiveCost:effectiveCost,ListCost:listCost,ContractedCost:contractedCost} = costTotals
   const money = {...window,currency:'USD'}
   const metrics: RawMetric[] = [['daily_billed_cost',billedCost,{
     ...money,costEvidence:{billedCost,vercelChargeKind,billingAccountId,focusInputVersion:'1.3',
-      ...(products || teams ? {vercelBreakdown:{...(products && {products}),...(teams && {teams,teamUnallocated})}} : {}),
+      ...(products || teams ? {vercelBreakdown:{...(products && {products}),...(productUsage && {productUsage}),
+        ...(teams && {teams,teamUnallocated})}} : {}),
       ...(effectiveCost === undefined ? {} : {effectiveCost}),
       ...(listCost === undefined ? {} : {listCost}),
       ...(contractedCost === undefined ? {} : {contractedCost})}

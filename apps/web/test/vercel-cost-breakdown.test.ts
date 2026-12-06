@@ -27,6 +27,7 @@ const reading={date,currency:'USD',amount,chargeStart,chargeEnd,observedAt:first
 async function setup(sql:DatabaseSync) {
   const migrations=new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(f=>f.endsWith('.sql')).sort()) sql.exec(readFileSync(new URL(file,migrations),'utf8'));
+  sql.limits.exprDepth=100;
   sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token) VALUES
     ('v','vercel','Org','connected','2026-11-01',0,'active');
     INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('v','2026-11-01','2026-11-01','pending')`);
@@ -117,6 +118,10 @@ test('FOCUS comparison bounds rows and encoded bytes independently per dimension
     const cap=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
     assert.equal(cap.products,null);
     assert.equal(cap.productsLimited,true);
+    assert.equal(cap.productUsageLimited,undefined);
+    sql.prepare("UPDATE vercel_daily_cost_breakdowns SET product_usage='[]' WHERE source_record_key=?").run(receipts[0]!.sourceRecordKey);
+    const assessed=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
+    assert.equal(assessed.productUsageLimited,true);
     assert.equal(cap.teamsLimited,undefined);
     assert.deepEqual(cap.teams?.map(day=>day[0]?.label),receipts.map(day=>day.date));
     const short=await loadVercelCostBreakdown(db,'v',payer,receipts.slice(0,2),third);
@@ -162,7 +167,7 @@ test('latest equivalent peer FOCUS receipts can contradict local groups but cann
 
 test('the bounded peer scan marks both dimensions limited when credentials exceed its ceiling',async()=>{
   using sql=new DatabaseSync(':memory:');
-  const {collect,read}=await setup(sql);
+  const {collect,read,db,payer}=await setup(sql);
   await collect(first,proof);
   const columns=sql.prepare('PRAGMA table_info(cost_records)').all().map(r=>r.name).filter(c=>c!=='connection_id').join(',');
   sql.exec(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<257)
@@ -172,4 +177,126 @@ test('the bounded peer scan marks both dimensions limited when credentials excee
       SELECT c.id,${columns} FROM cost_records m CROSS JOIN (SELECT id FROM connections WHERE id<>'v') c
       WHERE m.connection_id='v'`);
   assert.deepEqual(await read(first),{products:null,teams:null,productsLimited:true,teamsLimited:true});
+  const day=pacificDay('2026-10-31');
+  await collect(day.periodEnd,{...proof,productUsage:[]},{...job,observedAt:day.periodEnd},amount,day);
+  const assessed={...reading,date:day.date,chargeStart:day.periodStart,chargeEnd:day.periodEnd,observedAt:day.periodEnd,
+    sourceRecordKey:JSON.stringify(['vercel.daily_billed_cost',resource,'USD',day.periodStart,day.periodEnd])};
+  assert.deepEqual(await loadVercelCostBreakdown(db,'v',payer,[reading,assessed],third),
+    {products:null,teams:null,productsLimited:true,teamsLimited:true,productUsageLimited:true});
+});
+
+const item={id:'sku.X',unit:'GB-hours',quantity:'2.00000000000000001',effectiveCost:'0.2'};
+
+test('current, sparse and empty product assessments are distinct from absent or tied conflicting evidence',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer}=await setup(sql);
+  const products=[...proof.products,{id:'credit',label:'Credit',amount:'-1'},{id:'zero',label:'Empty',amount:'0'}];
+  const zero={id:'zero',unit:'requests',quantity:'0',effectiveCost:'0'};
+  const billed='-0.89999999999999999';
+  const assessed={products,productUsage:[item,zero]};
+  const signed=(observedAt:string)=>loadVercelCostBreakdown(db,'v',payer,[{...reading,amount:billed,observedAt}],third);
+  await collect(first,assessed,job,billed);
+  assert.deepEqual((await signed(first)).productUsage,[[item,zero]]);
+  await collect(first,{...assessed,productUsage:[]},job,billed);
+  await collect(first,assessed,job,billed);
+  assert.equal((await signed(first)).productUsage,undefined);
+  assert.equal((await signed(first)).products?.[0]?.length,3);
+  await collect(second,{products,productUsage:[]},job,billed);
+  assert.deepEqual((await signed(second)).productUsage,[[]]);
+  await collect(second,{products},job,billed);
+  await collect(second,{products,productUsage:[]},job,billed);
+  assert.equal((await signed(second)).productUsage,undefined);
+  await collect(third,assessed,job,billed);
+  assert.equal((await signed(second)).productUsage,undefined);
+  assert.deepEqual((await signed(third)).productUsage,[[item,zero]]);
+});
+
+test('product usage rejects uncorroborated, invalid, overbounded and impossible triples independently of BilledCost',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,read}=await setup(sql);
+  const signedProducts=[...proof.products,{id:'credit',label:'Credit',amount:'-1'},{id:'offset',label:'Offset',amount:'1'}];
+  const invalid=[
+    [{...item,id:'bad'}],[{...item,id:'credit'}],[{...item,quantity:'-1'}],[{...item,quantity:'0'}],[{...item,effectiveCost:'0.1'}],
+    [{...item,unit:'USD'}],[{...item,quantity:'3.0'}],[item,item],[{...item,quantity:'2'.repeat(129)}],
+    [{...item,unit:'requests',label:'injected'}],
+  ];
+  for (const [i,productUsage] of invalid.entries()) {
+    const at=new Date(Date.parse(first)+i).toISOString();
+    await collect(at,{...proof,products:signedProducts,productUsage});
+    const result=await read(at);
+    assert.equal(result.productUsage,undefined);
+    assert.equal(result.products?.[0]?.length,3);
+    assert.deepEqual(result.teams,[proof.teams]);
+  }
+  await collect(second,{...proof,products:[{...proof.products[0]!,amount:'1'}],productUsage:[]});
+  assert.deepEqual(await read(second),{products:null,teams:[proof.teams]});
+  await collect(third,{...proof,productUsage:[item]});
+  assert.deepEqual((await read(third)).productUsage,[[item]]);
+  for (const invalidItem of invalid) {
+    sql.prepare('UPDATE vercel_daily_cost_breakdowns SET product_usage=?').run(JSON.stringify(invalidItem));
+    assert.equal((await read(third)).productUsage,undefined);
+  }
+});
+
+test('newest payer peer can veto just the usage proof while agreeing on both billed dimensions',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer,plan}=await setup(sql);
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('peer','vercel','Peer','connected','2026-11-01',0,'active')`);
+  const local=(cutoff:string)=>loadVercelCostBreakdown(db,'v',payer,[reading],cutoff);
+  const peer={...job,connectionId:'peer'};
+  const base={products:[proof.products],teams:[proof.teams]};
+  await collect(first,{...proof,productUsage:[item]});
+  for (const [i,productUsage] of [[{...item,unit:'requests'}],[{...item,quantity:'2'}],[{...item,effectiveCost:'0.3'}],[],undefined].entries()) {
+    const at=new Date(Date.parse(second)+i).toISOString();
+    await collect(at,{...proof,productUsage},peer);
+    assert.deepEqual(await local(at),base);
+    assert.ok(plan().some(d=>d.includes('SEARCH peer USING INDEX vercel_comparison_payer_day')));
+  }
+  await collect(third,{...proof,products:[{...proof.products[0]!,label:'Renamed'}],productUsage:[item]},peer);
+  assert.deepEqual(await local(third),{...base,productUsage:[[item]]});
+  assert.deepEqual(await loadVercelCostBreakdown(db,'v',payer,[reading],third,false),base);
+  sql.exec('ALTER TABLE vercel_daily_cost_breakdowns DROP COLUMN product_usage');
+  assert.deepEqual(await loadVercelCostBreakdown(db,'v',payer,[reading],third,false),base);
+  assert.equal((await loadVercelCostBreakdown(db,'v',payer,[reading,reading],third)).productUsage,undefined);
+});
+
+test('a pre-migration receipt still provides its legacy dimensions',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,read}=await setup(sql);
+  await collect(first,proof);
+  sql.exec('ALTER TABLE vercel_daily_cost_breakdowns DROP COLUMN product_usage');
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0153_vercel_product_usage_proofs.sql',import.meta.url),'utf8'));
+  assert.deepEqual(await read(first),{products:[proof.products],teams:[proof.teams]});
+});
+
+
+test('product usage byte bounds preserve product totals and distinguish missing proof from a comparison limit',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer}=await setup(sql);
+  const rows=[];
+  const products=Array.from({length:50},(_,n)=>({id:'sku-'+n,label:'Product',amount:n?'0':amount}));
+  const usage=products.map(({id})=>({...item,id,unit:'ユ'.repeat(80)}));
+  for (let i=0;i<41;i++) {
+    const day=pacificDay(new Date(Date.UTC(2026,7,i+1)).toISOString().slice(0,10));
+    const observedAt=day.periodEnd;
+    await collect(observedAt,{products,productUsage:usage},{...job,observedAt},amount,day);
+    rows.push({...reading,date:day.date,chargeStart:day.periodStart,chargeEnd:day.periodEnd,observedAt,
+      sourceRecordKey:JSON.stringify(['vercel.daily_billed_cost',resource,'USD',day.periodStart,day.periodEnd])});
+  }
+  const read=(dates=rows)=>loadVercelCostBreakdown(db,'v',payer,dates,third);
+  assert.equal((await read(rows.slice(0,1))).productUsage?.[0]?.length,50);
+  const limited=await read();
+  assert.equal(limited.productUsageLimited,true);
+  assert.equal(limited.productUsage,undefined);
+  assert.equal(limited.products?.length,41);
+  const oversized=usage.map(u=>({...u,unit:'ユ'.repeat(100)}));
+  const day=pacificDay(rows[0]!.date);
+  const observedAt=new Date(Date.parse(day.periodEnd)+1).toISOString();
+  await collect(observedAt,{products,productUsage:oversized},{...job,observedAt},amount,day);
+  rows[0]={...rows[0]!,observedAt};
+  const missing=await read();
+  assert.equal(missing.productUsageLimited,undefined);
+  assert.equal(missing.productUsage,undefined);
+  assert.equal(missing.products?.length,41);
 });
