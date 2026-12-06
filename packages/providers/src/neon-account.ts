@@ -1,9 +1,10 @@
 import {createProviderHttp,fetchNeonComputePage,instant,JsonNumber,object,ProviderError,validateCredentials,type CollectionPage,type CollectionResource,
-  type CollectionSource,type Manifest,type NeonFreeComputePlan,type NeonFreeComputeProject,type ProviderObservation,type ResourceMetricRefresh} from '../../plugin-sdk/src/index.ts'
+  type CollectionSource,type Manifest,type NeonFreeComputePlan,type NeonFreeComputeProject,type NeonFreeStorageProject,type ProviderObservation,type ResourceMetricRefresh} from '../../plugin-sdk/src/index.ts'
 import {observations} from './collectors.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
 import {neonDeprecatedStorageMetrics,neonProject} from './platform-supplemental.ts'
 import {neonAiGatewayDegraded,neonProjectConsumption} from './usage-adapters.ts'
+import {readNeonFreeProjectStorage} from './neon-free-storage.ts'
 
 export const neonPageSize = 4
 export const neonSnapshotBatchSize = 3
@@ -37,7 +38,7 @@ function validateOrganization(project: Record<string,unknown>, orgId: string | u
 
 // https://neon.com/docs/reference/api/projects/list-projects (checked 2026-11-30)
 export async function listNeonResources(manifest: Manifest, credentials: Record<string,string>, observedAt: string,
-  fetcher: typeof fetch = fetch, cursor?: string, limit = neonPageSize): Promise<{resources:CollectionResource[]; nextCursor?:string}> {
+  fetcher: typeof fetch = fetch, cursor?: string, limit = neonPageSize, trackOrganization = false): Promise<{resources:CollectionResource[]; nextCursor?:string;neonMatchedProjects?:number}> {
   const account = neonAccountCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   if (cursor !== undefined && !cursorPattern.test(cursor)) throw new ProviderError('unsupported_cursor')
@@ -53,24 +54,28 @@ export async function listNeonResources(manifest: Manifest, credentials: Record<
     if (payload.unavailable_project_ids.length) throw new ProviderError('upstream_error')
   }
   const seen = new Set<string>()
+  let matchedProjects = 0
   const resources = payload.projects.map(value => {
     const row = object(value)
     validateOrganization(row,account.organizationId)
     if (typeof row.id !== 'string' || !projectIdPattern.test(row.id) || seen.has(row.id) ||
       typeof row.name !== 'string' || !row.name.trim()) throw new ProviderError('invalid_response')
     seen.add(row.id)
+    if (row.org_id === account.organizationId) matchedProjects++
     return {id:'project/' + row.id,name:row.name}
   })
+  const scope = trackOrganization ? {neonMatchedProjects:matchedProjects} : {}
   const next = payload.pagination == null ? null : object(payload.pagination).cursor
   // The Neon SDK terminates on an empty list even when the server returns a cursor.
-  if (!resources.length || next == null || next === '') return {resources}
+  if (!resources.length || next == null || next === '') return {resources,...scope}
   if (typeof next !== 'string' || !cursorPattern.test(next) || next === cursor) throw new ProviderError('invalid_response')
-  return {resources,nextCursor:next}
+  return {resources,nextCursor:next,...scope}
 }
 
 type NeonRead = {
   points:ProviderObservation[];subscription?:unknown;failure?:ProviderError;refresh?:ResourceMetricRefresh;coveredDay?:boolean
   freeCompute?:NeonFreeComputeProject['reading']
+  freeStorage?:boolean
 }
 
 // https://neon.com/docs/reference/api/consumption/get-consumption-history-per-project-v2 (checked 2026-12-06)
@@ -131,11 +136,17 @@ async function readConsumption(manifest: Manifest, credentials: Record<string,st
   return degraded || short ? {points,failure:new ProviderError('upstream_error')} : {points,coveredDay:exactDays===resourceIds.length}
 }
 
+function freeProjectScope(project:Record<string,unknown>,subscription:unknown,organizationId:string|undefined):
+  subscription is 'free_v2'|'free_v3' {
+  if (subscription !== 'free_v2' && subscription !== 'free_v3') return false
+  // Some older projects use a user UUID for owner_id. An explicit organization owner must match org_id.
+  const owner = project.owner_id
+  return !(typeof owner === 'string' && owner.startsWith('org-') && owner !== organizationId)
+}
+
 function freeComputeReading(project:Record<string,unknown>,subscription:unknown,organizationId:string|undefined,
   points:ProviderObservation[]):NeonFreeComputeProject['reading'] {
-  if (subscription !== 'free_v2' && subscription !== 'free_v3') return null
-  // Some older projects use a user UUID for owner_id. An explicit organization owner must match org_id.
-  if (typeof project.owner_id === 'string' && project.owner_id.startsWith('org-') && project.owner_id !== organizationId) return null
+  if (!freeProjectScope(project,subscription,organizationId)) return null
   const used = points.find(point=>point.metricId === 'neon.billing_period_compute_unit_seconds')
   // neonProject only attaches the exact native bounds when the observation falls within them.
   if (!(project.compute_time_seconds instanceof JsonNumber) || !used?.periodStart || !used.periodEnd || !/^\d+$/.test(used.value)) return null
@@ -161,6 +172,7 @@ async function readProject(manifest: Manifest, credentials: Record<string,string
     ? owner.subscription_type : undefined
   const points = values.length ? observations(ctx,values) : []
   return {points,subscription,freeCompute:freeComputeReading(project,subscription,credentials.organizationId,points),
+    freeStorage:freeProjectScope(project,subscription,credentials.organizationId),
     refresh:{resourceId,metricIds:neonDeprecatedStorageMetrics}}
 }
 
@@ -208,12 +220,19 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
     if (date < neonHistoryFloor(Date.parse(now))) return {observations:[]}
   }
 
-  // The normal snapshot batch fits three details and up to three Consumption V2 reads.
+  // A verified native Free organization can spend the snapshot allowance on branch storage.
+  const nativeFree = date === undefined && options.neonFreePlan === 'free' && resourceIds.length <= neonSnapshotBatchSize
   const maxPages = date === undefined ? Math.min(resourceIds.length,2*neonSnapshotBatchSize-resourceIds.length) : resourceIds.length
-  const [consumption,...projects] = await Promise.allSettled([
-    readConsumption(manifest,account,resourceIds,asOf,now,fetcher,maxPages),
-    ...(date === undefined ? resourceIds.map(id => readProject(manifest,account,id,now,fetcher)) : [])
+  const readUsage = () => Promise.allSettled([readConsumption(manifest,account,resourceIds,asOf,now,fetcher,maxPages)])
+  const [projects,initialUsage] = await Promise.all([
+    Promise.allSettled(date === undefined ? resourceIds.map(id => readProject(manifest,account,id,now,fetcher)) : []),
+    nativeFree ? [] : readUsage()
   ])
+  // A paid project response supersedes the earlier organization hint for this partition.
+  const freeStorage = nativeFree && !projects.some(result=>result.status === 'fulfilled' &&
+    typeof result.value.subscription === 'string' && result.value.subscription !== 'UNKNOWN' &&
+    result.value.subscription !== 'free_v2' && result.value.subscription !== 'free_v3')
+  const [consumption] = nativeFree && !freeStorage ? await readUsage() : initialUsage
   const results = [consumption,...projects]
   const points: ProviderObservation[] = []
   const sources: CollectionSource[] = []
@@ -221,6 +240,10 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
   let retryAt = 0
   for (const [i,result] of results.entries()) {
     const id = i === 0 ? 'consumption' : resourceIds[i - 1]!
+    if (!result) {
+      sources.push({id,status:'unavailable',restriction:'plan_required'})
+      continue
+    }
     if (result.status === 'fulfilled') {
       points.push(...result.value.points)
       if (result.value.refresh) refreshResourceMetrics.push(result.value.refresh)
@@ -256,7 +279,23 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
   const error = sources.find(source => source.error)?.error
   const projectReceipts = projects.map((result,index)=>({resourceId:resourceIds[index]!,observedAt:now,
     reading:result.status === 'fulfilled' ? result.value.freeCompute ?? null : null}))
-  return {observations:points,sources,...(date === undefined ? {neonFreeComputeProjects:projectReceipts} : {}),...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),
+  let neonFreeStorageProjects:NeonFreeStorageProject[] | undefined
+  if (nativeFree) {
+    const eligible = projects.flatMap((result,index)=>freeStorage && result.status === 'fulfilled' && result.value.freeStorage ? [index] : [])
+    const requestBudget = 2 * neonSnapshotBatchSize - projects.length
+    const pages = eligible.length ? Math.floor(requestBudget / eligible.length) : 0
+    const spare = eligible.length ? requestBudget % eligible.length : 0
+    const storage = await Promise.all(eligible.map((index,position)=>readNeonFreeProjectStorage(
+      manifest,account,resourceIds[index]!,now,fetcher,pages + Number(position < spare)
+    )))
+    const receipts = new Map(eligible.map((index,position)=>[index,storage[position]!]))
+    for (const result of storage) if (result.retryAt) retryAt = Math.max(retryAt,result.retryAt)
+    neonFreeStorageProjects = projects.map((_,index)=>({
+      resourceId:resourceIds[index]!,observedAt:now,reading:receipts.get(index)?.reading ?? null
+    }))
+  }
+  return {observations:points,sources,...(date === undefined ? {neonFreeComputeProjects:projectReceipts} : {}),
+    ...(neonFreeStorageProjects ? {neonFreeStorageProjects} : {}),...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),
     ...(refreshResourceMetrics.length ? {refreshResourceMetrics} : {})}
 }
 

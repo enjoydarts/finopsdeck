@@ -214,6 +214,12 @@ A ready projection specifies the native UTC boundary, the exact covered dates wi
 
 The `source` object identifies the approximate usage meter and standard allowance. A ready report contains the original CU-seconds, the published Free allowance, the consumed percentage, the remaining amount, and the provider's native reset. A separately returned positive configured cap is specific to the project. Usage and percentages are decimal strings. Each project has up to eight observed samples and forecast states for exhausted, insufficient evidence, no observed growth, expected to last until reset, or estimated time to reach the limit. An estimated result has a central time and a range from observed rates. Its latest bound can be null if the slowest rate does not reach the allowance this cycle. [Scope and method](audits/neon.md#free-compute-allowance)
 
+### Neon Free storage
+
+`GET /api/v1/neon-free-storage?connectionId=<uuid>&page=1` reads up to 20 projects per page with current logical Postgres storage, branch detail, and up to eight daily gauge samples. Amounts are exact byte strings. A null project `report` means the latest scan did not return complete branch evidence. The `organization` field is null if the account scope or any project evidence is missing; otherwise it covers the complete roster across all pages. The plan's project and organization limits apply continuously.
+
+A project forecast uses observations spanning at least 48 hours. Its result distinguishes an exhausted quota, insufficient evidence, no net growth, projected crossing beyond 30 days, and an estimated crossing with a scenario range. The range's latest bound can be null when a slower interval had no growth or did not imply a crossing within 30 days. The endpoint reads D1 without making provider calls. [Scope and formulas](audits/neon.md#free-logical-storage-allowance)
+
 ### Business unit costs
 
 `GET /api/v1/business-unit-costs?countId=<uuid>` reads the saved manual count identified by the Costs screen URL. Authentication is required. A valid UUID without a saved count returns `404`. The report includes the connection, optional project, inclusive UTC dates, count unit, whole-number quantity, revision and update time. It uses Anthropic, OCI, OpenAI and OpenRouter daily cost evidence or AI/ML API verified posted model debits. Project costs apply the effective basis-point allocation at each day's cutoff.
@@ -221,6 +227,8 @@ The `source` object identifies the approximate usage meter and standard allowanc
 Each original currency series includes `total`, `perUnit`, `missingCostDays`, `missingAllocationDays` and eligible daily `readings`. Total and ratio use decimal strings or null. Complete coverage is required for the total. A zero count withholds the ratio, and `belowPrecision` identifies a nonzero ratio rounded below the calculation precision. `state` is `ready` when a per-currency report can be returned, `unavailable` when no eligible series can be selected, or `too_many` at the report limit. Field availability can vary by currency. [Financial semantics](billing-coverage.md#business-unit-costs)
 
 ## MCP
+
+`get_neon_free_storage` accepts a `connectionId` and an optional `page`. It returns the local Free storage report in `data` and its read time in `asOf`. [REST contract](#neon-free-storage)
 
 `get_neon_free_compute` accepts one `connectionId` and an optional `page`. It returns the same local project-level report in `data`, with a read time in `asOf`. [REST contract](#neon-free-compute)
 

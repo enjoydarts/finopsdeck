@@ -16,6 +16,7 @@ import {
 import type { CollectionPage, CollectionResource, Manifest, NeonFreeComputePlan, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { readNeonFreePlanForScan } from './neon-free-compute-store.ts';
+import { verifyNeonFreeStorageOrgScope } from '../../../../../packages/providers/src/neon-free-storage-scope.ts';
 
 interface AccountResourceCollection {
   prefix: string;
@@ -27,7 +28,7 @@ interface AccountResourceCollection {
   historyPrefixes?: readonly string[];
   supports?(credentials: Record<string,string>): boolean;
   list(manifest: Manifest, credentials: Record<string,string>, observedAt: string, cursor?: string, receivedAt?: () => string):
-    Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
+    Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']; neonMatchedProjects?:number} &
       Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'|'completedResourcePrefixes'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
     options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string; scanStartedAt?: string; neonFreePlan?: NeonFreeComputePlan}): Promise<CollectionPage>;
@@ -73,7 +74,7 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     list:(manifest,credentials,observedAt,cursor,receivedAt)=>listTelnyxResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectTelnyxResourcePage,account:collectTelnyxAccountReports}],
   ['neon',{prefix:'project/',batchSize:neonSnapshotBatchSize,historyBatchSize:neonPageSize,
-    list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
+    list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor,neonPageSize,!cursor),
     collect:collectNeonResourcePage}],
   ['postmark',{prefix:'server/',batchSize:postmarkPageSize,supports:values => Object.hasOwn(values,'accountToken'),
     list:(manifest,credentials,observedAt,cursor,receivedAt) => listPostmarkResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
@@ -139,7 +140,10 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
     const observations = inventory.observations ? [...page.observations,...inventory.observations] : page.observations;
     const refreshResourceMetrics = inventory.refreshResourceMetrics
       ? [...(page.refreshResourceMetrics ?? []),...inventory.refreshResourceMetrics] : page.refreshResourceMetrics;
-    return {...page,observations,error,retryAt,sources,refreshResourceMetrics,resources:inventory.resources,completedResourcePrefixes,nextCursor:next};
+    const neonFreeStorageOrgScope = !cursor && page.neonFreeComputePlan === 'free'
+      ? await verifyNeonFreeStorageOrgScope(manifest,credentials,inventory.neonMatchedProjects ?? 0,observedAt) : undefined;
+    return {...page,observations,error,retryAt,sources,refreshResourceMetrics,resources:inventory.resources,completedResourcePrefixes,nextCursor:next,
+      ...(neonFreeStorageOrgScope === undefined ? {} : {neonFreeStorageOrgScope})};
   }
   const batch = await accountResourceBatch(db,connectionId,settings,cursor === settings.prefix ? null : cursor);
   if (!batch.entries.length) return {observations:[]};

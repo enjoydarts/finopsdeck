@@ -98,6 +98,23 @@ const neonFreeCompute = object({
     samples:{...array(object({observedAt:utc,usedCuSeconds:decimal})),maxItems:8}})),maxItems:20}
 });
 
+const neonStorageAmounts = {usedBytes:decimal,limitBytes:decimal,remainingBytes:decimal,percentUsed:decimal,observedAt:utc};
+const neonStorageForecast = {anyOf:[
+  object({state:choices('exhausted','insufficient_evidence','no_growth','beyond_horizon')}),
+  object({state:literal('estimated'),estimatedAt:utc,earliestAt:utc,latestAt:nullable(utc)})
+]};
+const neonFreeStorage = object({
+  plan:choices('free','other','unconfirmed'),inventoryComplete:binary,inventoryAt:nullable(utc),page:integers(1,200),
+  total:integers(0),hasNext:binary,limit:literal(20),
+  source:object({meter:literal('neon_branch_logical_size'),allowance:literal('published_standard_free_plan'),
+    resets:literal(false),allowanceUrl:{type:'string',format:'uri'}}),
+  organization:nullable(object({...neonStorageAmounts,projectCount:integers(1,100)})),
+  rows:{...array(object({resourceId:text,name:text,
+    report:nullable(object({...neonStorageAmounts,forecast:neonStorageForecast,
+      branches:{...array(object({id:text,name:text,logicalBytes:decimal})),minItems:1,maxItems:100}})),
+    samples:{...array(object({observedAt:utc,usedBytes:decimal})),maxItems:8}})),maxItems:20}
+});
+
 function parse(path) {
   const url = new URL(path, root);
   return ts.createSourceFile(path, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -828,6 +845,7 @@ const schema = {
   NeonComputeQuote: neonComputeQuote,
   NeonComputeCycleReport: neonCycleReport,
   NeonFreeCompute: neonFreeCompute,
+  NeonFreeStorage: neonFreeStorage,
   BusinessUnitCount: businessUnitCount,
   BusinessUnitCostSeries: businessCostSeries,
   BusinessUnitCostReport: businessCostReport,
@@ -921,6 +939,12 @@ const document = {
         parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
+    '/api/v1/neon-free-storage': operation('getNeonFreeStorage','Get Neon Free logical storage allowances',
+      'Reads saved per-project active branch logical storage and eligible limit forecasts. An organization total requires verified organization-wide access and a complete same-scan roster. Storage is a continuous limit. Makes no provider requests.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},
+        {name:'page',in:'query',schema:{...integers(1,200),default:1}}],
+      jsonResponse('Page of local Free project storage, applicable organization total, and read time.',
+        object({data:ref('NeonFreeStorage'),meta:object({asOf:utc})})),[400]),
     '/api/v1/neon-free-compute': operation('getNeonFreeCompute','Get Neon Free compute allowances',
       'Reads saved per-project approximate compute usage, the published Free allowance, and eligible limit forecasts for a verified native Free organization. Missing inventory or measurements stay unavailable. Makes no provider requests.',
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},

@@ -33,7 +33,10 @@ function upstream(context,{ids,organizationId,organizationPath,consumptionPath,a
     const {db,state} = context.getStore();
     await db.prepare('INSERT INTO fixture_free_requests VALUES (?,?,?)').bind(state.scan,url.pathname,url.search).run();
     if (url.pathname === organizationPath && !url.search) {
-      return Response.json({id:organizationId,plan:'free',...(state.scan < 4 && {managed_by:'console'})});
+      return Response.json({id:organizationId,plan:'free',...(state.scan < 6 && {managed_by:'console'})});
+    }
+    if (url.pathname === '/api/v2/auth' && !url.search) {
+      return Response.json({auth_method:state.scan === 5 ? 'oauth' : 'api_key_org',account_id:organizationId});
     }
     const project = id => ({id,org_id:organizationId,name:'Fixture ' + id});
     if (url.pathname === '/api/v2/projects' && url.searchParams.get('org_id') === organizationId) {
@@ -43,6 +46,14 @@ function upstream(context,{ids,organizationId,organizationPath,consumptionPath,a
     }
     if (url.pathname === consumptionPath) return new Response(null,{status:403});
     for (const id of ids) {
+      if (url.pathname === '/api/v2/projects/' + id + '/branches') {
+        const branch = (name,logical_size) => ({id:'br-'+id+'-'+name,project_id:id,name,current_state:'ready',logical_size});
+        const localBytes = {alpha:150_000_000*state.scan,beta:120_000_000,delta:230_000_000,gamma:0,zeta:0};
+        const branches = [branch('main',localBytes[id])];
+        if (id === 'alpha') branches.push(branch('preview',200_000_000));
+        if (id === 'beta' && state.scan === 4) branches.push(branch('unmeasured',undefined));
+        return Response.json({branches,annotations:{}});
+      }
       if (url.pathname === '/api/v2/projects/' + id) {
         return Response.json({project:{
           ...project(id),owner:{subscription_type:'free_v3'},consumption_period_start:periodStart,consumption_period_end:periodEnd,
@@ -75,7 +86,7 @@ function fixtureWorker(main) {
   `;
 }
 
-test('Neon Free collection reads each native project through a history restriction and serves scoped allowance estimates',
+test('Neon Free collects project compute and branch storage and serves scoped saved-data allowances',
   {timeout:90_000}, async () => {
     const config = JSON.parse(await readFile(built,'utf8'));
     const root = await mkdtemp(join(tmpdir(),'finopsdeck-neon-free-'));
@@ -131,10 +142,21 @@ test('Neon Free collection reads each native project through a history restricti
         assert.equal(results.filter(r=>r.path === organizationPath).length,1);
         assert.deepEqual(results.filter(r=>r.path === '/api/v2/projects').map(r=>new URLSearchParams(r.query).get('cursor')),
           [null,'last-project']);
-        assert.deepEqual(results.filter(r=>r.path.startsWith('/api/v2/projects/')).map(r=>r.path).sort(),
-          ids.map(id=>'/api/v2/projects/' + id));
+        const nativeFree = scan < 6;
+        assert.equal(results.filter(r=>r.path === '/api/v2/auth').length,nativeFree ? 1 : 0);
+        const projectPaths = ids.map(id=>'/api/v2/projects/' + id);
+        assert.deepEqual(results.filter(r=>projectPaths.includes(r.path)).map(r=>r.path).sort(),projectPaths);
+        const branchRequests = results.filter(r=>r.path.endsWith('/branches'));
+        assert.deepEqual(branchRequests.map(r=>r.path).sort(),nativeFree ? projectPaths.map(path=>path+'/branches') : []);
+        for (const {query} of branchRequests) {
+          const params = new URLSearchParams(query);
+          assert.equal(params.get('include_deleted'),'false');
+          assert.equal(params.get('limit'),'20');
+          assert.equal(params.has('cursor'),false);
+        }
         assert.deepEqual(results.filter(r=>r.path === consumptionPath).map(r=>new URLSearchParams(r.query).get('project_ids')).sort(),
-          ['alpha,beta,delta','gamma,zeta']);
+          nativeFree ? [] : ['alpha,beta,delta','gamma,zeta']);
+        assert.equal(results.length,nativeFree ? 14 : 10,'one scope check and one branch list per eligible project');
         return row.id;
       };
       const connectionId = await finishScan(1);
@@ -144,21 +166,24 @@ test('Neon Free collection reads each native project through a history restricti
         await finishScan(scan);
       };
       const path = '/api/v1/neon-free-compute?connectionId=' + connectionId;
-      const read = async () => {
-        const response = await request(path,{headers:bearer});
+      const storagePath = '/api/v1/neon-free-storage?connectionId=' + connectionId;
+      const read = async (reportPath = path,tool = 'get_neon_free_compute') => {
+        const response = await request(reportPath,{headers:bearer});
         assert.equal(response.status,200);
         const envelope = await response.json();
         const mcp = await request('/mcp',{method:'POST',
           headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
           body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
-            params:{name:'get_neon_free_compute',arguments:{connectionId,page:1}}})});
+            params:{name:tool,arguments:{connectionId,page:1}}})});
         assert.equal(mcp.status,200);
         const result = (await mcp.json()).result;
         assert.equal(result.structuredContent.asOf,envelope.meta.asOf);
         assert.deepEqual(result.structuredContent.data,envelope.data);
         return envelope.data;
       };
+      const readStorage = () => read(storagePath,'get_neon_free_storage');
       assert.equal((await request(path)).status,401);
+      assert.equal((await request(storagePath)).status,401);
       const first = await read();
       assert.equal(first.rows[0]?.report?.forecast.state,'insufficient_evidence');
       await collect(2);
@@ -190,12 +215,54 @@ test('Neon Free collection reads each native project through a history restricti
       const html = await detail.text();
       assert.match(html,/approximate/i);
       assert.match(html,/Fixture alpha/);
-      assert.equal(await requestCount(),beforeReads,'saved data serves REST, MCP and the detail page');
+      const storage = await readStorage();
+      assert.deepEqual([storage.plan,storage.inventoryComplete,storage.inventoryAt,storage.page,storage.total,storage.hasNext],
+        ['free',true,date(3),1,5,false]);
+      assert.deepEqual([storage.source.meter,storage.source.allowance,storage.source.resets],
+        ['neon_branch_logical_size','published_standard_free_plan',false]);
+      assert.deepEqual(storage.rows.map(row=>[row.resourceId,row.report.usedBytes]),
+        [['project/alpha','650000000'],['project/beta','120000000'],['project/delta','230000000'],['project/gamma','0'],['project/zeta','0']]);
+      const alpha = storage.rows[0];
+      assert.deepEqual(alpha.samples,[
+        {observedAt:date(1),usedBytes:'350000000'},{observedAt:date(2),usedBytes:'500000000'},{observedAt:date(3),usedBytes:'650000000'}
+      ]);
+      assert.deepEqual([alpha.report.limitBytes,alpha.report.remainingBytes,alpha.report.percentUsed,alpha.report.observedAt],
+        ['1000000000','350000000','65',date(3)]);
+      assert.deepEqual(alpha.report.branches,[
+        {id:'br-alpha-main',name:'main',logicalBytes:'450000000'},{id:'br-alpha-preview',name:'preview',logicalBytes:'200000000'}
+      ]);
+      assert.equal(alpha.report.forecast.state,'estimated');
+      const org = storage.organization;
+      assert.deepEqual([org.usedBytes,org.limitBytes,org.remainingBytes,org.percentUsed,org.projectCount,org.observedAt],
+        ['1000000000','20000000000','19000000000','5',5,date(3)]);
+      const storageDetail = await request('/connections/' + connectionId + '/neon-free-storage',{headers:{cookie,accept:'text/html'}});
+      assert.equal(storageDetail.status,200);
+      assert.match(await storageDetail.text(),/Fixture alpha/);
+      assert.equal(await requestCount(),beforeReads,'compute and storage REST, MCP and detail pages only read saved data');
       assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM cost_records WHERE connection_id=?').bind(connectionId).first('n'),0);
 
       await collect(4);
+      const partial = await readStorage();
+      assert.deepEqual([partial.plan,partial.inventoryComplete,partial.organization],['free',true,null]);
+      const missing = partial.rows.find(row=>row.resourceId === 'project/beta');
+      assert.equal(missing.report,null);
+      assert.deepEqual(missing.samples,[]);
+      assert.deepEqual(partial.rows.filter(row=>row !== missing).map(row=>[row.resourceId,row.report.usedBytes]),
+        [['project/alpha','800000000'],['project/delta','230000000'],['project/gamma','0'],['project/zeta','0']]);
+      assert.ok((await read()).rows.every(row=>row.report),'branch failure preserves compute coverage');
+
+      await collect(5);
+      const limited = await readStorage();
+      assert.deepEqual([limited.plan,limited.inventoryComplete,limited.organization],['free',true,null]);
+      assert.ok(limited.rows.every(row=>row.report),'all project readings remain available without organization-wide proof');
+      assert.equal(limited.rows.find(row=>row.resourceId === 'project/beta').report.usedBytes,'120000000');
+
+      await collect(6);
       const unconfirmed = await read();
       assert.deepEqual([unconfirmed.plan,unconfirmed.inventoryComplete,unconfirmed.rows],['unconfirmed',false,[]]);
+      const withdrawn = await readStorage();
+      assert.deepEqual([withdrawn.plan,withdrawn.inventoryComplete,withdrawn.rows,withdrawn.organization],['unconfirmed',false,[],null]);
+      assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM cost_records WHERE connection_id=?').bind(connectionId).first('n'),0);
     } finally {
       await server.close();
       await rm(root,{recursive:true,force:true});

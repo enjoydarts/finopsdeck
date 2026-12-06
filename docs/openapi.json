@@ -697,6 +697,75 @@
         }
       }
     },
+    "/api/v1/neon-free-storage": {
+      "get": {
+        "operationId": "getNeonFreeStorage",
+        "summary": "Get Neon Free logical storage allowances",
+        "description": "Reads saved per-project active branch logical storage and eligible limit forecasts. An organization total requires verified organization-wide access and a complete same-scan roster. Storage is a continuous limit. Makes no provider requests.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of local Free project storage, applicable organization total, and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NeonFreeStorage"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/neon-free-compute": {
       "get": {
         "operationId": "getNeonFreeCompute",
@@ -5518,6 +5587,310 @@
                         "format": "date-time"
                       },
                       "usedCuSeconds": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "maxItems": 8
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonFreeStorage": {
+        "type": "object",
+        "required": [
+          "plan",
+          "inventoryComplete",
+          "inventoryAt",
+          "page",
+          "total",
+          "hasNext",
+          "limit",
+          "source",
+          "organization",
+          "rows"
+        ],
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "free",
+              "other",
+              "unconfirmed"
+            ]
+          },
+          "inventoryComplete": {
+            "type": "boolean"
+          },
+          "inventoryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "limit": {
+            "const": 20
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "meter",
+              "allowance",
+              "resets",
+              "allowanceUrl"
+            ],
+            "properties": {
+              "meter": {
+                "const": "neon_branch_logical_size"
+              },
+              "allowance": {
+                "const": "published_standard_free_plan"
+              },
+              "resets": {
+                "const": false
+              },
+              "allowanceUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "additionalProperties": false
+          },
+          "organization": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "usedBytes",
+                  "limitBytes",
+                  "remainingBytes",
+                  "percentUsed",
+                  "observedAt",
+                  "projectCount"
+                ],
+                "properties": {
+                  "usedBytes": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "limitBytes": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "remainingBytes": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "percentUsed": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "projectCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "resourceId",
+                "name",
+                "report",
+                "samples"
+              ],
+              "properties": {
+                "resourceId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "report": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "usedBytes",
+                        "limitBytes",
+                        "remainingBytes",
+                        "percentUsed",
+                        "observedAt",
+                        "forecast",
+                        "branches"
+                      ],
+                      "properties": {
+                        "usedBytes": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "limitBytes": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "remainingBytes": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "percentUsed": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "observedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "forecast": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "state"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "exhausted",
+                                    "insufficient_evidence",
+                                    "no_growth",
+                                    "beyond_horizon"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "state",
+                                "estimatedAt",
+                                "earliestAt",
+                                "latestAt"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "estimated"
+                                },
+                                "estimatedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "earliestAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "latestAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "branches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name",
+                              "logicalBytes"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "logicalBytes": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "minItems": 1,
+                          "maxItems": 100
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "samples": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "observedAt",
+                      "usedBytes"
+                    ],
+                    "properties": {
+                      "observedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "usedBytes": {
                         "type": "string",
                         "pattern": "^-?\\d+(?:\\.\\d+)?$",
                         "description": "Exact decimal string without exponent notation."

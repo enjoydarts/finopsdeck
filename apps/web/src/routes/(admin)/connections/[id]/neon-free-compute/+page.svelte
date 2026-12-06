@@ -43,6 +43,7 @@
       </div>
     </div>
   </div>
+  <a class="button button-secondary" href={connectionHref + '/neon-free-storage'}>{t(locale,'neonStorage.title')}</a>
 </header>
 
 {#snippet time(value:string)}

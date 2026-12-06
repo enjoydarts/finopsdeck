@@ -69,6 +69,7 @@ import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
 import { allowanceForecastProviders, allowanceSampleWrites } from './allowance-forecasts.ts';
 import { neonFreeComputeWrites } from './neon-free-compute-store.ts';
+import { neonFreeStorageWrites } from './neon-free-storage-store.ts';
 import { matmulEmptyDayWrites } from './balance-forecasts.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 import { workspaceInvitationCleanup } from './workspace-invitations.ts';
@@ -832,7 +833,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series')
   ];
   writes.push(...persistMetrics(DB,job,historicalObservations,'archive'));
-  if (target.providerId === 'neon') writes.push(...neonFreeComputeWrites(DB,job,scanStartedAt,page));
+  if (target.providerId === 'neon') writes.push(...neonFreeComputeWrites(DB,job,scanStartedAt,page),...neonFreeStorageWrites(DB,job,scanStartedAt,page));
   if (archiveReceipt) writes.push(...cloudflareDailyMeterBlockWrites(DB,job,page,archiveReceipt));
   const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
   const records = await mapCostRecords(target.providerId,job.connectionId,costPoints);

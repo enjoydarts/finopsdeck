@@ -150,7 +150,20 @@ export interface NeonFreeComputeProject {
     readonly configuredLimitCuSeconds: string | null
   }
 }
+export interface NeonFreeStorageProject {
+  readonly resourceId: string
+  readonly observedAt: string
+  readonly reading: null | {
+    readonly usedBytes: string
+    readonly branches: readonly {id:string;name:string;logicalBytes:string}[]
+  }
+}
+
 export interface CollectionPage {
+  /** Organization-wide project visibility confirmed at the start of a native Free inventory scan. */
+  readonly neonFreeStorageOrgScope?: boolean
+  /** Complete active branch logical storage per project, or an explicit withdrawal for that scan. */
+  readonly neonFreeStorageProjects?: readonly NeonFreeStorageProject[]
   /** Organization eligibility read during the current snapshot scan. */
   readonly neonFreeComputePlan?: NeonFreeComputePlan
   /** One result per project detail attempted during a snapshot partition. */

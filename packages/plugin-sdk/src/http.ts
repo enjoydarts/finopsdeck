@@ -306,7 +306,7 @@ function awsResponseError(response: Response, type: unknown, format: ResponseFor
 
 type ResponseFormat = Endpoint['responseFormat'] | 'csv' | 'aws-cost-explorer'
 async function readJson(response: Response, signal: AbortSignal, format: ResponseFormat,
-  options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean;maxBytes?:number} = {}): Promise<unknown> {
+  options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean;maxBytes?:number;verifyLength?:boolean} = {}): Promise<unknown> {
   const aws = format === 'aws-json' || format === 'aws-cost-explorer'
   if (aws && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
@@ -323,7 +323,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
   const declaredLength = response.headers.get('content-length')
   const encoding = response.headers.get('content-encoding')?.toLowerCase()
   // Fetch decodes compressed bodies. Only identity lengths are comparable to the bytes we read.
-  const verifyLength = format === 'jsonl' && declaredLength !== null && (!encoding || encoding === 'identity')
+  const verifyLength = (format === 'jsonl' || options.verifyLength) && declaredLength !== null && (!encoding || encoding === 'identity')
   if (verifyLength && !/^\d+$/.test(declaredLength)) throw new ProviderError('invalid_response')
   const maxBytes=options.maxBytes??maxResponseBytes
   if (Number(declaredLength) > maxBytes) throw new ProviderError('response_too_large')
@@ -371,7 +371,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
 }
 
 async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
-  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer' | 'cloudflare-zone-billing' | 'neon-compute-evidence', format?: ResponseFormat,
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer' | 'cloudflare-zone-billing' | 'neon-evidence', format?: ResponseFormat,
   externalSignal?: AbortSignal) {
   if (externalSignal?.aborted) throw new ProviderError('timeout')
   const controller = new AbortController()
@@ -392,7 +392,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (controller.signal.aborted) throw new ProviderError('timeout')
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      if (auth === 'cloudflare-zone-billing' || auth === 'neon-compute-evidence') {
+      if (auth === 'cloudflare-zone-billing' || auth === 'neon-evidence') {
         const {status} = response
         if (response.redirected || ((response.ok || status === 404) &&
           ((response.ok && status !== 200) || ['content-range','link','x-next-page','x-next-cursor','x-has-more',
@@ -405,7 +405,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
           return {payload:null,headers:responseHeaders,status}
         }
         const payload = await readJson(response,controller.signal,undefined,{
-          rejectDuplicateKeys:true,readErrorBody:auth === 'cloudflare-zone-billing' && status === 404 && requestUrl.pathname.endsWith('/subscription')
+          rejectDuplicateKeys:true,verifyLength:auth === 'neon-evidence',readErrorBody:auth === 'cloudflare-zone-billing' && status === 404 && requestUrl.pathname.endsWith('/subscription')
         })
         return {payload,headers:responseHeaders,status}
       }
@@ -667,24 +667,57 @@ export async function fetchCloudflareZoneBilling(manifest:Manifest, credentials:
 // Neon's default is 10 projects per page. Each project can include up to 31 requested daily buckets.
 export const neonComputePageSize = 10
 
-export async function fetchNeonComputePage(manifest:Manifest,credentials:Record<string,string>,fetcher:typeof fetch,
-  range?:{start:string;end:string;cursor?:string}) {
-  const origin = 'https://console.neon.tech'
-  if (manifest.id !== 'neon' || manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== origin) {
+const neonOrigin = 'https://console.neon.tech'
+const neonProjectId = /^[a-z0-9-]{1,60}$/
+export const neonBranchPageSize = 20
+
+function neonOrganizationId(manifest:Manifest,credentials:Record<string,string>) {
+  if (manifest.id !== 'neon' || manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== neonOrigin) {
     throw new ProviderError('invalid_manifest')
   }
   validateCredentials(manifest,credentials)
   const orgId = credentials.organizationId
-  if (!orgId || !/^[a-z0-9-]{1,60}$/.test(orgId) || !credentials.apiKey) throw new ProviderError('invalid_credentials')
-  const url = new URL(range ? '/api/v2/consumption_history/v2/projects' : '/api/v2/organizations/' + orgId,origin)
+  if (!orgId || !neonProjectId.test(orgId) || !credentials.apiKey) throw new ProviderError('invalid_credentials')
+  return orgId
+}
+
+async function getNeonEvidence(url:URL,credentials:Record<string,string>,fetcher:typeof fetch) {
+  return (await fetchProviderJson(url,() => ({
+    method:'GET',headers:{accept:'application/json',authorization:'Bearer ' + credentials.apiKey}
+  }),fetcher,timeoutMs,'neon-evidence')).payload
+}
+
+export async function fetchNeonFreeStorageScopePage(manifest:Manifest,credentials:Record<string,string>,
+  read:'auth'|'members',fetcher:typeof fetch) {
+  const orgId = neonOrganizationId(manifest,credentials)
+  if (read !== 'auth' && read !== 'members') throw new ProviderError('invalid_response')
+  const path = read === 'auth' ? '/api/v2/auth' : '/api/v2/organizations/' + orgId + '/members'
+  return getNeonEvidence(new URL(path,neonOrigin),credentials,fetcher)
+}
+
+export async function fetchNeonBranchPage(manifest:Manifest,credentials:Record<string,string>,projectId:string,
+  fetcher:typeof fetch,cursor?:string) {
+  neonOrganizationId(manifest,credentials)
+  if (typeof projectId !== 'string' || !neonProjectId.test(projectId)) throw new ProviderError('invalid_response')
+  const url = new URL('/api/v2/projects/' + projectId + '/branches',neonOrigin)
+  url.search = new URLSearchParams({limit:String(neonBranchPageSize),include_deleted:'false',sort_by:'created_at',sort_order:'asc'}).toString()
+  if (cursor !== undefined) {
+    if (typeof cursor !== 'string' || !cursor || cursor.length > 1024 || /[\u0000-\u001f\u007f]/.test(cursor)) throw new ProviderError('unsupported_cursor')
+    url.searchParams.set('cursor',cursor)
+  }
+  return getNeonEvidence(url,credentials,fetcher)
+}
+
+export async function fetchNeonComputePage(manifest:Manifest,credentials:Record<string,string>,fetcher:typeof fetch,
+  range?:{start:string;end:string;cursor?:string}) {
+  const orgId = neonOrganizationId(manifest,credentials)
+  const url = new URL(range ? '/api/v2/consumption_history/v2/projects' : '/api/v2/organizations/' + orgId,neonOrigin)
   if (range) {
     url.search = new URLSearchParams({org_id:orgId,granularity:'daily',metrics:'compute_unit_seconds',
       from:range.start + 'T00:00:00.000Z',to:range.end + 'T00:00:00.000Z',limit:String(neonComputePageSize)}).toString()
     if (range.cursor !== undefined) url.searchParams.set('cursor',range.cursor)
   }
-  return (await fetchProviderJson(url,() => ({
-    method:'GET',headers:{accept:'application/json',authorization:'Bearer ' + credentials.apiKey}
-  }),fetcher,timeoutMs,'neon-compute-evidence')).payload
+  return getNeonEvidence(url,credentials,fetcher)
 }
 
 export async function fetchAwsCostExplorerPage(credentials: Record<string,string>, input: AwsCostExplorerInput, now: Date,

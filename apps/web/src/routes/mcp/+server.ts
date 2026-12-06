@@ -16,6 +16,7 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { businessUnitCountScope,loadBusinessUnitCost } from '$lib/server/business-unit-costs';
 import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { neonFreeComputeScope,readNeonFreeCompute } from '$lib/server/neon-free-compute';
+import { readNeonFreeStorage } from '$lib/server/neon-free-storage';
 import { loadNeonComputeEstimate, neonComputeQuoteScope } from '$lib/server/neon-compute-estimate';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
@@ -128,6 +129,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     const now = new Date();
     return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
       connectionId:connectionId?.toLowerCase(), openAiArchiveId:archiveId, openAiPreviousArchiveId:previousArchiveId }), now.toISOString());
+  });
+  server.registerTool('get_neon_free_storage',{
+    description:t(locals.locale,'neonStorage.tool'),
+    inputSchema:neonFreeComputeScope,annotations
+  },async ({connectionId,page}) => {
+    const now = new Date();
+    return toolResult(await readNeonFreeStorage(db,connectionId.toLowerCase(),now,page),now.toISOString());
   });
   server.registerTool('get_neon_free_compute',{
     description:t(locals.locale,'neonFree.tool'),
