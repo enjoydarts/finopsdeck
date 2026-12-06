@@ -1,6 +1,7 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
+import { activeMoonshotWalletObservation } from './moonshot-wallet-visibility.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
@@ -198,6 +199,7 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
       options.history ? visibleCloudflareAllowanceMetric : visibleCurrentCloudflareAllowanceMetric,activeCloudflareDailyMeterObservation);
   }
   if (options.history) conditions.push(latestFastlyInvoice);
+  else conditions.push(activeMoonshotWalletObservation());
   const args: Array<string | number> = [];
   const reportedDay = options.reportingWindow || options.excludeFixture ? dashboardReportingDay(true) : 'm.reported_date';
   const timestamp = 'COALESCE(m.period_start,m.observed_at)';

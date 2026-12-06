@@ -529,6 +529,60 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
       assert.deepEqual([current.healthy_days,current.resolved_day],index===3 ? [2,date] : [1,null],date);
     }
     assert.equal((await deliveries()).length,messagesBeforeProduct+1);
+
+    // A successful organization check can identify a different payer before a wallet is available.
+    const balanceMetric = 'moonshot.admin_available_balance';
+    const connectionPage = '/connections/'+china.id+'?view=billing';
+    const providerPage = '/dashboards/moonshot?connection='+china.id+'&currency=CNY';
+    const providerWallet = /<article\b(?=[^>]*data-metric-id="moonshot\.admin_available_balance")[^>]*>[\s\S]*?<\/article>/;
+    const balanceRows = rows => rows.filter(row=>row.metricId===balanceMetric)
+      .map(({value,currency,observedAt})=>({value,currency,observedAt}));
+    const balances = async (window = {}) => {
+      const query = new URLSearchParams({connectionId:china.id,...window});
+      const response = await request('/api/v1/balances?'+query,{headers:{cookie}});
+      assert.equal(response.status,200);
+      return balanceRows((await response.json()).data);
+    };
+    const mcpBalances = async (window = {}) => {
+      const response = await request('/mcp',{method:'POST',headers:{origin:base,cookie,
+        'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_balances',
+        arguments:{connectionId:china.id,metricId:balanceMetric,...window}}})});
+      assert.equal(response.status,200);
+      const result = await response.json();
+      assert.ok(result.result?.structuredContent?.data,JSON.stringify(result));
+      return balanceRows(result.result.structuredContent.data);
+    };
+    const overviewWallet = html => html.match(new RegExp(`<li\\b(?=[^>]*data-resource-connection="${china.id}")[^>]*>[\\s\\S]*?</li>`))?.[0] ?? '';
+    const organizationHeadline = /<h2>Organization balance<\/h2>/;
+    const currentWallet = {value:'10.00125',currency:'CNY',observedAt:productDates.at(-1)+'T23:00:00.000Z'};
+    const readsBeforeWalletViews = await readCount();
+    assert.deepEqual(await balances(),[currentWallet]);
+    assert.deepEqual(await mcpBalances(),[currentWallet]);
+    assert.match(await browser(connectionPage),organizationHeadline);
+    assert.match(overviewWallet(await browser('/')), /10\.00125/);
+    assert.match((await browser(providerPage)).match(providerWallet)?.[0] ?? '', /10\.00125/);
+
+    const changedAt = '2026-04-22T00:30:00.000Z';
+    const switched = await DB.prepare(`UPDATE moonshot_forecast_payers SET billing_account_key = ?,observed_at = ?
+      WHERE connection_id = ?`).bind('f'.repeat(64),changedAt,china.id).run();
+    assert.equal(switched.meta.changes,1);
+    await setClock(changedAt);
+
+    const oldWindow = {from:currentWallet.observedAt,to:'2026-04-22T00:00:00.000Z'};
+    assert.deepEqual(await balances(oldWindow),[currentWallet]);
+    assert.deepEqual(await mcpBalances(oldWindow),[currentWallet]);
+    assert.deepEqual(await balances(),[],'the previous payer wallet is not a current balance');
+    assert.deepEqual(await mcpBalances(),[]);
+    assert.doesNotMatch(await browser(connectionPage),organizationHeadline);
+    const switchedOverview = await browser('/');
+    assert.doesNotMatch(overviewWallet(switchedOverview),/10\.00125/);
+    assert.doesNotMatch(switchedOverview,new RegExp(`data-overview-balance-connection="${china.id}"`));
+    assert.doesNotMatch(await browser(providerPage),providerWallet);
+    const oldDate = currentWallet.observedAt.slice(0,10);
+    const historicalProvider = await browser(providerPage+'&from='+oldDate+'&to='+oldDate);
+    assert.match(historicalProvider.match(providerWallet)?.[0] ?? '',/10\.00125/);
+    assert.equal(await readCount(),readsBeforeWalletViews,'wallet views use stored evidence');
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

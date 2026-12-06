@@ -2,6 +2,7 @@ import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../pac
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import type { ProviderObservation } from '../../../../../packages/plugin-sdk/src/types.ts';
 import type { CollectionJob } from './collector.ts';
+import { activeMoonshotWalletObservation } from './moonshot-wallet-visibility.ts';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const realProviders = JSON.stringify(providerCatalog.filter((provider) => !provider.synthetic).map((provider) => provider.id));
@@ -23,7 +24,8 @@ interface Connection {
 }
 
 const ruleColumns = 'r.revision, r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold, r.notify';
-const liveBalance = "m.kind = 'balance' AND m.unit = 'money' AND m.source = 'api' AND m.quality = 'actual'";
+const liveBalance = `m.kind = 'balance' AND m.unit = 'money' AND m.source = 'api' AND m.quality = 'actual'
+  AND ${activeMoonshotWalletObservation()}`;
 const realConnection = 'c.provider_id IN (SELECT value FROM json_each(?1))';
 
 export async function balanceRuleSettings(db: D1Database) {

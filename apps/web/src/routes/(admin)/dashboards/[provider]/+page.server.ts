@@ -90,6 +90,7 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
     ...(pageResources ? {providerId:provider.id,connections:scopedConnections,resourcePageOnly:resourceSpendPaged} :
       {resources:inventory,includeCloudflareDailyCosts:provider.id === 'cloudflare' && resource === null}),
     sections:definition.sections,section:filters.section,currency:filters.currency,
+    currentMoonshotWallet:provider.id === 'moonshot' && !filters.from && !filters.to,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
   }) : {series:[],page:1,totalPages:0};
   if (available.totalPages && available.page !== page) {

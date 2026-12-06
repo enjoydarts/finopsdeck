@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { moonshotDailyPeriod, moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
@@ -9,6 +9,8 @@ import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadBalanceForecasts, matmulEmptyDayWrites } from '../src/lib/server/balance-forecasts.ts';
 import { openRouterActivityMetric, openRouterActivitySourceRef, openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { capabilityWrite } from '../src/lib/server/capabilities.ts';
+import { balanceRuleSettings } from '../src/lib/server/balance-rules.ts';
+import { queryMetrics } from '../src/lib/server/data.ts';
 
 const observedAt = '2026-12-02T12:00:00.000Z';
 const date = (offset: number) => new Date(Date.parse('2026-12-02') + offset * 86_400_000).toISOString().slice(0, 10);
@@ -19,7 +21,8 @@ const metric = 'matmul_cloud.daily_posted_usage_cost';
 function database() {
   const db = new DatabaseSync(':memory:');
   for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates',
-    '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts', '0127_aimlapi_wallet_forecast_receipts']) {
+    '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts', '0124_issued_forecast_samples',
+    '0127_aimlapi_wallet_forecast_receipts']) {
     db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   db.limits.exprDepth = 100;
@@ -28,10 +31,12 @@ function database() {
 
 function adapter(db: DatabaseSync) {
   return { prepare(sql: string) {
-    return { bind(...args: (string | number | null)[]) {
-      const statement = db.prepare(sql);
-      return { all: async () => ({ results: statement.all(...args) }), run: () => statement.run(...args) };
-    } };
+    const statement = db.prepare(sql);
+    const bound = (...args: (string | number | null)[]) => ({
+      all: async () => ({ results: statement.all(...args) }),
+      run: () => statement.run(...args)
+    });
+    return { ...bound(), bind: bound };
   } } as unknown as D1Database;
 }
 
@@ -424,6 +429,126 @@ test('Kimi withholds a forecast for the wrong payer, an absent or unconfirmed da
   assert.equal((await load(db,'2026-12-02T14:00:00.000Z')).rows[0]?.reason,'stale_balance');
   db.exec('UPDATE connections SET generation=1');
   assert.deepEqual((await load(db)).rows,[]);
+});
+
+test('Kimi withholds a former payer wallet after a confirmed switch and a failed balance read',async()=>{
+  using db = database();
+  const id = 'changed-payer';
+  const {bills,billingAccountKey,latest} = await moonshotWallet(db,id,'CNY');
+  await bills(Array(7).fill('1'));
+  const savePayer = db.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+    VALUES (?1,?2,'CNY',?3) ON CONFLICT(connection_id) DO UPDATE SET
+    billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`);
+  savePayer.run(id,billingAccountKey,observedAt);
+  const [before] = (await load(db,observedAt,id)).rows;
+  assert.deepEqual(before?.balance,{amount:'7.00007',currency:'CNY'});
+  assert.equal(before?.reason,'projected');
+
+  const partialAt = '2026-12-02T12:15:00.000Z';
+  db.prepare(`UPDATE connections SET status='partial',last_collected_at=?1,last_attempt_at=?2,last_error='timeout',
+    collection_sources=json_set(collection_sources,'$[0].status','unavailable','$[0].error','timeout')
+    WHERE id=?3`).run(partialAt,Date.parse(partialAt)-1,id);
+  // A failed balance read for the same payer retains its previous amount and withholds the projection.
+  const [samePayer] = (await load(db,partialAt,id)).rows;
+  assert.deepEqual(samePayer?.balance,before.balance);
+  assert.equal(samePayer?.exhaustionAt,null);
+
+  // The organization call succeeds independently, so only the payer proof advances on the partial read.
+  const replacement = await accountKey('moonshot','china/replacement');
+  savePayer.run(id,replacement,partialAt);
+  const [overlappingRead] = (await load(db,'2026-12-02T12:14:59.999Z',id)).rows;
+  assert.equal(overlappingRead?.balance ?? null,null);
+  assert.equal(overlappingRead?.exhaustionAt ?? null,null);
+  const [switched] = (await load(db,partialAt,id)).rows;
+  const [unscoped] = (await load(db,partialAt)).rows;
+
+  // A successful later balance from the new payer can be shown. Its projection still needs that payer's own ledger.
+  const recoveredAt = '2026-12-02T12:30:00.000Z';
+  db.prepare(`UPDATE moonshot_wallet_receipts SET billing_account_key=?1,observed_at=?2,latest_bill_day=?3
+    WHERE connection_id=?4`).run(replacement,recoveredAt,latest,id);
+  db.prepare(`UPDATE metric_current SET value='17.00001',observed_at=?1
+    WHERE connection_id=?2 AND metric_id='moonshot.admin_available_balance'`).run(recoveredAt,id);
+  db.prepare(`UPDATE connections SET status='connected',last_collected_at=?1,last_error=NULL,
+    collection_sources=json_remove(json_set(collection_sources,'$[0].status','available'),'$[0].error')
+    WHERE id=?2`).run(recoveredAt,id);
+  const [recovered] = (await load(db,recoveredAt,id)).rows;
+  assert.deepEqual(recovered?.balance,{amount:'17.00001',currency:'CNY'});
+  assert.equal(recovered?.reason,'incomplete_history');
+
+  for (const row of [switched,unscoped]) {
+    assert.deepEqual([row?.balance ?? null,row?.averageDailyDebit ?? null,row?.exhaustionAt ?? null],[null,null,null]);
+  }
+});
+
+test('Kimi current reads require a wallet from the current payer association while history stays accessible',async t=>{
+  using sql = new DatabaseSync(':memory:');
+  const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+  for (const migration of readdirSync(migrations).filter(file=>file.endsWith('.sql')).sort()) {
+    sql.exec(readFileSync(new URL(migration,migrations),'utf8'));
+  }
+  sql.limits.exprDepth = 100;
+  const db = adapter(sql);
+  const id = 'wallet';
+  const walletMetric = 'moonshot.admin_available_balance';
+  const {billingAccountKey,latest} = await moonshotWallet(sql,id,'CNY');
+  sql.exec(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+    SELECT connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at FROM metric_current;
+    INSERT INTO balance_rules(connection_id,revision,resource_id,metric_id,currency,threshold)
+    VALUES ('wallet','saved','account','moonshot.admin_available_balance','CNY','5')`);
+  const query = {connectionId:id,metricId:walletMetric,limit:10};
+  const current = async () => (await queryMetrics(db,query)).map(row=>row.value);
+  const archive = async () => (await queryMetrics(db,{...query,history:true})).map(row=>row.value);
+  const settings = async () => {
+    const [row] = await balanceRuleSettings(db);
+    return [row?.rule?.revision,row?.targets.map(target=>target.value)] as const;
+  };
+  const savePayer = sql.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+    VALUES (?1,?2,'CNY',?3) ON CONFLICT(connection_id) DO UPDATE SET
+    billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`);
+  savePayer.run(id,billingAccountKey,observedAt);
+  const failWalletRead = (at: string) => sql.prepare(`UPDATE connections SET status='partial',last_collected_at=?1,
+    last_attempt_at=?2,last_error='timeout',collection_sources=json_set(collection_sources,'$[0].status','unavailable','$[0].error','timeout')
+    WHERE id=?3`).run(at,Date.parse(at)-1,id);
+
+  // The same verified association can still show its last known balance after a failed refresh.
+  const failedAt = '2026-12-02T12:10:00.000Z';
+  failWalletRead(failedAt);
+  assert.deepEqual(await current(),['7.00007']);
+  assert.deepEqual(await settings(),['saved',['7.00007']]);
+
+  const switchedAt = '2026-12-02T12:20:00.000Z';
+  savePayer.run(id,await accountKey('moonshot','china/replacement'),switchedAt);
+  failWalletRead(switchedAt);
+  await t.test('a different payer withholds the old current measurement',async()=>{
+    assert.deepEqual(await current(),[]);
+  });
+  await t.test('a different payer withholds the old balance target and keeps the saved rule',async()=>{
+    assert.deepEqual(await settings(),['saved',[]]);
+  });
+  assert.deepEqual(await archive(),['7.00007']);
+
+  const returnedAt = '2026-12-02T12:30:00.000Z';
+  savePayer.run(id,billingAccountKey,returnedAt);
+  failWalletRead(returnedAt);
+  await t.test('returning to the original payer does not revive its old wallet',async()=>{
+    const [forecast] = (await load(sql,returnedAt,id)).rows;
+    assert.deepEqual([await current(),await settings(),forecast?.balance ?? null],[[],['saved',[]],null]);
+  });
+  await t.test('an earlier forecast clock cannot ignore the saved return to the original payer',async()=>{
+    const [forecast] = (await load(sql,'2026-12-02T12:25:00.000Z',id)).rows;
+    assert.deepEqual([forecast?.balance ?? null,forecast?.exhaustionAt ?? null],[null,null]);
+  });
+  assert.deepEqual(await archive(),['7.00007']);
+
+  const refreshedAt = '2026-12-02T12:40:00.000Z';
+  sql.prepare('UPDATE moonshot_wallet_receipts SET observed_at=?,latest_bill_day=? WHERE connection_id=?').run(refreshedAt,latest,id);
+  sql.prepare('UPDATE metric_current SET value=?,observed_at=? WHERE connection_id=? AND metric_id=?')
+    .run('21.00001',refreshedAt,id,walletMetric);
+  sql.prepare(`UPDATE connections SET status='connected',last_collected_at=?1,last_error=NULL,
+    collection_sources=json_remove(json_set(collection_sources,'$[0].status','available'),'$[0].error')
+    WHERE id=?2`).run(refreshedAt,id);
+  assert.deepEqual(await current(),['21.00001']);
+  assert.deepEqual(await settings(),['saved',['21.00001']]);
 });
 
 test('Kimi does not reuse the prior reporting day when a collection finishes across 07:00 in Shanghai',async()=>{

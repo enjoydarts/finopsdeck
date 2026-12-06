@@ -1,6 +1,7 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
+import { activeMoonshotWalletChartPoint } from './moonshot-wallet-visibility.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
 import { activeCloudflareDailyObservation, activeCloudflareLedger, cloudflareReceiptJoin, activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
@@ -151,6 +152,7 @@ type SeriesScope =
 
 type Query = SeriesScope & {
   sections: readonly DashboardSectionDefinition[];
+  currentMoonshotWallet?: boolean;
   section?: string;
   currency?: string;
   interval: DashboardInterval;
@@ -254,6 +256,7 @@ const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page, includeCloudflareDailyCosts } = options;
+  const walletPolicy = options.currentMoonshotWallet ? `AND ${activeMoonshotWalletChartPoint()}` : '';
   const layout = sections.flatMap(group => group.metrics.map(metric => ({...metric,section:group.id})));
   if (options.resources?.length === 0 || options.connections?.length === 0) {
     return {series:[],page:1,totalPages:0,hasNext:false};
@@ -280,7 +283,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
     SELECT ${fromInventory ? 'a.preferred_id' : 'm.connection_id'} AS connection_id,${dimensions.map(key => 'm.' + key).join(', ')},
       ${fromInventory ? 'a.priority' : '0'} AS inventory_order
     FROM ${fromInventory || byProvider ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id${matchScope}` : table + ' m'}
-    WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading}
+    WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading} ${walletPolicy}
       ${resourcePageOnly ? "AND m.coverage = 'resource'" : ''}
       ${includeCloudflareDailyCosts && table !== 'daily_bills' ? withoutDailyBills : ''}`;
   const args = fromInventory || byProvider ? dates : [...scope,...dates];
@@ -332,8 +335,8 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
 
   // The resource spending panel uses group names and page counts without chart histories.
   const definition = new Map(layout.map(metric => [metric.id,metric]));
-  const slice = resourcePageOnly ? null : dbPrepareSamples(db);
-  const billSlice = includeCloudflareDailyCosts ? dbPrepareSamples(db,true) : undefined;
+  const slice = resourcePageOnly ? null : dbPrepareSamples(db,walletPolicy);
+  const billSlice = includeCloudflareDailyCosts ? dbPrepareSamples(db,walletPolicy,true) : undefined;
   const rows = slice ? await db.batch<Sample>(selected.map(series => {
     const ids = options.resources?.[series.groupOrder]?.connectionIds ?? [series.connectionId];
     const args = sampleArguments(series,dates);
@@ -357,9 +360,10 @@ function sampleArguments(series: Series, dates: string[]) {
   return [series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source,...dates];
 }
 
-function dbPrepareSamples(db: D1Database, includeCloudflareDailyCosts = false) {
+function dbPrepareSamples(db: D1Database, walletPolicy: string, includeCloudflareDailyCosts = false) {
   const {date,timestamp,inWindow} = chartClock(includeCloudflareDailyCosts);
-  const match = `m.connection_id IN (SELECT value FROM allowed) AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')} AND ${inWindow} AND ${hasReading}`;
+  const match = `m.connection_id IN (SELECT value FROM allowed) AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')}
+    AND ${inWindow} AND ${hasReading} ${walletPolicy}`;
   const fields = `m.connection_id,${timestamp} AS at,${date} IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
     COALESCE(m.provider_updated_at,m.observed_at) AS providerRevision,m.completeness,m.reset_at AS resetAt,
     m.period_start AS periodStart,m.period_end AS periodEnd,

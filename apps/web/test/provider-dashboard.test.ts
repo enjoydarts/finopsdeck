@@ -63,6 +63,60 @@ test('one-sided provider date ranges anchor rolling and monthly windows to the s
   assert.deepEqual(dates({}),{fromDate:'2026-11-01',toDate:'2026-11-30'});
 });
 
+test('Kimi current charts require a wallet from the active payer epoch and keep dated history available', async () => {
+  const {db,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'moonshot' WHERE id = 'one'");
+  const payerA = 'a'.repeat(64);
+  const payerB = 'b'.repeat(64);
+  const adminMetric = 'moonshot.admin_available_balance';
+  const inferenceMetric = 'moonshot.available_balance';
+  const first = '2026-11-11T00:00:00.000Z';
+  const switched = '2026-11-11T04:00:00.000Z';
+  const recovered = '2026-11-11T04:30:00.000Z';
+  const intermediate = '2026-11-11T05:00:00.000Z';
+  const next = '2026-11-12T04:30:00.000Z';
+  const unknown = '2026-11-12T05:30:00.000Z';
+  const checkpoint = (payer:string,stamp:string) => sql.prepare(`INSERT INTO moonshot_forecast_payers VALUES ('one',?,'USD',?)
+    ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`).run(payer,stamp);
+  const receipt = (payer:string,stamp:string) => sql.prepare(`INSERT INTO moonshot_wallet_receipts VALUES ('one',0,?,'USD',?,'2026-11-10')
+    ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`).run(payer,stamp);
+  const current = (metricId:string,value:string,stamp:string) => {
+    for (const table of ['observations','metric_current']) {
+      sql.prepare(`INSERT OR REPLACE INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,currency,
+        source,quality,coverage,completeness,observed_at)
+        VALUES ('one','account',?,'balance',?,'money','USD','api','actual','account','complete',?)`).run(metricId,value,stamp);
+    }
+  };
+  const read = async (currentMoonshotWallet:boolean) => Object.fromEntries((await loadDashboardSeries(db,{
+    connectionId:'one',sections:[],interval,page:1,currentMoonshotWallet
+  })).series.map(row=>[row.metricId,row.samples.map(sample=>sample.value)]));
+
+  current(adminMetric,'8',first);
+  current(inferenceMetric,'14',first);
+  receipt(payerA,first);
+  assert.deepEqual(await read(true),{[adminMetric]:['8'],[inferenceMetric]:['14']},'legacy wallet');
+  checkpoint(payerA,first);
+  assert.deepEqual(await read(true),{[adminMetric]:['8'],[inferenceMetric]:['14']});
+  checkpoint(payerB,switched);
+  assert.deepEqual(await read(true),{[inferenceMetric]:['14']});
+  assert.deepEqual(await read(false),{[adminMetric]:['8'],[inferenceMetric]:['14']});
+
+  receipt(payerB,recovered);
+  current(adminMetric,'0',recovered);
+  assert.deepEqual(await read(true),{[adminMetric]:['0'],[inferenceMetric]:['14']});
+  current(adminMetric,'18',intermediate);
+  receipt(payerB,next);
+  current(adminMetric,'16',next);
+  assert.deepEqual(await read(true),{[adminMetric]:['16'],[inferenceMetric]:['14']},
+    'a later verified observation cannot authenticate earlier samples');
+  assert.deepEqual(await read(false),{[adminMetric]:['8','0','18','16'],[inferenceMetric]:['14']});
+
+  current(adminMetric,'99',unknown);
+  assert.deepEqual(await read(true),{[inferenceMetric]:['14']},'latest observation lacks the exact wallet proof');
+  assert.deepEqual(await read(false),{[adminMetric]:['8','0','18','16','99'],[inferenceMetric]:['14']});
+});
+
 test('replacement receipt currencies apply to chart discovery and individual samples for each window', async () => {
   const {db,sql} = fixture();
   using close = {[Symbol.dispose]:() => sql.close()};

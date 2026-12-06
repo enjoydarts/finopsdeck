@@ -7,6 +7,7 @@ import { formatNumber, t } from '../../../packages/i18n/src/index.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { balanceAlertWrites, balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '../src/lib/server/balance-rules.ts';
 import { runCollection } from '../src/lib/server/collector.ts';
+import { countMetrics, queryMetrics } from '../src/lib/server/data.ts';
 import { drainNotificationOutbox, saveNotificationChannel } from '../src/lib/server/notifications.ts';
 
 const target = { resourceId: 'account', metricId: 'digitalocean.account_balance', currency: 'USD' };
@@ -23,7 +24,10 @@ async function fixture() {
     return {
       bind: (...values: SQLInputValue[]) => prepare(query, values),
       run: () => ({ meta: stmt.run(...args) }),
-      first: () => stmt.get(...args) ?? null,
+      first: (column?: string) => {
+        const row = stmt.get(...args);
+        return (column === undefined ? row : row?.[column]) ?? null;
+      },
       all: () => ({ results: stmt.all(...args) })
     };
   }
@@ -208,4 +212,92 @@ test('a changed lease or rule revision cannot alter an episode; failed batches r
     assert.equal(count('balance_alert_details'), 0);
     assert.equal(count('notification_outbox'), 0);
   } finally { sqlite.close(); }
+});
+
+
+test('current Kimi balance reads and rule saves require a wallet for the confirmed payer while history stays readable', async () => {
+  const { sqlite, db } = await fixture();
+  try {
+    const connectionId = 'kimi';
+    const metricId = 'moonshot.admin_available_balance';
+    const wallet = { resourceId: 'account', metricId, currency: 'USD' };
+    const firstPayer = 'a'.repeat(64);
+    const replacementPayer = 'b'.repeat(64);
+    const originalAt = '2026-12-02T10:00:00.000Z';
+    const replacementAt = '2026-12-02T11:00:00.000Z';
+    const refreshedAt = '2026-12-02T12:00:00.000Z';
+    sqlite.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'moonshot','Kimi','connected',?,0)`).run(connectionId, originalAt);
+    const writePayer = sqlite.prepare(`INSERT INTO moonshot_forecast_payers VALUES (?,?,'USD',?)
+      ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`);
+    const writeWallet = sqlite.prepare(`INSERT INTO moonshot_wallet_receipts VALUES (?,0,?,'USD',?,'2026-12-01')
+      ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key, observed_at=excluded.observed_at`);
+    function reading(table: 'observations' | 'metric_current', metricId: string, value: string, observedAt: string) {
+      sqlite.prepare(`INSERT OR REPLACE INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,currency,
+        source,quality,coverage,completeness,observed_at) VALUES (?,'account',?,'balance',?,'money','USD',
+        'api','actual','account','complete',?)`).run(connectionId, metricId, value, observedAt);
+    }
+    reading('metric_current', metricId, '7.00007', originalAt);
+    reading('observations', metricId, '7.00007', originalAt);
+    reading('metric_current', 'moonshot.available_balance', '3', originalAt);
+    writePayer.run(connectionId, firstPayer, originalAt);
+    writeWallet.run(connectionId, firstPayer, originalAt);
+
+    assert.equal(await saveBalanceRule(db, connectionId, '', wallet, '5', false), 'saved');
+    const settings = async () => (await balanceRuleSettings(db)).find(group => group.connectionId === connectionId)!;
+    const revision = (await settings()).rule!.revision;
+    writePayer.run(connectionId, replacementPayer, replacementAt);
+
+    assert.equal(await countMetrics(db, { connectionId, metricId }), 0);
+    assert.deepEqual(await queryMetrics(db, { connectionId, metricId, limit: 10 }), []);
+    assert.deepEqual((await queryMetrics(db, { connectionId, kinds: ['balance'], limit: 10 })).map(row => row.value), ['3']);
+    assert.deepEqual((await settings()).targets.map(row => row.metricId), ['moonshot.available_balance']);
+    assert.equal(await saveBalanceRule(db, connectionId, revision, wallet, '6', false), 'changed');
+    const history = { connectionId, metricId, history: true, limit: 10 };
+    assert.deepEqual((await queryMetrics(db, history)).map(row => row.value), ['7.00007']);
+    assert.deepEqual((await queryMetrics(db, { ...history, includeSupersededEvidence: true })).map(row => row.value), ['7.00007']);
+
+    writeWallet.run(connectionId, replacementPayer, refreshedAt);
+    reading('metric_current', metricId, '0', refreshedAt);
+    assert.deepEqual((await queryMetrics(db, { connectionId, metricId, limit: 10 })).map(row => row.value), ['0']);
+    assert.equal(await saveBalanceRule(db, connectionId, revision, wallet, '6', false), 'saved');
+  } finally {
+    sqlite.close();
+  }
+});
+
+
+test('a newly measured Kimi balance can trigger an alert only after its payer receipt commits', async () => {
+  const { sqlite, db } = await fixture();
+  try {
+    const connectionId = 'kimi';
+    const payer = 'b'.repeat(64);
+    const observedAt = '2026-12-02T11:00:00.000Z';
+    const job = { connectionId, observedAt, generation: 0, leaseToken: 'lease' };
+    const point = {
+      resourceId: 'account', metricId: 'moonshot.admin_available_balance', kind: 'balance',
+      value: '2', unit: 'money', currency: 'USD', source: 'api', quality: 'actual',
+      coverage: 'account', completeness: 'complete', observedAt
+    } as const;
+    sqlite.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+      VALUES (?,'moonshot','Kimi','connected',?,0,?)`).run(connectionId, observedAt, job.leaseToken);
+    sqlite.prepare("INSERT INTO moonshot_forecast_payers VALUES (?,?,'USD',?)").run(connectionId, payer, observedAt);
+    sqlite.prepare(`INSERT INTO balance_rules (connection_id,resource_id,metric_id,currency,threshold,notify,revision)
+      VALUES (?,'account',?,'USD','5',0,'initial')`).run(connectionId, point.metricId);
+    sqlite.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,
+      source,quality,coverage,completeness,observed_at) VALUES (?,'account',?,'balance','2','money','USD',
+      'api','actual','account','complete',?)`).run(connectionId, point.metricId, observedAt);
+
+    const alertCount = () => sqlite.prepare("SELECT count(*) AS count FROM alerts WHERE kind = 'low_balance'").get()!.count;
+    const writes = await balanceAlertWrites(db, job, [point]);
+    await db.batch(writes);
+    assert.equal(alertCount(), 0);
+
+    const receipt = db.prepare("INSERT INTO moonshot_wallet_receipts VALUES (?,0,?,'USD',?,'2026-12-01')")
+      .bind(connectionId, payer, observedAt);
+    await db.batch([receipt, ...writes]);
+    assert.equal(alertCount(), 1);
+  } finally {
+    sqlite.close();
+  }
 });

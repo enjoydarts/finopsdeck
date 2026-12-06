@@ -67,8 +67,10 @@ test('a Pacific replay replaces legacy UTC evidence in active reports while pres
   seed('metric_current',false);
   migrate('0053_vercel_pacific_charge_days.sql');
   migrate('0070_cloudflare_daily_billing_receipts.sql');
+  migrate('0080_moonshot_wallet_receipts.sql');
   migrate('0083_openrouter_activity_receipts.sql');
   migrate('0113_cloudflare_daily_meter_blocks.sql');
+  migrate('0124_issued_forecast_samples.sql');
   migrate('0151_moonshot_budget_payer.sql');
   function statement(query:string, values:SQLInputValue[] = []) {
     return {bind:(...args:SQLInputValue[])=>statement(query,args),all:()=>({results:sql.prepare(query).all(...values)}),

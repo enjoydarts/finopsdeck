@@ -4,6 +4,7 @@ import type { Money } from '../../../../../packages/pricing/src/index.ts';
 import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { uncontradictedMoonshotBill } from './moonshot-bill-coverage.ts';
+import { activeMoonshotWalletReceipt, moonshotAdminWalletMetric } from './moonshot-wallet-visibility.ts';
 import { activeOpenRouterLedgerDay, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 import { aimlapiWalletMetric, aimlapiWalletBalanceSource, aimlapiWalletDebitSource, aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
 
@@ -15,7 +16,7 @@ const openRouterBalanceMetric = 'openrouter.remaining_credits';
 export const balanceForecastProviders = ['matmul_cloud','moonshot','openrouter','aimlapi'] as const;
 const walletDefinitions = {
   matmul_cloud: { metricId: 'matmul_cloud.credit_balance', method: 'posted_usage_no_funding', sourceRef },
-  moonshot: { metricId: 'moonshot.admin_available_balance', method: 'daily_bill_usage_no_funding', sourceRef: moonshotBillRef('USD') },
+  moonshot: { metricId: moonshotAdminWalletMetric, method: 'daily_bill_usage_no_funding', sourceRef: moonshotBillRef('USD') },
   openrouter: { metricId: openRouterBalanceMetric, method: 'daily_credit_usage_no_funding', sourceRef: openRouterActivitySourceRef },
   aimlapi: { metricId: aimlapiWalletMetric, method: 'posted_usage_no_funding', sourceRef: aimlapiWalletTransactionsSourceRef }
 } as const;
@@ -272,7 +273,8 @@ export async function loadBalanceForecasts(db: D1Database, options: {
         COALESCE(p.observed_at,a.observed_at) AS proofAt,a.collected_at AS receiptCollectedAt,
         a.debit_observed_at AS debitAt,a.posting_date AS proofPostingDate,a.auto_top_up_enabled AS autoTopUpEnabled,
         CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END AS sources
-      FROM connections c CROSS JOIN clock LEFT JOIN moonshot_wallet_receipts p ON c.provider_id='moonshot' AND p.connection_id=c.id AND p.generation=c.generation
+      FROM connections c CROSS JOIN clock LEFT JOIN moonshot_wallet_receipts p ON c.provider_id='moonshot'
+        AND p.connection_id=c.id AND p.generation=c.generation AND ${activeMoonshotWalletReceipt('p','c')}
       LEFT JOIN aimlapi_wallet_forecast_receipts a ON c.provider_id='aimlapi' AND a.connection_id=c.id AND a.generation=c.generation
         AND a.observed_at<=clock.evaluatedAt AND a.collected_at<=clock.evaluatedAt
       WHERE (c.provider_id IN ('matmul_cloud','openrouter') OR p.connection_id IS NOT NULL OR a.connection_id IS NOT NULL)
@@ -295,7 +297,7 @@ export async function loadBalanceForecasts(db: D1Database, options: {
         CASE WHEN c.provider_id='moonshot' THEN c.latest_bill_day ELSE date(substr(b.observed_at,1,10),'-1 day') END AS lastDay
       FROM connections_in_scope c CROSS JOIN clock
       LEFT JOIN metric_current b ON b.connection_id=c.id AND b.resource_id='account' AND b.metric_id=CASE c.provider_id
-          WHEN 'aimlapi' THEN '${aimlapiWalletMetric}' WHEN 'moonshot' THEN 'moonshot.admin_available_balance'
+          WHEN 'aimlapi' THEN '${aimlapiWalletMetric}' WHEN 'moonshot' THEN '${moonshotAdminWalletMetric}'
           WHEN 'openrouter' THEN '${openRouterBalanceMetric}' ELSE 'matmul_cloud.credit_balance' END
         AND b.currency=COALESCE(c.currency,'USD') AND (c.proofAt IS NULL OR b.observed_at=c.proofAt)
         AND b.kind = 'balance' AND b.unit = 'money' AND b.source = 'api' AND b.quality = 'actual'
