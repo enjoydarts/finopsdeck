@@ -40,11 +40,25 @@ export function moonshotProductReceiptWrite(db:D1Database,job:CollectionJob,reco
       record.chargePeriodStart,record.chargePeriodEnd,...(job.historyDate ? [job.historyDate] : []));
 }
 
-type ReceiptResult = {state:'ready';products:{id:string;label:string;amount:string}[][]} | {state:'unavailable'|'too_many'};
+type ProductAmount = Pick<MoonshotProductProof['products'][number],'id'|'label'|'amount'>;
+type EvidenceDay = {date:string;observedAt:string;products:ProductAmount[]};
+type EvidenceResult = {state:'ready';days:EvidenceDay[]} | {state:'unavailable'|'too_many'};
+type ReceiptResult = {state:'ready';products:ProductAmount[][]} | {state:'unavailable'|'too_many'};
 interface StoredDay {position:number; proof:string|null; limited:number}
 
 export async function loadMoonshotProductReceipts(db:D1Database,connectionId:string,rows:readonly DailyCostReading[],
   observedThrough:string):Promise<ReceiptResult> {
+  const evidence = await loadProductDays(db,connectionId,rows,observedThrough,'comparison');
+  return evidence.state==='ready' ? {state:'ready',products:evidence.days.map(day=>day.products)} : evidence;
+}
+
+export function loadMoonshotProductEvidenceDays(db:D1Database,connectionId:string,rows:readonly DailyCostReading[],
+  observedThrough:string):Promise<EvidenceResult> {
+  return loadProductDays(db,connectionId,rows,observedThrough,'review');
+}
+
+async function loadProductDays(db:D1Database,connectionId:string,rows:readonly DailyCostReading[],
+  observedThrough:string,mode:'comparison'|'review'):Promise<EvidenceResult> {
   const unavailable = {state:'unavailable'} as const;
   if (rows.length>maxDays) return {state:'too_many'};
   if (!rows.length || !Number.isFinite(Date.parse(observedThrough)) || new Date(observedThrough).toISOString()!==observedThrough ||
@@ -57,9 +71,22 @@ export async function loadMoonshotProductReceipts(db:D1Database,connectionId:str
     r.currency===first.currency && r.date.length===10 && r.amount.length<=20 && r.observedAt.length===24 && r.observedAt<=observedThrough &&
     r.chargeStart.length===24 && r.chargeEnd.length===24 && r.sourceRecordKey===JSON.stringify([moonshotDailyCharge,payer,r.date]))) return unavailable;
 
+  // A confirmed organization change can land between the account and product reads.
+  // Without an issued identity, a legacy wallet only supersedes bills no newer than itself.
+  const currentPayer = mode==='review' ? `AND NOT EXISTS (
+    SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=?2 AND p.observed_at<=?3
+      AND (p.billing_account_key<>?4 OR p.currency<>?5)
+    UNION ALL
+    SELECT 1 FROM moonshot_wallet_receipts w WHERE w.connection_id=?2 AND w.observed_at<=?3
+      AND (w.billing_account_key<>?4 OR w.currency<>?5)
+      AND NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=?2 AND p.observed_at<=?3)
+      AND w.observed_at>=sized.latest_local
+  )` : '';
+
   // Bound the indexed peer scan before validating even malformed candidate bills. Only verified local revisions
   // can supply products. Every eligible bill must agree on the organization charge. The newest equivalent
   // receipts must also agree on the products and their cash and voucher allocations.
+  // Window functions identify both revisions in one pass through the native validator at D1's expression depth.
   const {results} = await db.prepare(`WITH requested AS MATERIALIZED (
       SELECT CAST(key AS INTEGER) AS position,value->>0 AS source_key,value->>1 AS stamp,value->>2 AS day,
         value->>3 AS start,value->>4 AS end,value->>5 AS amount FROM json_each(?1)
@@ -73,7 +100,10 @@ export async function loadMoonshotProductReceipts(db:D1Database,connectionId:str
         ON m.connection_id=?2 AND m.source_record_key=q.source_key AND m.observed_at=q.stamp
       UNION ALL SELECT position,receipt FROM peers
     ), verified AS MATERIALIZED (
-      SELECT i.position,m.connection_id,m.observed_at,m.reported_cost,p.proof
+      SELECT i.position,m.observed_at,m.reported_cost,q.amount,p.proof,
+        max(CASE WHEN m.connection_id=?2 THEN p.proof END) OVER (PARTITION BY i.position) AS local_proof,
+        max(m.observed_at) OVER (PARTITION BY i.position) AS newest,
+        max(CASE WHEN m.connection_id=?2 THEN m.observed_at END) OVER () AS latest_local
       FROM candidates i CROSS JOIN cost_records m ON m.rowid=i.receipt
       JOIN connections c ON c.id=m.connection_id AND c.provider_id='moonshot'
       JOIN requested q ON q.position=i.position
@@ -83,28 +113,29 @@ export async function loadMoonshotProductReceipts(db:D1Database,connectionId:str
         AND p.reported_cost=m.reported_cost
       WHERE (SELECT count(*) FROM peers)<=${maxPeers} AND m.billing_account_key=?4 AND m.billing_currency=?5
         AND m.reported_date=q.day AND m.charge_period_start=q.start AND m.charge_period_end=q.end AND ${verifiedMoonshotBill('m')}
-    ), newest AS (SELECT position,max(observed_at) AS observed_at FROM verified GROUP BY position),
-    matched AS MATERIALIZED (
-      SELECT q.position,local.proof FROM requested q JOIN verified local ON local.position=q.position AND local.connection_id=?2
-      WHERE local.reported_cost=q.amount AND local.proof IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM verified bill WHERE bill.position=q.position AND bill.reported_cost IS NOT q.amount)
-        AND NOT EXISTS (SELECT 1 FROM newest JOIN verified other USING(position,observed_at)
-          WHERE newest.position=q.position AND other.proof IS NOT local.proof)
-    ), size AS (SELECT count(*)=?6 AS complete,
-      sum(length(CAST(proof AS BLOB)))>${maxWindowBytes} OR
-        sum(CASE WHEN json_valid(proof) THEN json_array_length(proof,'$.products') END)>${maxWindowProducts} AS limited FROM matched)
-    SELECT position,proof,0 AS limited FROM size CROSS JOIN matched WHERE complete AND NOT limited
-    UNION ALL SELECT -1,NULL,1 FROM size WHERE (complete AND limited) OR (SELECT count(*) FROM peers)>${maxPeers}
+    ), matched AS MATERIALIZED (
+      SELECT position,local_proof AS proof,latest_local FROM verified GROUP BY position,local_proof,latest_local
+      HAVING local_proof IS NOT NULL AND min(reported_cost IS amount) AND min(observed_at<>newest OR verified.proof IS local_proof)
+    ), sized AS (SELECT position,proof,latest_local,count(*) OVER () AS matched_days,
+      sum(length(CAST(proof AS BLOB))) OVER ()>${maxWindowBytes} OR
+      sum(CASE WHEN json_valid(proof) THEN json_array_length(proof,'$.products') END) OVER ()>${maxWindowProducts} AS limited
+      FROM matched)
+    SELECT position,CASE WHEN NOT limited THEN proof END AS proof,limited FROM sized WHERE matched_days>=?6 ${currentPayer}
+    UNION ALL SELECT -1,NULL,1 WHERE (SELECT count(*) FROM peers)>${maxPeers}
     ORDER BY position`)
     .bind(JSON.stringify(rows.map(r=>[r.sourceRecordKey,r.observedAt,r.date,r.chargeStart,r.chargeEnd,r.amount])),
-      connectionId,observedThrough,payer,first.currency,rows.length).all<StoredDay>();
+      connectionId,observedThrough,payer,first.currency,mode==='comparison' ? rows.length : 1).all<StoredDay>();
   if (results[0]?.limited) return {state:'too_many'};
-  if (results.length!==rows.length) return unavailable;
-  const products = [];
-  for (const [i,day] of results.entries()) {
-    const proof = day.position===i && day.proof!==null && readMoonshotProductProof(day.proof,rows[i]!.amount);
-    if (!proof) return unavailable;
-    products.push(proof.products.map(({id,label,amount})=>({id,label,amount})));
+  if (mode==='comparison' && results.length!==rows.length) return unavailable;
+  const days:EvidenceDay[] = [];
+  for (const day of results) {
+    const row = rows[day.position];
+    if (!row || mode==='comparison' && day.position!==days.length) return unavailable;
+    const proof = day.proof!==null && readMoonshotProductProof(day.proof,row.amount);
+    if (proof) {
+      const products=proof.products.map(({id,label,amount})=>({id,label,amount}));
+      days.push({date:row.date,observedAt:row.observedAt,products});
+    } else if (mode==='comparison') return unavailable;
   }
-  return {state:'ready',products};
+  return days.length ? {state:'ready',days} : unavailable;
 }

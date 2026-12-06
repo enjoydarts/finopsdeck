@@ -184,7 +184,8 @@ const dtoFiles = {
     'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
   'apps/web/src/lib/server/openrouter-cost-anomalies.ts': ['OpenRouterCostAnomalyReport', 'OpenRouterCostAnomalySeries',
     'OpenRouterAnomalyGroupReport'],
-  'apps/web/src/lib/server/moonshot-cost-anomalies.ts': ['MoonshotCostAnomalyReport', 'MoonshotCostAnomalySeries'],
+  'apps/web/src/lib/server/moonshot-cost-anomalies.ts': ['MoonshotCostAnomalyReport', 'MoonshotCostAnomalySeries',
+    'MoonshotProductAnomalyReview'],
   'apps/web/src/lib/server/github-personal-cost-anomalies.ts': ['GitHubPersonalCostAnomalyReport', 'GitHubPersonalCostAnomalySeries',
     'GitHubPersonalAnomalyGroupReport'],
   'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
@@ -592,6 +593,16 @@ const openRouterCostAnomalyReport = refine(openRouterCostAnomaly, {
   series: { ...openRouterCostAnomaly.properties.series, maxItems: 1, description: 'One USD credit usage series for the selected connection.' }
 });
 const moonshotSeries = dtoSchemas.MoonshotCostAnomalySeries;
+const moonshotAnomalyProducts = dtoSchemas.MoonshotProductAnomalyReview;
+const moonshotProductAnomalyReview = refine(moonshotAnomalyProducts, {
+  sourceRef: { ...text, format: 'uri' },
+  usableDays: { ...integers(0,28), description: 'Prior Shanghai dates with a reconciled organization product partition.' },
+  present: integers(0,128), comparable: integers(0,128), anomalous: integers(0,128),
+  findings: { ...moonshotAnomalyProducts.properties.findings, maxItems: 5,
+    items: refine(moonshotAnomalyProducts.properties.findings.items, {
+      id: { ...text, pattern: '^product/[^/]+/[^/]+/[^/]+$' }
+    }) }
+});
 const moonshotCostAnomalySeries = refine(moonshotSeries, {
   observedAt: { ...nullable(utc), description: 'Time of the saved candidate evidence, when available.' },
   assessment: { ...ref('DailyCostAnomaly'), properties: { currency: choices('USD', 'CNY') } },
@@ -897,6 +908,7 @@ const schema = {
   OpenRouterAnomalyGroupReport: openRouterAnomalyGroupReport,
   OpenRouterCostAnomalySeries: openRouterCostAnomalySeries,
   OpenRouterCostAnomalyReport: openRouterCostAnomalyReport,
+  MoonshotProductAnomalyReview: moonshotProductAnomalyReview,
   MoonshotCostAnomalySeries: moonshotCostAnomalySeries,
   MoonshotCostAnomalyReport: moonshotCostAnomalyReport,
   GitHubPersonalAnomalyGroupReport: githubPersonalAnomalyGroupReport,

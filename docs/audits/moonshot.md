@@ -50,7 +50,9 @@ In **Costs**, open the Moonshot usage cost anomaly review and select a saved con
 
 The review uses the reported daily usage fee, including its cash and voucher portions once. A zero counts as an available reading. A missing, withdrawn or conflicting amount stays unavailable. Another key for the same payer can invalidate the selected connection's copy but its amount stays outside the calculation. Open the verified daily bills disclosure to see the same readings in a chart and table. The chart retains Shanghai calendar dates across display time zones.
 
-The review reads the existing indexed ledger for the chosen period and reads thresholds for the original currency. It adds no provider requests, data writes, migrations, schedules or Queue operations. The synthetic comparison is **Experimental**. Model and product attribution and live reconciliation remain open. The separate model details can omit charges included in the organization total.
+The review also assesses product charges from a reconciled partition of the same daily receipt. For each reported candidate product, it uses the preceding 28 Shanghai dates and at least seven eligible product dates. A day without a verified full partition leaves a gap. A product absent from a verified partition contributes zero for that date. The product finding includes its native currency amount, baseline, and difference. The largest five increases are shown separately from the organization assessment. Each partition must reconcile total, cash, and voucher amounts. [Global product bills](https://platform.kimi.ai/docs/admin-api/billing-product-bills) · [China product bills](https://platform.kimi.com/docs/admin-api/billing-product-bills)
+
+The review reads the existing indexed ledger and product receipts for the chosen period and applies thresholds in the original currency. It adds no provider requests, data writes, migrations, schedules or Queue operations. The synthetic comparison is **Experimental**. Automatic product incident monitoring and authorized live reconciliation remain open.
 
 ### Automatic organization incident monitoring
 
@@ -83,6 +85,7 @@ The canonical record preserves the source currency, native report date, exact UT
 | Monthly organization usage budgets | Experimental | Settings, Overview and synthetic delivery. Tested native currency, payer isolation, explicit zero, gaps and corrections, Shanghai rollover and final-day publication. Live bills and webhook delivery remain unverified. |
 | Month-end organization cost forecast | Experimental | Exact Shanghai issue and publication boundaries, same-payer revisions, frozen prior forecast, complete month-end comparison and independent regional currency. |
 | Usage cost anomaly review | Experimental | Original USD or CNY amount, published Shanghai day selection, threshold assessment, scope isolation and missing, withdrawn and conflicting evidence. |
+| Product usage cost anomaly review | Experimental | Reconciled product partitions, explicit zero versus missing days, and product increases under a stable organization total. Live reconciliation remains pending. |
 | Usage cost anomaly incidents | Experimental | Opt-in organization monitoring, payer/date deduplication across keys, acknowledgment, recovery and optional notifications. |
 | Usage and historical usage | Experimental | Closed regional days, independent permission failures, missing cache figures, repeated rows and bounded pagination. |
 | Resources and quotas | Experimental | Project and model usage scopes, account rate caps, project windows, and unlimited or finite limits without invented usage. |

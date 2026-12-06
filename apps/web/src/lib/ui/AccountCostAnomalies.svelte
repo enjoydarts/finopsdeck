@@ -17,6 +17,7 @@
   type AimlapiModels = AimlapiCostAnomalyReport['series'][number]['modelAnomalies'];
   type CloudflareZones = CloudflareCostAnomalyReport['series'][number]['zones'];
   type GitHubProducts = NonNullable<GitHubPersonalCostAnomalyReport['series'][number]['details']['products']>;
+  type MoonshotProducts = MoonshotCostAnomalyReport['series'][number]['products'];
   type ReceiptIssue = Exclude<
     AimlapiCostAnomalyReport['series'][number]['receiptState'] | CloudflareCostAnomalyReport['series'][number]['receiptState'] |
     GitHubPersonalCostAnomalyReport['series'][number]['receiptState'] |
@@ -83,6 +84,7 @@
     'costChanges.resources': 'metric.resource',
     'providerDashboard.billingProducts': 'costChanges.product',
     'anomaly.githubProducts': 'costChanges.product',
+    'anomaly.moonshotProducts': 'costChanges.product',
     'costChanges.cloudflareZones': 'costChanges.cloudflareZone',
     'costChanges.openRouterProviders': 'costChanges.openRouterProvider',
     'costChanges.openRouterModels': 'costChanges.openRouterModel'
@@ -168,29 +170,46 @@
   {/if}
 {/snippet}
 
-{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts | AimlapiModels | null,
+{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts |
+  AimlapiModels | MoonshotProducts | null,
   key: keyof typeof columnKeys, currency: string, scope?: (typeof openRouterGroups)[number][0] | 'aimlapi')}
   {@const heading = report?.provider + '-anomaly-' + currency + '-' + key}
+  {@const moonshotProducts = group && 'sourceRef' in group ? group : undefined}
   {@const detailState = group && 'state' in group ? group.state : undefined}
   {@const modelState = scope === 'aimlapi' ? detailState : undefined}
-  {@const zoneState = scope === 'aimlapi' ? undefined : detailState}
+  {@const zoneState = scope === 'aimlapi' || moonshotProducts ? undefined : detailState}
   {@const openRouterGroup = scope === 'aimlapi' ? undefined : scope}
   <section aria-labelledby={heading} class="dimension" data-cloudflare-anomaly-zones={zoneState}
-    data-openrouter-anomaly-group={openRouterGroup} data-aimlapi-model-anomalies={modelState}>
+    data-openrouter-anomaly-group={openRouterGroup} data-aimlapi-model-anomalies={modelState}
+    data-moonshot-product-anomalies={moonshotProducts?.state}>
     <h4 id={heading}>{t(locale,key)}</h4>
+    {#if moonshotProducts}
+      <p><a href={moonshotProducts.sourceRef} data-moonshot-product-anomaly-source>{t(locale,'costChanges.moonshotProductSource')}</a></p>
+    {/if}
     {#if !group}
       <p>{t(locale,github ? 'costChanges.githubProductsUnavailable' : 'anomaly.openRouterDetailUnavailable')}</p>
-    {:else if 'state' in group && group.state !== 'ready'}
-      <p role={modelState ? 'status' : undefined}>{t(locale,modelState
-        ? group.state === 'too_many' ? 'anomaly.aimlapiModelLimit' : 'anomaly.aimlapiModelUnavailable'
-        : group.state === 'too_many' ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
+    {:else if 'state' in group && group.state !== 'ready' && group.state !== 'assessed'}
+      {@const limit = group.state === 'too_many'}
+      <p role={modelState || moonshotProducts ? 'status' : undefined}>{t(locale,moonshotProducts
+        ? limit ? 'anomaly.moonshotProductLimit' : 'anomaly.moonshotProductUnavailable'
+        : modelState ? limit ? 'anomaly.aimlapiModelLimit' : 'anomaly.aimlapiModelUnavailable'
+          : limit ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
+    {:else if moonshotProducts && !moonshotProducts.present}
+      <p>{t(locale,'anomaly.moonshotProductZero')}</p>
     {:else if detailState && !group.present}
       <p>{t(locale,modelState ? 'anomaly.aimlapiModelEmpty' : 'anomaly.cloudflareZonesUntagged')}</p>
     {:else}
       {#if modelState}<p>{t(locale,'anomaly.aimlapiModelHelp')}</p>{/if}
-      <p>{t(locale,zoneState ? 'anomaly.cloudflareZoneCoverage' : 'anomaly.ociDetailCoverage',{
-        count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
-      })}</p>
+      {#if moonshotProducts}
+        <p>{t(locale,'anomaly.moonshotProductCoverage',{
+          count:formatNumber(locale,moonshotProducts.comparable),total:formatNumber(locale,moonshotProducts.present),
+          days:formatNumber(locale,moonshotProducts.usableDays)
+        })}</p>
+      {:else}
+        <p>{t(locale,zoneState ? 'anomaly.cloudflareZoneCoverage' : 'anomaly.ociDetailCoverage',{
+          count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
+        })}</p>
+      {/if}
       {#if group.findings.length}
         {#if group.findings.length < group.anomalous}
           <p>{t(locale,'anomaly.ociMoreFindings',{
@@ -218,7 +237,8 @@
                   data-cloudflare-anomaly-product={key === 'providerDashboard.billingProducts' ? item.id : undefined}
                   data-openrouter-anomaly-finding={openRouterGroup ? item.id : undefined}
                   data-aimlapi-model-anomaly-finding={modelState ? item.id : undefined}
-                  data-github-anomaly-product={github ? item.id : undefined}>
+                  data-github-anomaly-product={github ? item.id : undefined}
+                  data-moonshot-anomaly-product={moonshotProducts ? item.id : undefined}>
                   <th scope="row">
                     {#if zoneState}
                       {@const zoneId = item.id.replace(/^zone\//,'')}
@@ -228,7 +248,7 @@
                       {/if}
                     {:else if cloudflare}
                       {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
-                    {:else if openRouterGroup || github || modelState}
+                    {:else if openRouterGroup || github || modelState || moonshotProducts}
                       <bdi>{item.label}</bdi>
                     {:else}
                       <a href={source(item.assessment,item.id)}>{item.label}</a>
@@ -248,7 +268,7 @@
         </div>
       {:else}
         <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : modelState ? 'anomaly.aimlapiModelNoBaseline'
-          : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
+          : moonshotProducts ? 'anomaly.insufficient' : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
             : zoneState ? 'anomaly.cloudflareZoneNoBaseline' : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
       {/if}
     {/if}
@@ -610,6 +630,9 @@
         {#if 'zones' in series}
           {@render dimension(series.zones,'costChanges.cloudflareZones',currency)}
         {/if}
+        {#if moonshot && 'products' in series}
+          {@render dimension(series.products,'anomaly.moonshotProducts',currency)}
+        {/if}
         {#if aimlapi && 'modelAnomalies' in series}
           {@render dimension(series.modelAnomalies,'costChanges.openRouterModels',currency,'aimlapi')}
         {/if}
@@ -629,5 +652,6 @@
   .evidence { display:flex; flex-wrap:wrap; gap:.35rem .75rem; list-style:none; padding:0; color:var(--text-muted); }
   .table-scroll { margin-inline:-1rem; }
   [data-aimlapi-anomaly-currency] { overflow-wrap:anywhere; }
-  [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th,[data-github-anomaly-product] th { overflow-wrap:anywhere; }
+  [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th,
+  [data-github-anomaly-product] th,[data-moonshot-anomaly-product] th { overflow-wrap:anywhere; }
 </style>

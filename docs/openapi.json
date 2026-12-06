@@ -4247,13 +4247,87 @@
         },
         "additionalProperties": false
       },
+      "MoonshotProductAnomalyReview": {
+        "type": "object",
+        "required": [
+          "state",
+          "sourceRef",
+          "usableDays",
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "assessed",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "usableDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 28,
+            "description": "Prior Shanghai dates with a reconciled organization product partition."
+          },
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^product/[^/]+/[^/]+/[^/]+$"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
       "MoonshotCostAnomalySeries": {
         "type": "object",
         "required": [
           "receiptState",
           "observedAt",
           "readings",
-          "assessment"
+          "assessment",
+          "products"
         ],
         "properties": {
           "receiptState": {
@@ -4317,6 +4391,9 @@
                 ]
               }
             }
+          },
+          "products": {
+            "$ref": "#/components/schemas/MoonshotProductAnomalyReview"
           }
         },
         "additionalProperties": false

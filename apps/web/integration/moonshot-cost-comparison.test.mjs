@@ -333,6 +333,15 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
         thresholds:{minimumAbsoluteIncrease:'5.00004',minimumRelativeIncreaseBps:7500},
         observed:'6.25005', expected:'1.25001', delta:'5.00004', mad:'0',
         baseline:{start:'2026-02-02',end:next,usableDays:8}, evidence:[{date:next,amount:'6.25005'}]
+      }, products:{
+        state:'assessed',sourceRef:'https://platform.kimi.com/docs/admin-api/billing-product-bills',
+        usableDays:8,present:2,comparable:2,anomalous:1,
+        findings:[{id:'product/model/inference/kimi-k2%2Fstandard',label:'model · inference · kimi-k2/standard',assessment:{
+          kind:'spike', reason:'thresholds_exceeded', date:next, currency:'CNY',
+          thresholds:{minimumAbsoluteIncrease:'5.00004',minimumRelativeIncreaseBps:7500},
+          observed:'6.25', expected:'1.24996', delta:'5.00004', mad:'0',
+          baseline:{start:'2026-02-02',end:next,usableDays:8}, evidence:[{date:next,amount:'6.25'}]
+        }}]
       }}]
     });
     assert.deepEqual(await anomaly(latestAnomalyArgs), atCutoff);
@@ -352,6 +361,8 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     assert.equal(lastAvailable.date, '2026-03-01');
     assert.deepEqual(lastAvailable.series.map(({receiptState,assessment}) =>
       [receiptState,assessment.kind,assessment.observed,assessment.baseline.usableDays]), [['comparable','normal','0',8]]);
+    assert.deepEqual(lastAvailable.series.map(({products})=>[products.state,products.present,products.findings]),
+      [['assessed',0,[]]]);
     assert.deepEqual(await collectionState(), cutoffState);
 
     const rawAt = '2026-03-02T23:00:01.000Z';
@@ -375,6 +386,9 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     assert.match(costAnomaly, /data-moonshot-anomaly-currency="CNY"/);
     assert.match(costAnomaly, /data-moonshot-anomaly-receipt="comparable"/);
     assert.match(costAnomaly, /data-moonshot-anomaly-reason="thresholds_exceeded"/);
+    assert.match(costAnomaly, /data-moonshot-product-anomalies="assessed"/);
+    assert.match(costAnomaly, /data-moonshot-anomaly-product="product\/model\/inference\/kimi-k2%2Fstandard"/);
+    assert.match(costAnomaly, /data-moonshot-product-anomaly-source/);
     assert.match(costAnomaly, /<time datetime="2026-03-02">Mar 2, 2026 · <span>Asia\/Shanghai<\/span>/);
     assert.match(costAnomaly, /<time datetime="2026-03-02T23:00:00.000Z">Mar 3, 2026, 7:00\sAM<\/time> ·\s*<span>Asia\/Shanghai<\/span>/);
     assert.match(costAnomaly, /6\.25005/);
@@ -652,6 +666,7 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     assert.deepEqual(anomalyWithdrawn.series.map(({receiptState,observedAt,assessment}) =>
       [receiptState,observedAt,assessment.kind,assessment.observed]), [['withdrawn','2026-03-02T23:02:00.000Z','unavailable',null]]);
     assert.equal(anomalyWithdrawn.series[0].readings.at(-1).date, '2026-03-01');
+    assert.equal(anomalyWithdrawn.series[0].products.state,'unavailable');
     assert.match(await browser(costsAnomalyPath), /data-moonshot-anomaly-receipt="withdrawn"/);
 
     await revision(625005);
@@ -668,6 +683,7 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
       [receiptState,observedAt,assessment.reason,assessment.observed]),
       [['conflicting','2026-03-02T23:03:00.000Z','missing_candidate',null]]);
     assert.equal(conflict.series[0].readings.at(-1).date, '2026-03-01');
+    assert.equal(conflict.series[0].products.state,'unavailable');
     assert.match(await browser(costsAnomalyPath), /data-moonshot-anomaly-receipt="conflicting"/);
     const peerDisagrees = await anomaly({...anomalyArgs,connectionId:peerId});
     assert.deepEqual(peerDisagrees.series.map(({receiptState,assessment}) => [receiptState,assessment.observed]),

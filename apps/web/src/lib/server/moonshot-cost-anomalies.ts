@@ -1,20 +1,34 @@
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
+import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { historyDate, latestHistoryDate } from './history.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { moonshotAnomalyEligible, moonshotAnomalySnapshot } from './moonshot-cost-anomaly-tracking.ts';
+import { loadMoonshotProductEvidenceDays } from './moonshot-product-receipts.ts';
 
 const reportingTimeZone = 'Asia/Shanghai';
 const dayMs = 86_400_000;
 const lookbackDays = 28;
+const maxProductFindings = 5;
+
+export interface MoonshotProductAnomalyReview {
+  state: 'assessed' | 'unavailable' | 'too_many';
+  sourceRef: string;
+  usableDays: number;
+  present: number;
+  comparable: number;
+  anomalous: number;
+  findings: Array<{id:string;label:string;assessment:DailyCostAnomaly}>;
+}
 
 export interface MoonshotCostAnomalySeries {
   receiptState: 'comparable' | 'withdrawn' | 'conflicting' | 'missing';
   observedAt: string | null;
   readings: Array<{date:string;amount:string;observedAt:string}>;
   assessment: DailyCostAnomaly;
+  products: MoonshotProductAnomalyReview;
 }
 
 export interface MoonshotCostAnomalyReport {
@@ -39,6 +53,35 @@ async function assess(db:D1Database,date:string,currency:string,readings:Moonsho
   return evaluateDailyCostAnomaly({date,currency,minimumAbsoluteIncrease,minimumRelativeIncreaseBps,samples:readings});
 }
 
+function assessProducts(account:DailyCostAnomaly,evidence:Awaited<ReturnType<typeof loadMoonshotProductEvidenceDays>>):
+MoonshotProductAnomalyReview {
+  const market = account.currency === 'CNY' ? 'com' : 'ai';
+  const sourceRef = `https://platform.kimi.${market}/docs/admin-api/billing-product-bills`;
+  const empty = {sourceRef,usableDays:0,present:0,comparable:0,anomalous:0,findings:[]};
+  if (evidence.state!=='ready') return {...empty,state:evidence.state};
+  const candidate = evidence.days.find(day=>day.date===account.date);
+  if (!candidate) return {...empty,state:'unavailable',usableDays:evidence.days.length};
+
+  const days = evidence.days.map(({date,products})=>({date,amounts:new Map(products.map(({id,amount})=>[id,amount]))}));
+  const findings:MoonshotProductAnomalyReview['findings'] = [];
+  let comparable = 0;
+  for (const {id,label} of candidate.products) {
+    // The validated nonnegative partition reconciles to the full organization bill.
+    // An omitted product in that proof contributes zero. Unproven dates supply no sample.
+    const samples = days.map(({date,amounts})=>({date,amount:amounts.get(id) ?? '0'}));
+    const assessment = evaluateDailyCostAnomaly({date:account.date,currency:account.currency,...account.thresholds,samples});
+    if (assessment.kind==='unavailable') continue;
+    comparable++;
+    if (assessment.kind!=='normal') findings.push({id,label,assessment});
+  }
+  findings.sort((a,b)=>{
+    const diff = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
+    return diff==='0' ? a.id.localeCompare(b.id) : diff.startsWith('-') ? -1 : 1;
+  });
+  return {state:'assessed',sourceRef,usableDays:days.length-1,present:candidate.products.length,comparable,
+    anomalous:findings.length,findings:findings.slice(0,maxProductFindings)};
+}
+
 export async function loadMoonshotCostAnomalies(db:D1Database,now = new Date(),
   {connectionId,date:requested}: {connectionId?:string;date?:string} = {}):Promise<MoonshotCostAnomalyReport> {
   const date = moonshotCostAnomalyDate(requested,now);
@@ -51,15 +94,20 @@ export async function loadMoonshotCostAnomalies(db:D1Database,now = new Date(),
   const report = {provider:'moonshot',date,reportingTimeZone,connection:evidence.connection} as const;
   if (evidence.state !== 'ready') return {...report,state:evidence.state,sourceRef:null,series:[]};
   const currency = evidence.currencies[0];
-  if (currency !== 'USD' && currency !== 'CNY') return {...report,state:'unavailable',sourceRef:null,series:[]};
+  if (!evidence.connection || (currency !== 'USD' && currency !== 'CNY')) {
+    return {...report,state:'unavailable',sourceRef:null,series:[]};
+  }
 
+  const candidate = evidence.candidate ?? {receiptState:'missing',observedAt:null} as const;
   const readings = evidence.rows.map(({date,amount,observedAt})=>({date,amount,observedAt}));
-  const assessment = await assess(db,date,currency,readings);
+  const [assessment,productEvidence] = await Promise.all([
+    assess(db,date,currency,readings),
+    loadMoonshotProductEvidenceDays(db,evidence.connection.id,evidence.rows,now.toISOString())
+  ]);
   const sourceRef = currency === 'CNY'
     ? 'https://platform.kimi.com/docs/admin-api/billing-daily-bills'
     : 'https://platform.kimi.ai/docs/admin-api/billing-daily-bills';
-  const candidate = evidence.candidate ?? {receiptState:'missing',observedAt:null} as const;
-  return {...report,state:'assessed',sourceRef,series:[{...candidate,readings,assessment}]};
+  return {...report,state:'assessed',sourceRef,series:[{...candidate,readings,assessment,products:assessProducts(assessment,productEvidence)}]};
 }
 
 export async function loadMoonshotCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending,now:Date):

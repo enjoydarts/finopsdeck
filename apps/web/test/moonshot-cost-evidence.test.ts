@@ -131,7 +131,7 @@ test('Moonshot anomaly review scores one verified organization using exact nativ
   assert.equal(result.readings.length,8);
   assert.deepEqual(result.readings[0],{date:'2026-11-25',amount:'92233720368540.75806',observedAt:'2026-11-25T23:00:00.000Z'});
   assert.deepEqual(result.readings.at(-1),{date:anomalyDate,amount:'92233720368547.75807',observedAt:anomalyReady.toISOString()});
-  assert.equal(f.plans.length,2);
+  assert.equal(f.plans.length,3);
   assert.match(f.plans[0]!,/SEARCH m USING (?:COVERING )?INDEX moonshot_bill_observation/);
   f.sql.exec("UPDATE cost_anomaly_thresholds SET minimum_absolute_increase='8' WHERE currency='CNY'");
   assert.equal((await loadMoonshotCostAnomalies(f.db,anomalyReady)).series[0]?.assessment.kind,'normal');
@@ -165,6 +165,57 @@ test('Moonshot review distinguishes missing, contradicted, withdrawn and explici
   assert.equal(mixed.sourceRef,null);
   assert.deepEqual(mixed.series,[]);
   assert.equal((await loadMoonshotCostAnomalies(f.db,now,{connectionId:'unknown'})).state,'no_connection');
+});
+
+test('Moonshot product review finds a new product charge under a stable organization total', async () => {
+  using f = fixture();
+  f.sql.limits.exprDepth = 100;
+  f.connect('one');
+  const native = {currency:'CNY'} as const;
+  const candidate = (concept:string,amount:string) => ({id:'product/'+concept+'/capability/usage',
+    label:concept+' · capability · usage',amount,cash:amount,voucher:'0'});
+  const proof = (date:string, products:ReturnType<typeof candidate>[]) => {
+    const {periodStart,periodEnd,readyAt} = moonshotReportingDay(date);
+    f.sql.prepare(`INSERT OR REPLACE INTO moonshot_daily_product_receipts(connection_id,source_record_key,observed_at,
+      billing_account_key,currency,reported_date,charge_period_start,charge_period_end,reported_cost,proof)
+      VALUES ('one',?, ?,?,'CNY',?,?,?,'20',?)`).run(JSON.stringify([metric,payer,date]),readyAt,payer,date,periodStart,
+      periodEnd,JSON.stringify({cash:'20',voucher:'0',products:products.toSorted((a,b)=>a.id<b.id ? -1 : 1)}));
+  };
+  f.sql.prepare('INSERT INTO cost_anomaly_thresholds VALUES (?,?,?,?)').run('CNY','1',0,'fixture');
+  for (let offset=-7;offset<=0;offset++) {
+    const date=dayFrom(anomalyDate,offset);
+    f.receipt('one',date,'20',native);
+    if (offset < -1) proof(date,[candidate('Inference','20')]);
+  }
+  proof(anomalyDate,[candidate('Inference','12'),candidate('Search','8')]);
+  const review = async () => (await loadMoonshotCostAnomalies(f.db,anomalyReady)).series[0]!;
+  const insufficient=await review();
+  assert.equal(insufficient.assessment.kind,'normal');
+  assert.deepEqual([insufficient.products.state,insufficient.products.usableDays,insufficient.products.present,
+    insufficient.products.comparable,insufficient.products.anomalous,insufficient.products.findings],
+    ['assessed',6,2,0,0,[]]);
+
+  proof(dayFrom(anomalyDate,-1),[candidate('Inference','20')]);
+  const proven=(await review()).products;
+  assert.deepEqual([proven.usableDays,proven.comparable,proven.anomalous],[7,2,1]);
+  const [search]=proven.findings;
+  assert.deepEqual([search?.id,search?.assessment.currency,search?.assessment.kind,search?.assessment.observed,
+    search?.assessment.expected,search?.assessment.delta],
+    ['product/Search/capability/usage','CNY','new_spend','8','0','8']);
+  assert.equal(proven.sourceRef,'https://platform.kimi.com/docs/admin-api/billing-product-bills');
+
+  f.sql.exec("UPDATE moonshot_daily_product_receipts SET proof=NULL WHERE reported_date='2026-12-02'");
+  const withdrawn=await review();
+  assert.equal(withdrawn.assessment.kind,'normal');
+  assert.equal(withdrawn.products.state,'unavailable');
+  assert.equal(withdrawn.products.usableDays,7);
+  assert.deepEqual(withdrawn.products.findings,[]);
+
+  f.receipt('one',anomalyDate,null,native);
+  const missingCandidate=await review();
+  assert.equal(missingCandidate.receiptState,'withdrawn');
+  assert.equal(missingCandidate.products.state,'unavailable');
+  assert.equal(missingCandidate.products.usableDays,7);
 });
 
 test('Kimi uses Shanghai report dates, exact native totals, and indexed account-day and peer lookups',async () => {
