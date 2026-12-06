@@ -273,6 +273,34 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
       billed:money('0'),scheduled:money('10.125'),unresolved:0,monthEndTotal:money('41.125'),
       scenarioRange:{low:money('13.125'),high:money('62.125')}
     });
+    const scopedForecastPath = '/?'+new URLSearchParams({connection:connectionId,section:'billing',currency:'USD'});
+    const scopedForecast = markup => {
+      const section = markup.match(/<section\b[^>]*id="overview-scoped-forecast"[^>]*>[\s\S]*?<\/section>/)?.[0];
+      assert.ok(section,'filtered Overview should show its month-outlook forecast');
+      return section;
+    };
+    const fullPrefix = scopedForecastPath+'&from=2026-03-01&to=2026-03-03';
+    const scopedHtml = scopedForecast(await htmlFor(fullPrefix));
+    assert.match(scopedHtml,/data-overview-forecast-state="ready"/);
+    assert.match(scopedHtml,/data-overview-forecast-currency="USD"/);
+    assert.match(scopedHtml,/data-overview-forecast-observed-days="3"/);
+    assert.match(scopedHtml,/data-overview-forecast-actual="3"/);
+    assert.match(scopedHtml,/data-overview-forecast-remaining="28"/);
+    assert.match(scopedHtml,/data-overview-forecast-estimate="31"/);
+    assert.match(scopedHtml,/data-overview-forecast-combined="41\.125"/);
+    assert.match(scopedHtml,/data-overview-forecast-combined-low="13\.125"/);
+    assert.match(scopedHtml,/data-overview-forecast-combined-high="62\.125"/);
+    assert.doesNotMatch(scopedHtml,/data-overview-forecast-currency="EUR"/);
+    const fullMonth = scopedForecast(await htmlFor(scopedForecastPath+'&from=2026-03-01&to=2026-03-31'));
+    assert.match(fullMonth,/data-overview-forecast-estimate="31"/);
+    const cropped = scopedForecast(await htmlFor(scopedForecastPath+'&from=2026-03-01&to=2026-03-02'));
+    assert.match(cropped,/data-overview-forecast-state="unsupported_period"/);
+    assert.doesNotMatch(cropped,/data-overview-forecast-estimate=/);
+    const crossMonth = scopedForecast(await htmlFor(scopedForecastPath+'&from=2026-03-01&to=2026-04-01'));
+    assert.match(crossMonth,/data-overview-forecast-state="unsupported_period"/);
+    const wrongCurrency = scopedForecast(await htmlFor(scopedForecastPath.replace('currency=USD','currency=EUR')));
+    assert.match(wrongCurrency,/data-overview-forecast-state="missing_currency"/);
+    assert.doesNotMatch(wrongCurrency,/data-overview-forecast-estimate=/);
     const sample = DB.prepare(`SELECT captured_at,observed_days,daily_amount,month_end_amount
       FROM aimlapi_month_end_forecasts WHERE connection_id=? AND forecast_date='2026-03-04'`).bind(connectionId);
     const issued = await until(sample,()=>true);
@@ -320,6 +348,9 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
     assert.deepEqual(unresolved.forecast,money('69.75'));
     assert.equal(unresolved.fixedCosts?.unresolved,1);
     assert.equal(unresolved.fixedCosts?.monthEndTotal,null);
+    const unresolvedScoped = scopedForecast(await htmlFor(scopedForecastPath));
+    assert.match(unresolvedScoped,/data-overview-forecast-estimate="69\.75"/);
+    assert.doesNotMatch(unresolvedScoped,/data-overview-forecast-combined=/);
     const archived = await postMember(unknownTax.headers.get('location')+'?/archive',{revision:'1'});
     assert.equal(archived.status,200);
 
@@ -334,6 +365,8 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
     });
     const costs = await htmlFor('/costs?aimlapiForecastConnection='+connectionId);
     assert.match(costs,/data-aimlapi-forecast-missing-dates/);
+    const disputedScoped = scopedForecast(await htmlFor(scopedForecastPath));
+    assert.doesNotMatch(disputedScoped,/data-overview-forecast-estimate=/);
     assert.equal(await countReads(),2*4+2*5+2*4);
   });
 });

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
-import { loadCurrentForecasts } from '../src/lib/server/forecasts.ts';
+import { loadCurrentForecasts, loadScopedUsageForecast } from '../src/lib/server/forecasts.ts';
 import { captureCloudflareForecast } from '../src/lib/server/cloudflare-forecast-samples.ts';
 import { loadCloudflareCostForecast } from '../src/lib/server/cloudflare-cost-forecast.ts';
 import { openAIForecastScopeKey } from '../src/lib/server/openai-forecast-samples.ts';
@@ -607,4 +607,80 @@ test('forecast callers may select the same saved connection with uppercase UUID 
   const report = await load(db,now,id.toUpperCase());
   assert.equal(report.openaiCoverage.connection?.id,id);
   assert.deepEqual(report.rows.map(({forecast})=>forecast?.amount),['29']);
+});
+
+
+function canonicalCostKey(metric: string, day: number, currency = 'USD') {
+  const midnight = (date: number) => `2024-02-${String(date).padStart(2,'0')}T00:00:00.000Z`;
+  return JSON.stringify([metric,'account',currency,midnight(day),midnight(day+1)]);
+}
+
+test('scoped Anthropic uses a single bounded connection and preserves exact observed precision',async()=>{
+  using db=database();
+  const metric='anthropic.daily_cost';
+  for (const [day,amount] of [[1,'0'],[2,'0.00000000000000000001'],[3,'0']] as const) {
+    snapshot(db,'a',metric,day,amount,undefined,undefined,undefined,{key:canonicalCostKey(metric,day)});
+    snapshot(db,'b',metric,day,'900',undefined,undefined,undefined,{key:canonicalCostKey(metric,day)});
+  }
+  const readParams: (readonly unknown[])[]=[];
+  const read=forecastDb(db,undefined,params=>readParams.push(params));
+  const {reportingPeriod,rows:[row]}=await loadScopedUsageForecast(read,{
+    providerId:'anthropic',connectionId:'a',now:new Date('2024-02-05T17:00:00.000Z')
+  });
+  assert.deepEqual(reportingPeriod,{timeZone:'UTC',periodStart:'2024-02-01',periodEnd:'2024-03-01'});
+  assert.equal(readParams.length,2);
+  assert.ok(readParams.every(params=>params.includes('a')));
+  assert.equal(row?.connectionId,'a');
+  assert.equal(row.modelObservedThrough,'2024-02-04');
+  assert.equal(row.observedDays,3);
+  assert.deepEqual(row.observedSubtotal,{amount:'0.00000000000000000001',currency:'USD'});
+  assert.deepEqual(row.estimatedRemainder,{amount:'0.00000000000000000009',currency:'USD'});
+  assert.deepEqual(row.forecast,{amount:'0.0000000000000000001',currency:'USD'});
+  assert.deepEqual(row.scenarioRange,{low:{amount:'0.00000000000000000001',currency:'USD'},
+    high:{amount:'0.00000000000000000027',currency:'USD'}});
+});
+
+test('scoped Anthropic keeps the latest incompatible revision in its expected training window',async()=>{
+  using db=database();
+  const metric='anthropic.daily_cost';
+  for (const day of [1,2,3,4]) {
+    snapshot(db,'a',metric,day,'2',undefined,undefined,undefined,{key:canonicalCostKey(metric,day)});
+  }
+  snapshot(db,'a',metric,4,'15',5,'partial','14');
+  const {rows:[row]}=await loadScopedUsageForecast(forecastDb(db),{
+    providerId:'anthropic',connectionId:'a',now:new Date('2024-02-05T17:00:00.000Z')
+  });
+  assert.equal(row?.observedThrough,'2024-02-04');
+  assert.equal(row.modelObservedThrough,'2024-02-05');
+  assert.equal(row.reason,'incomplete_history');
+  assert.equal(row.estimatedRemainder,null);
+});
+
+test('scoped OpenAI distinguishes a mature zero, a recent replacement, and a signed adjustment',async()=>{
+  using db=database();
+  openaiConnection(db);
+  const metric='openai.daily_cost';
+  for (const day of [1,2,3]) openaiDay(db,day,'0',{key:canonicalCostKey(metric,day)});
+  const read=(now:string)=>loadScopedUsageForecast(forecastDb(db),{
+    providerId:'openai',connectionId:'openai-one',now:new Date(now)
+  });
+  assert.equal((await read('2024-02-04T23:59:59.999Z')).rows[0]?.reason,'insufficient_days');
+  const mature=await read('2024-02-05T00:00:00.000Z');
+  const [zero]=mature.rows;
+  assert.deepEqual(zero?.observedSubtotal,{amount:'0',currency:'USD'});
+  assert.deepEqual(zero?.estimatedRemainder,{amount:'0',currency:'USD'});
+  assert.deepEqual(zero?.forecast,{amount:'0',currency:'USD'});
+  db.prepare('DELETE FROM cost_records WHERE source_record_key=?').run(canonicalCostKey(metric,2));
+  openaiDay(db,2,'-0.005',{key:canonicalCostKey(metric,2),receiptDay:5,hour:'01'});
+  const [adjusted]=(await read('2024-02-05T01:00:00.000Z')).rows;
+  assert.equal(adjusted?.reason,'adjustments_present');
+  assert.deepEqual(adjusted?.observedSubtotal,{amount:'-0.005',currency:'USD'});
+  assert.equal(adjusted?.forecast,null);
+  assert.equal(adjusted?.scenarioRange,null);
+  assert.equal(adjusted?.estimatedRemainder,null);
+  openaiDay(db,3,'10',{receiptDay:5,hour:'02',completeness:'partial'});
+  const [replaced]=(await read('2024-02-05T02:00:00.000Z')).rows;
+  assert.equal(replaced?.modelObservedThrough,'2024-02-04');
+  assert.equal(replaced?.observedDays,2);
+  assert.equal(replaced?.forecast,null);
 });

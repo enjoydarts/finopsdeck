@@ -1,7 +1,7 @@
-import { forecastCost, type Forecast } from '../../../../../packages/pricing/src/index.ts';
+import { forecastCost, type Forecast, type ForecastInput } from '../../../../../packages/pricing/src/index.ts';
 import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadDailyCostEvidence, type DailyCostReading } from './daily-cost-evidence.ts';
-import { loadAimlapiCostForecast, type AimlapiForecastCoverage } from './aimlapi-cost-forecast.ts';
+import { loadAimlapiCostForecast, loadScopedAimlapiCostForecast, type AimlapiForecastCoverage } from './aimlapi-cost-forecast.ts';
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadCloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
@@ -12,6 +12,10 @@ import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecas
   type UtcForecastSource, type UtcMonthEndBacktest } from './utc-forecast-samples.ts';
 import { openAIForecastScopeKey } from './openai-forecast-samples.ts';
 import { anthropicForecastScopeKey } from './anthropic-forecast-samples.ts';
+import { withScopedUsageBreakdown, type ScopedUsageProjection } from './scoped-usage-projection.ts';
+
+export type { ScopedUsageProjection } from './scoped-usage-projection.ts';
+export type ScopedUsageForecastProvider = 'aimlapi' | 'anthropic' | 'openai';
 
 interface Series {
   connectionId: string;
@@ -63,9 +67,10 @@ function matureForecastDays(rows:DailyCostReading[],maturity:number) {
 }
 
 async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDailyReportedCostSources,
-  now: Date, periodStart: string, periodEnd: string, connectionId?: string|null): Promise<{
+  now: Date, periodStart: string, periodEnd: string, connectionId?: string|null, scoped = false): Promise<{
   coverage: UtcReportedForecastCoverage;
   rows: Projection[];
+  scopedRows?: ScopedUsageProjection[];
 }> {
   if (connectionId === null) {
     return {coverage:{state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},rows:[]};
@@ -107,11 +112,12 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
   if (expectedThrough === null) return empty('waiting_for_period');
   // The SDK saves canonical decimal text. Refuse damaged values and leave
   // room for the arithmetic on up to 31 days to increase the precision.
-  const eligible = matureForecastDays(evidence.rows,maturity);
+  const eligible = matureForecastDays(scoped ? evidence.rows.filter(row=>row.forecastEligible) : evidence.rows,maturity);
   const byCurrency = Map.groupBy(eligible,row=>row.currency);
   const unavailableCurrencies = evidence.currencies.filter(currency=>!byCurrency.has(currency));
   if (!eligible.length) return empty('unavailable',unavailableCurrencies);
 
+  const scopedRows: ScopedUsageProjection[] = [];
   const rows = [...byCurrency].sort(([left],[right])=>left.localeCompare(right))
     .map(([currency,group]): Projection => {
       const last = group.at(-1)!;
@@ -120,22 +126,26 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
       // Model the whole mature interval, even after an empty or incompatible replacement.
       const projected = forecastCost({periodStart,periodEnd,observedThrough:expectedThrough,days,fixed:{amount:'0',currency}});
       const backtest=scoreUtcDailyForecasts(samples.daily,source,payer,currency,group.filter(row=>row.forecastEligible));
-      return {...projected,backtest,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
+      const row: Projection = {...projected,backtest,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
         providerId,metricId,currency,sourceRef,resourceId:'account',coverage:'account',
         method:'utc_daily_reported_cost_run_rate',observedThrough:isoDate(last.chargeEnd),lastObservedAt};
+      if (scoped) scopedRows.push(withScopedUsageBreakdown(row,expectedThrough,group));
+      return row;
     });
-  return {coverage:{...coverage,unavailableCurrencies},rows};
+  return {coverage:{...coverage,unavailableCurrencies},rows,scopedRows};
 }
 
-async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,today:string,connectionId?:string|null) {
+async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,today:string,connectionId?:string|null, scoped = false) {
   const coverage:UtcReportedForecastCoverage={state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]};
-  const unavailable=(state:UtcReportedForecastCoverage['state'])=>({coverage:{...coverage,state},backtest:null});
-  if (connectionId===null) return unavailable('no_connection');
-  const read=(start:string,end:string,id?:string)=>loadDailyCostEvidence(db,{
-    provider:'anthropic',start,end,connectionId:id,observedThrough:now.toISOString(),
-    limitReportedAmount:true,includeReportedForecastIdentity:true
+  const unavailable=(state:UtcReportedForecastCoverage['state'])=>({
+    coverage:{...coverage,state},backtest:null,days:[] as DailyCostReading[],latestChargeEnd:undefined
   });
-  const evidence=await read(periodStart,today,connectionId);
+  if (connectionId===null) return unavailable('no_connection');
+  const read=(start:string,end:string,id?:string,includeLatestChargeEnd?:true)=>loadDailyCostEvidence(db,{
+    provider:'anthropic',start,end,connectionId:id,observedThrough:now.toISOString(),
+    limitReportedAmount:true,includeReportedForecastIdentity:true,includeLatestChargeEnd
+  });
+  const evidence=await read(periodStart,today,connectionId,scoped ? true : undefined);
   coverage.connection=evidence.connection;
   if (evidence.state!=='ready') return unavailable(evidence.state);
   coverage.expectedThrough=today>periodStart ? today : null;
@@ -143,9 +153,10 @@ async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,t
   if (evidence.currencies.length && !rows.length) coverage.unavailableCurrencies=evidence.currencies;
   coverage.state=today===periodStart ? 'waiting_for_period' : rows.length ? 'ready' : 'unavailable';
   const identity=evidence.reportedForecastIdentity;
-  if (!identity) return {coverage,backtest:null};
+  const modelEvidence = {days:rows,latestChargeEnd:evidence.latestChargeEnd};
+  if (!identity) return {...modelEvidence,coverage,backtest:null};
   const saved=await loadUtcForecastSamples(db,evidence.connection.id,now);
-  if (!saved.daily.length && !saved.previous.length) return {coverage,backtest:null};
+  if (!saved.daily.length && !saved.previous.length) return {...modelEvidence,coverage,backtest:null};
   const source='anthropic_organization_analytics';
   const scope=await anthropicForecastScopeKey(evidence.connection.id,identity.generation);
   const checkpoint=saved.previous.find(sample=>sample.source===source && sample.currency==='USD' && sample.billingAccountKey===scope);
@@ -162,7 +173,60 @@ async function loadAnthropicAccuracy(db:D1Database,now:Date,periodStart:string,t
       if (score) coverage.lastMonthBacktests=[score];
     }
   }
-  return {coverage,backtest:scoreUtcDailyForecasts(saved.daily,source,scope,'USD',rows)};
+  return {...modelEvidence,coverage,backtest:scoreUtcDailyForecasts(saved.daily,source,scope,'USD',rows)};
+}
+
+function variableRunRate(today: string, input: ForecastInput) {
+  const calculated = forecastCost(input);
+  // Tolerate one day of upstream reporting lag.
+  return Date.parse(today) - Date.parse(input.observedThrough) > day
+    ? { ...calculated, forecast: null, quality: 'unavailable' as const, reason: 'stale_history' as const,
+        scenarioRange: null, backtest: null }
+    : calculated;
+}
+
+async function loadScopedAnthropicForecast(db: D1Database, now: Date, periodStart: string, periodEnd: string, connectionId: string) {
+  const today = isoDate(now);
+  const {coverage,backtest,days,latestChargeEnd} = await loadAnthropicAccuracy(db,now,periodStart,today,connectionId,true);
+  const last = days.at(-1);
+  if (!coverage.connection || !last || !latestChargeEnd) return {coverage,rows:[]};
+  const {providerId,metricId,currency,sourceRef} = utcDailyVariableCostSources[0];
+  const modelObservedThrough = isoDate(latestChargeEnd);
+  const calculated = variableRunRate(today,{
+    periodStart,periodEnd,observedThrough:modelObservedThrough,
+    days:days.map(({date,amount})=>({date,variable:{amount,currency}})),fixed:{amount:'0',currency}
+  });
+  const row: Projection = {...calculated,backtest,providerId,metricId,currency,sourceRef,
+    connectionId:coverage.connection.id,connectionLabel:coverage.connection.label,
+    resourceId:'account',coverage:'account',method:'utc_daily_usage_run_rate',
+    observedThrough:isoDate(last.chargeEnd),
+    lastObservedAt:days.reduce((latest,row)=>row.observedAt>latest ? row.observedAt : latest,last.observedAt)};
+  return {coverage,rows:[withScopedUsageBreakdown(row,modelObservedThrough,days)]};
+}
+
+export async function loadScopedUsageForecast(db: D1Database, {providerId,connectionId,now = new Date()}: {
+  providerId: ScopedUsageForecastProvider;
+  connectionId: string;
+  now?: Date;
+}): Promise<{
+  reportingPeriod: {timeZone:'UTC';periodStart:string;periodEnd:string};
+  coverage: UtcReportedForecastCoverage;
+  rows: ScopedUsageProjection[];
+}> {
+  const periodStart = isoDate(now).slice(0,7)+'-01';
+  const periodEnd = isoDate(new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)));
+  const reportingPeriod = {timeZone:'UTC' as const,periodStart,periodEnd};
+  if (!connectionId) {
+    return {reportingPeriod,coverage:{state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},rows:[]};
+  }
+  if (providerId==='aimlapi') {
+    return {reportingPeriod,...await loadScopedAimlapiCostForecast(db,now,periodStart,periodEnd,connectionId)};
+  }
+  if (providerId==='anthropic') {
+    return {reportingPeriod,...await loadScopedAnthropicForecast(db,now,periodStart,periodEnd,connectionId)};
+  }
+  const {coverage,scopedRows} = await loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId,true);
+  return {reportingPeriod,coverage,rows:scopedRows ?? []};
 }
 
 export interface ForecastOptions {
@@ -265,12 +329,7 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
     const lastObservedAt = group.reduce((latest,row) => row.observedAt > latest ? row.observedAt : latest, last.observedAt);
     const days = group.flatMap(({periodStart, amount}) => amount === null ? []
       : [{ date: isoDate(periodStart), variable: { amount, currency } }]);
-    // Tolerate a day of upstream reporting lag and expose the last included UTC day.
-    const calculated = forecastCost({ periodStart, periodEnd, observedThrough, days, fixed: { amount: '0', currency } });
-    const projection = Date.parse(today) - Date.parse(observedThrough) > day
-      ? { ...calculated, forecast: null, quality: 'unavailable' as const, reason: 'stale_history' as const,
-          scenarioRange: null, backtest: null }
-      : calculated;
+    const projection = variableRunRate(today,{ periodStart, periodEnd, observedThrough, days, fixed: { amount:'0', currency } });
     report.rows.push({
       connectionId, connectionLabel, providerId, resourceId: 'account', metricId, currency, sourceRef, coverage: 'account',
       observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection,

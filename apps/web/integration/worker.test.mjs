@@ -3556,6 +3556,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const emptyLayoutHtml = await (await request('/')).text();
     assert.deepEqual(widgetIds(emptyLayoutHtml),[]);
     assert.match(emptyLayoutHtml,/id="dashboard-layout-editor"/);
+    const hiddenScopedForecast = await (await request('/?'+new URLSearchParams({connection:costConnection,currency:'USD'}))).text();
+    assert.doesNotMatch(hiddenScopedForecast,/id="overview-scoped-forecast"/);
     assert.equal((await request(overviewAction,{data:widgetsForm(2,[],[],'reset')})).status,303);
     assert.deepEqual(widgetIds(await (await request('/')).text()),overviewDefaults);
 

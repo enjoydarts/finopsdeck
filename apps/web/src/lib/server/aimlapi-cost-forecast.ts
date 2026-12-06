@@ -5,6 +5,7 @@ import { aimlapiWalletBalanceSource, aimlapiWalletDebitSource, aimlapiWalletMetr
 import { calculateForecastAmounts, forecastCheckpointDays, scoreForecastDays, scoreForecastMonth, shiftForecastDate, storedAmount,
   type ForecastSample, type MonthEndForecastBacktest } from './forecast-sample-model.ts';
 import type { Projection, ReportedForecastCoverage } from './forecasts.ts';
+import { withScopedUsageBreakdown } from './scoped-usage-projection.ts';
 
 export interface AimlapiForecastCoverage extends ReportedForecastCoverage {
   missingDates:string[];
@@ -122,8 +123,8 @@ async function savedSamples(db:D1Database,id:string,generation:number,payer:stri
   return {daily:valid.filter(s=>s.date>=start),previous:valid.find(s=>s.date===checkpoint)};
 }
 
-export async function loadAimlapiCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,selectedConnectionId?:string|null):
-  Promise<{coverage:AimlapiForecastCoverage;rows:Projection[]}> {
+async function readAimlapiCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,selectedConnectionId?:string|null):
+  Promise<{coverage:AimlapiForecastCoverage;rows:Projection[];days?:{amount:string}[]}> {
   const coverage:AimlapiForecastCoverage={state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],missingDates:[]};
   if (selectedConnectionId===null) return {coverage,rows:[]};
   const asOf=now.toISOString(),end=asOf.slice(0,10);
@@ -156,7 +157,19 @@ export async function loadAimlapiCostForecast(db:D1Database,now:Date,periodStart
     metricId:aimlapiWalletCharge,sourceRef:aimlapiWalletTransactionsSourceRef,method:'utc_daily_reported_cost_run_rate',
     lastObservedAt:days.reduce((max,d)=>d.observedAt>max?d.observedAt:max,''),observedThrough:shiftForecastDate(last.date,1),
     backtest:scoreForecastDays(samples?.daily??[],'aimlapi',payer,currency,days)};
-  return {coverage:{...coverage,state:'ready'},rows:[row]};
+  return {coverage:{...coverage,state:'ready'},rows:[row],days};
+}
+
+export async function loadAimlapiCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,selectedConnectionId?:string|null) {
+  const {coverage,rows}=await readAimlapiCostForecast(db,now,periodStart,periodEnd,selectedConnectionId);
+  return {coverage,rows};
+}
+
+export async function loadScopedAimlapiCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,connectionId:string) {
+  const {coverage,rows,days}=await readAimlapiCostForecast(db,now,periodStart,periodEnd,connectionId);
+  const modelObservedThrough = coverage.expectedThrough;
+  return {coverage,rows:days && modelObservedThrough
+    ? rows.map(row=>withScopedUsageBreakdown(row,modelObservedThrough,days)) : []};
 }
 
 export async function captureAimlapiForecast(db:D1Database,job:{connectionId:string;generation:number;observedAt:string;historyDate?:string},clock?:()=>string) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
+import { loadScopedUsageForecast } from '../src/lib/server/forecasts.ts';
 import { captureAimlapiForecast, loadAimlapiCostForecast } from '../src/lib/server/aimlapi-cost-forecast.ts';
 
 const payer='a'.repeat(64), other='b'.repeat(64);
@@ -199,4 +200,20 @@ test('AI/ML API scores only last month’s issued seven-day checkpoint against a
   assert.equal((await f.read(now)).coverage.lastMonthBacktests,undefined);
   f.wallet(now,'one',payer,1);
   assert.equal((await f.read(now)).coverage.lastMonthBacktests,undefined);
+});
+
+
+test('scoped AI/ML API uses the accepted wallet debits for both parts of the forecast',async()=>{
+  using f=fixture();
+  const at='2024-02-04T00:01:00.000Z';
+  f.wallet(at); f.wallet(at,'peer',other);
+  f.day('2024-02-01','0'); f.day('2024-02-02','0.00000000000000003'); f.day('2024-02-03','0',at);
+  f.day('2024-02-03','100',at,'peer',other);
+  const {rows:[row]}=await loadScopedUsageForecast(f.db,{providerId:'aimlapi',connectionId:'one',now:new Date(at)});
+  assert.equal(row?.connectionId,'one');
+  assert.equal(row.modelObservedThrough,'2024-02-04');
+  assert.deepEqual(row.observedSubtotal,money('0.00000000000000003'));
+  assert.deepEqual(row.estimatedRemainder,money('0.00000000000000026'));
+  assert.deepEqual(row.forecast,money('0.00000000000000029'));
+  assert.equal(f.reads.length,2);
 });

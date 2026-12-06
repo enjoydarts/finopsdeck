@@ -17,6 +17,7 @@
   import DashboardBudget from './DashboardBudget.svelte';
   import DashboardMonth from './DashboardMonth.svelte';
   import DashboardResources from './DashboardResources.svelte';
+  import OverviewScopedForecast from './OverviewScopedForecast.svelte';
   import OverviewScopedSpend from './OverviewScopedSpend.svelte';
   import type { PageProps } from './$types';
 
@@ -80,9 +81,13 @@
   defaultDates={data.projectCosts ? {from:data.projectCosts.from,to:data.projectCosts.to} : undefined} />
 
 {#if data.filters.active}
-  {#if data.scopedSpend}
-    <OverviewScopedSpend report={data.scopedSpend} {locale} />
-  {/if}
+  {#each visibleWidgets as widget (widget.id)}
+    {#if widget.id === 'financialSummary' && data.scopedSpend}
+      <OverviewScopedSpend report={data.scopedSpend} {locale} />
+    {:else if widget.id === 'monthOutlook' && data.scopedForecast}
+      <OverviewScopedForecast report={data.scopedForecast} {locale} />
+    {/if}
+  {/each}
   {#if data.projectCosts}
     <DashboardProjectCosts report={data.projectCosts} {locale} {timeZone} />
   {:else if data.scopedMeasurements}

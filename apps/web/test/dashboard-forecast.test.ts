@@ -3,7 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
-import { accountKey, anthropicAnalyticsCostRef, moonshotDailyCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, aimlapiWalletCharge, anthropicAnalyticsCostRef, moonshotDailyCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { linkContractCharge, listEligibleCharges, saveContract } from '../src/lib/server/contracts.ts';
 import * as forecasts from '../src/lib/server/fixed-cost-forecast.ts';
 
@@ -203,6 +204,116 @@ test('counts a matched charge once and leaves changed fees out of account projec
     }
   ]);
   assert.deepEqual(fixed.totals, [{ currency: 'USD', billed: money('10.25'), scheduled: money('10.25'), unresolved: 1 }]);
+});
+
+const scopedPeriod = { timeZone: 'UTC', periodStart: '2028-02-01', periodEnd: '2028-03-01' };
+const scopedUsage = {
+  connectionId: 'selected', providerId: 'anthropic', currency: 'USD', metricId: 'anthropic.daily_cost',
+  sourceRef: anthropicAnalyticsCostRef, method: 'utc_daily_usage_run_rate',
+  forecast: money('58'), scenarioRange: { low: money('29'), high: money('87') }
+} as const;
+
+function populateArchivedLinks(sqlite: DatabaseSync, connectionId: string, currency: string) {
+  sqlite.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1001)
+    INSERT INTO fixed_contracts (id,name,billing_mode,connection_id,currency,cadence,starts_on,first_renewal_on,amount,tax_treatment,archived_at)
+    SELECT 'extra-'||n,'Extra','connection',?,?, 'monthly','2028-02-01','2028-02-01','10','exempt','2028-02-04' FROM seq`)
+    .run(connectionId, currency);
+  sqlite.prepare(`INSERT INTO contract_charge_links (id,contract_id,renewal_on,connection_id,source_record_key,provider_id,
+    charge_key,snapshot,observed_at,linked_at)
+    SELECT id,id,'2028-02-01',connection_id,id,'anthropic',id,
+      json_object('currency',currency,'amount',amount,'sourceType','provider_api','metricId','anthropic.invoice'),
+      '2028-02-02T12:00:00.000Z','2028-02-02T12:00:00.000Z' FROM fixed_contracts WHERE id LIKE 'extra-%'`).run();
+}
+
+test('scoped composition matches fixed fees once using the connection, original currency and modeled UTC month', async () => {
+  using f = fixture();
+  f.connect('selected');
+  await f.linkCharge('selected');
+  populateArchivedLinks(f.sqlite, 'selected', 'EUR');
+  f.connect('other');
+  await f.linkCharge('other');
+  for (const [firstRenewalOn, amount] of [['2028-02-29','3'],['2028-03-01','999']] as const) {
+    const result = await saveContract(f.db, {
+      ...monthlyTerms, firstRenewalOn, amount, billingMode: 'connection', connectionId: 'selected'
+    });
+    assert.equal(result.status, 'saved');
+  }
+  assert.equal((await forecasts.loadFixedCostForecast(f.db, now)).truncated, true);
+  assert.deepEqual(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod), {
+    billed: money('10.25'), scheduled: money('3'), unresolved: 0, monthEndTotal: money('71.25'),
+    scenarioRange: { low: money('42.25'), high: money('100.25') }
+  });
+  f.sqlite.exec(`UPDATE fixed_contracts SET archived_at = '2028-02-04'
+    WHERE id = (SELECT contract_id FROM contract_charge_links WHERE connection_id = 'selected' AND source_record_key = 'invoice')`);
+  assert.deepEqual((await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod))?.billed, money('10.25'));
+});
+
+test('scoped composition withholds a complete estimate when matched evidence changes', async () => {
+  using f = fixture();
+  f.connect('selected');
+  await f.linkCharge('selected');
+  f.sqlite.exec("UPDATE cost_records SET billed_cost = '11' WHERE connection_id = 'selected' AND source_record_key = 'invoice'");
+  assert.deepEqual(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod), {
+    billed: money('0'), scheduled: money('0'), unresolved: 1, monthEndTotal: null, scenarioRange: null
+  });
+});
+
+test('scoped composition uses the active contract currency when reviewing inconsistent link scope', async () => {
+  using f = fixture();
+  f.connect('selected');
+  await f.linkCharge('selected');
+  f.sqlite.exec("UPDATE fixed_contracts SET currency = 'EUR' WHERE connection_id = 'selected'");
+  assert.equal(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod), null);
+
+  // A selected USD contract with a mismatched link still requires reconciliation.
+  f.sqlite.exec(`UPDATE fixed_contracts SET currency = 'USD' WHERE connection_id = 'selected';
+    UPDATE contract_charge_links SET snapshot = json_set(snapshot,'$.currency','EUR') WHERE connection_id = 'selected'`);
+  assert.deepEqual(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod), {
+    billed: money('0'), scheduled: money('0'), unresolved: 1, monthEndTotal: null, scenarioRange: null
+  });
+});
+
+test('scoped AI/ML composition adds fees only to the wallet model-debit forecast', async () => {
+  using f = fixture();
+  f.connect('selected', 'aimlapi');
+  const result = await saveContract(f.db, { ...monthlyTerms, billingMode: 'connection', connectionId: 'selected' });
+  assert.equal(result.status, 'saved');
+  const walletUsage = {
+    ...scopedUsage, providerId: 'aimlapi', metricId: aimlapiWalletCharge,
+    method: 'utc_daily_reported_cost_run_rate', sourceRef: aimlapiWalletTransactionsSourceRef
+  } as const;
+  assert.deepEqual(await forecasts.loadScopedForecastFixedCosts(f.db, walletUsage, scopedPeriod), {
+    billed: money('0'), scheduled: money('10.25'), unresolved: 0, monthEndTotal: money('68.25'),
+    scenarioRange: { low: money('39.25'), high: money('97.25') }
+  });
+  assert.equal(await forecasts.loadScopedForecastFixedCosts(f.db, {
+    ...walletUsage, sourceRef: 'https://example.test/combined-costs'
+  }, scopedPeriod), null);
+});
+
+test('scoped composition withholds a complete estimate when the selected evidence exceeds the limit', async () => {
+  using f = fixture();
+  f.connect('selected');
+  populateArchivedLinks(f.sqlite, 'selected', 'USD');
+  assert.deepEqual(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, scopedPeriod), {
+    billed: null, scheduled: null, unresolved: null, monthEndTotal: null, scenarioRange: null
+  });
+});
+
+test('scoped composition keeps potentially overlapping reported cost and non-UTC or partial months separate', async () => {
+  using f = fixture();
+  f.connect('selected');
+  await f.linkCharge('selected');
+  assert.equal(await forecasts.loadScopedForecastFixedCosts(f.db, {
+    ...scopedUsage, providerId: 'openai', metricId: 'openai.daily_cost',
+    method: 'utc_daily_reported_cost_run_rate', sourceRef: openaiOrganizationCostRef
+  }, scopedPeriod), null);
+  assert.equal(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, {
+    ...scopedPeriod, timeZone: 'Asia/Tokyo'
+  }), null);
+  assert.equal(await forecasts.loadScopedForecastFixedCosts(f.db, scopedUsage, {
+    ...scopedPeriod, periodEnd: '2028-02-29'
+  }), null);
 });
 
 test('keeps matched contracts separate from OCI and OpenAI reported-spend forecasts in both reports', async () => {

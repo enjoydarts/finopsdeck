@@ -65,9 +65,16 @@ export async function listContracts(db: D1Database, offset = 0) {
     .bind(activeLimit+1,offset).all<FixedContract>()).results;
 }
 
-export async function listActiveContracts(db: D1Database) {
-  return (await db.prepare(`SELECT ${selectContract} FROM fixed_contracts WHERE archived_at IS NULL ORDER BY name, id LIMIT ?`)
-    .bind(activeLimit).all<FixedContract>()).results;
+export interface ContractBillingScope {
+  connectionId: string;
+  currency: string;
+}
+
+export async function listActiveContracts(db: D1Database, scope?: ContractBillingScope) {
+  return (await db.prepare(`SELECT ${selectContract} FROM fixed_contracts WHERE archived_at IS NULL
+    ${scope ? 'AND connection_id = ? AND currency = ?' : ''}
+    ORDER BY name, id LIMIT ?`)
+    .bind(...(scope ? [scope.connectionId,scope.currency] : []),activeLimit).all<FixedContract>()).results;
 }
 
 function validFee(value: unknown, maxLength=128): value is string {
@@ -370,8 +377,15 @@ export async function listContractLinks(db: D1Database, id: string) {
 }
 
 /** Half-open renewal date window. A 1001st row signals the report cannot safely total the period. */
-export async function loadPeriodContractLinks(db: D1Database, fromDate: string, toDate: string) {
+export async function loadPeriodContractLinks(db: D1Database, fromDate: string, toDate: string, scope?: ContractBillingScope) {
   if (!isContractDate(fromDate) || !isContractDate(toDate) || fromDate >= toDate) throw new RangeError('invalid_contract_interval');
+  // Keep conflicting links for selected active contracts so reconciliation can flag them for review.
+  const scopePredicate = scope ? `AND (
+    (c.archived_at IS NULL AND c.connection_id = ? AND c.currency = ?)
+    OR (c.archived_at IS NOT NULL AND l.connection_id = ? AND json_extract(l.snapshot,'$.currency') = ?)
+  )` : '';
+  const scopeParams = scope ? [scope.connectionId,scope.currency,scope.connectionId,scope.currency] : [];
   return (await db.prepare(`${selectLinks} WHERE l.renewal_on >= ? AND l.renewal_on < ? AND l.unlinked_at IS NULL
-    ORDER BY l.renewal_on, l.contract_id LIMIT 1001`).bind(fromDate,toDate).all<ContractLink>()).results;
+    ${scopePredicate}
+    ORDER BY l.renewal_on, l.contract_id LIMIT 1001`).bind(fromDate,toDate,...scopeParams).all<ContractLink>()).results;
 }

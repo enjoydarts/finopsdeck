@@ -69,6 +69,7 @@ export type DailyCostEvidenceReport = {
   currencies: string[];
   currentCurrencies?: string[];
   previousCurrencies?: string[];
+  latestChargeEnd?: string;
   reportedForecastIdentity?: { generation:number; billingAccountKey:string|null };
 } & (
   {state: 'ready'; connection: Connection} |
@@ -157,7 +158,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
   canonicalObservedAt?: true; limitReportedAmount?: true; limitInput?: true;
   exclude?: {start: string; end: string}; currentStart?: string; includeProjects?: boolean; connectionId?: string; projectId?: string;
-  includeReportedForecastIdentity?: true;
+  includeReportedForecastIdentity?: true; includeLatestChargeEnd?: true;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId,includeReportedForecastIdentity} = options;
   const oci = provider === 'oci';
@@ -225,7 +226,9 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   }]);
   if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
   const currencies = [...new Set(results.flatMap(row => row.currency ? [row.currency] : []))].sort();
-  return {state:'ready',connection,rows,currencies,...evidenceWindowCurrencies(options.currentStart,results),...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
+  // A rejected winning revision still establishes the latest published interval.
+  const latestChargeEnd = options.includeLatestChargeEnd ? results.at(-1)?.chargeEnd : null;
+  return {state:'ready',connection,rows,currencies,...(latestChargeEnd && {latestChargeEnd}),...evidenceWindowCurrencies(options.currentStart,results),...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
     {reportedForecastIdentity:{generation:account.forecastGeneration,billingAccountKey:payers?.values().next().value ?? null}})};
 }
 

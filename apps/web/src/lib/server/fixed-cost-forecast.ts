@@ -1,9 +1,10 @@
-import { contractAmounts, contractRenewals } from '../../../../../packages/pricing/src/contract-schedule.ts';
+import { contractAmounts, contractRenewals, isContractDate } from '../../../../../packages/pricing/src/contract-schedule.ts';
 import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
-import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
+import { listActiveContracts, loadPeriodContractLinks, type ContractBillingScope, type ContractLink, type FixedContract } from './contracts.ts';
 import { loadCurrentForecasts, type ForecastOptions, type UtcReportedForecastCoverage } from './forecasts.ts';
 import type { CloudflareForecastCoverage } from './cloudflare-cost-forecast.ts';
 
@@ -47,6 +48,7 @@ interface VariableForecast {
 }
 
 type CurrentForecastRow = Awaited<ReturnType<typeof loadCurrentForecasts>>['rows'][number];
+type FixedCostForecastSource = Pick<CurrentForecastRow, 'method' | 'providerId' | 'currency' | 'metricId' | 'sourceRef'>;
 type DashboardForecastRow = Pick<CurrentForecastRow, 'connectionId' | 'connectionLabel' | 'providerId' | 'currency'
   | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason' | 'method' | 'sourceRef' | 'reportingPeriod'> & {
   fixedCosts: ReturnType<typeof addFixedCosts>;
@@ -75,7 +77,7 @@ const linkLimit = 1000;
 const dashboardLimit = 6;
 const key = (id: string, date: string) => id + '/' + date;
 const money = (currency: string, amount = '0'): Money => ({ currency, amount });
-const supportsFixedCosts = (row:CurrentForecastRow) =>
+const supportsFixedCosts = (row:FixedCostForecastSource) =>
   row.method === 'utc_daily_usage_run_rate' || row.method === 'utc_daily_metered_cost_run_rate' ||
   // The wallet forecast includes only posted model usage, so a separately recorded fee can be added.
   (row.providerId === 'aimlapi' && row.method === 'utc_daily_reported_cost_run_rate' && row.currency === 'USD' &&
@@ -138,7 +140,7 @@ export function summarizeFixedCosts(contracts: readonly FixedContract[], links: 
   return { periodStart,periodEnd,rows,totals,truncated:false };
 }
 
-interface CombinedFixedCosts {
+export interface CombinedFixedCosts {
   billed: Money | null;
   scheduled: Money | null;
   recordedInvoiceBilled?: Money;
@@ -163,11 +165,32 @@ export function addFixedCosts(row: VariableForecast, report: FixedCostReport): C
   };
 }
 
+async function loadFixedCostsForPeriod(db: D1Database, periodStart: string, periodEnd: string, scope?: ContractBillingScope) {
+  const [contracts,links] = await Promise.all([
+    listActiveContracts(db,scope),loadPeriodContractLinks(db,periodStart,periodEnd,scope)
+  ]);
+  return summarizeFixedCosts(contracts,links,periodStart,periodEnd);
+}
+
 export async function loadFixedCostForecast(db: D1Database, now = new Date()) {
   const period = utcCalendarMonth(now.toISOString());
-  const [periodStart,periodEnd] = [period.periodStart.slice(0,10),period.periodEnd.slice(0,10)];
-  const [contracts,links] = await Promise.all([listActiveContracts(db),loadPeriodContractLinks(db,periodStart,periodEnd)]);
-  return summarizeFixedCosts(contracts,links,periodStart,periodEnd);
+  return loadFixedCostsForPeriod(db,period.periodStart.slice(0,10),period.periodEnd.slice(0,10));
+}
+
+export async function loadScopedForecastFixedCosts(db: D1Database, row: VariableForecast & FixedCostForecastSource,
+  reportingPeriod: { timeZone: string; periodStart: string; periodEnd: string }): Promise<CombinedFixedCosts | null> {
+  const { timeZone,periodStart,periodEnd } = reportingPeriod;
+  if (timeZone !== 'UTC' || !isContractDate(periodStart)) return null;
+  const month = utcCalendarMonth(periodStart);
+  if (month.periodStart.slice(0,10) !== periodStart || month.periodEnd.slice(0,10) !== periodEnd) return null;
+
+  const anthropicUsage = row.providerId === 'anthropic' && row.method === 'utc_daily_usage_run_rate' &&
+    utcDailyVariableCostSources.some(source => source.providerId === row.providerId && source.metricId === row.metricId &&
+      source.sourceRef === row.sourceRef && source.currency === row.currency);
+  const aimlapiWalletUsage = row.providerId === 'aimlapi' && row.method === 'utc_daily_reported_cost_run_rate';
+  if (!(anthropicUsage || aimlapiWalletUsage) || !supportsFixedCosts(row)) return null;
+  const scope = { connectionId: row.connectionId,currency: row.currency };
+  return addFixedCosts(row,await loadFixedCostsForPeriod(db,periodStart,periodEnd,scope));
 }
 
 export async function loadMonthlyForecastWithContracts(db: D1Database, options: ForecastOptions = {}) {
