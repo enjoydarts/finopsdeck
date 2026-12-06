@@ -770,7 +770,7 @@
       "get": {
         "operationId": "getAwsCostExplorerAnomalies",
         "summary": "Review a saved AWS usage charge anomaly",
-        "description": "Reads the latest approved AWS primary billing-view report scoped to the Usage charge type in its original currencies. Optional date defaults to the last saved UTC day, whose estimate or missing status is reported explicitly. A workspace administrator or owner session is required. A paused connection, missing or differently scoped capture, or date outside the report returns null. Makes no AWS requests.",
+        "description": "Reads the latest approved AWS primary billing-view report scoped to the Usage charge type in its original currencies. Optional date defaults to the last saved UTC day, whose estimate or missing status is reported explicitly. A capture grouped by service and usage type also returns usage type findings. A workspace administrator or owner session is required. A paused connection, missing or differently scoped capture, or date outside the report returns null. Makes no AWS requests.",
         "parameters": [
           {
             "name": "connectionId",
@@ -900,6 +900,60 @@
                                       }
                                     },
                                     "additionalProperties": false
+                                  },
+                                  "usageTypes": {
+                                    "type": "object",
+                                    "required": [
+                                      "present",
+                                      "comparable",
+                                      "anomalous",
+                                      "unattributed",
+                                      "findings"
+                                    ],
+                                    "properties": {
+                                      "present": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "comparable": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "anomalous": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "unattributed": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "findings": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "required": [
+                                            "service",
+                                            "usageType",
+                                            "assessment"
+                                          ],
+                                          "properties": {
+                                            "service": {
+                                              "type": "string"
+                                            },
+                                            "usageType": {
+                                              "type": "string"
+                                            },
+                                            "assessment": {
+                                              "$ref": "#/components/schemas/DailyCostAnomaly"
+                                            }
+                                          },
+                                          "additionalProperties": false
+                                        },
+                                        "maxItems": 5
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "description": "Present only for a saved report grouped by service and usage type. Blank usage types count as unattributed and are included in totals. Each finding requires at least seven explicitly observed baseline days for the same service, type and currency."
                                   }
                                 },
                                 "additionalProperties": false

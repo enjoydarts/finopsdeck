@@ -170,6 +170,38 @@ function fixtureWorker(main) {
         return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
           ...(second ? {} : {NextPageToken:'fixture-usage-tail'})},'1.1');
       }
+      if (mode === 'usage-type-group-limit' || mode === 'usage-type-byte-limit') {
+        if (body.GroupBy?.map(dimension=>dimension.Key).join(',') !== 'SERVICE,USAGE_TYPE')
+          throw new Error('Unexpected grouping used for size test');
+        const tooMany = mode === 'usage-type-group-limit';
+        const Groups = Array.from({length:tooMany ? 1201 : 200},(_,index)=>({
+          Keys:['Amazon EC2','Fixture-'+index+(tooMany ? '' : 'x'.repeat(800))],Metrics:amount('1')
+        }));
+        return awsJson({GroupDefinitions:body.GroupBy,
+          ResultsByTime:[{TimePeriod:{Start:'2026-11-01',End:'2026-11-02'},Estimated:false,Total:{},Groups}],
+          ...(tooMany ? {NextPageToken:'must-not-dispatch'} : {})},'1.1');
+      }
+      if (mode === 'usage-types') {
+        if (body.TimePeriod.Start !== '2026-11-01' || body.TimePeriod.End !== '2026-11-30' ||
+            body.Granularity !== 'DAILY' || body.GroupBy?.map(group=>[group.Type,group.Key].join(':')).join(',') !==
+                'DIMENSION:SERVICE,DIMENSION:USAGE_TYPE' ||
+            body.Metrics?.join(',') !== 'UnblendedCost' || body.Filter?.Dimensions?.Key !== 'RECORD_TYPE' ||
+            body.Filter.Dimensions.Values.join(',') !== 'Usage') throw new Error('Unexpected usage type capture scope');
+        const second = body.NextPageToken === 'fixture-usage-types-tail';
+        const result = Array.from({length:14},(_,index)=>{
+          const dayNumber = index+(second ? 16 : 1);
+          const date = '2026-11-' + String(dayNumber).padStart(2,'0');
+          const end = new ActualDate(Date.parse(date)+86_400_000).toISOString().slice(0,10);
+          return {TimePeriod:{Start:date,End:end},Estimated:false,Total:{},Groups:[
+            {Keys:['Amazon EC2','Requests'],Metrics:amount(dayNumber===29?'6.250000000000000001':'0.250000000000000001')},
+            {Keys:['Amazon EC2','Other requests'],Metrics:amount(dayNumber===29?'3.749999999999999999':'9.749999999999999999')},
+            {Keys:['Amazon S3','Requests'],Metrics:amount('1')},
+            {Keys:['Amazon S3',''],Metrics:amount('1')}
+          ]};
+        });
+        return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
+          ...(second ? {} : {NextPageToken:'fixture-usage-types-tail'})},'1.1');
+      }
       const days = body.GroupBy ? services : totals;
       return body.NextPageToken === 'fixture-page-2'
         ? awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [days[1]] }, '1.1')
@@ -613,4 +645,88 @@ test('AWS saved Usage anomalies preserve paid permission, charge scope, coverage
   await DB.prepare('UPDATE credentials SET encrypted=? WHERE connection_id=?').bind('rotated-fixture',id).run();
   assert.equal((await (await getJson(api)).json()).data,null);
   assert.deepEqual(await paid(),calls,'review and read APIs do not dispatch any request');
+});
+
+
+test('AWS approved usage-type detail reconciles two dimensions and finds a hidden within-service increase', {timeout:60_000}, async t=>{
+  const {DB,id,path,post,get,mcp,configure,prepare,confirm,report,paid,member,saved,scheduledCollection}=await awsFixture(t);
+  const admin=await member('admin');
+  const viewer=await member('viewer');
+  const start={...form,grouping:'service'};
+  const previous=await prepare(start,admin);
+  assert.equal((await confirm(previous,admin)).status,303);
+  const callsBefore=await paid();
+  const existing=await saved();
+
+  await configure(1,'usage-types');
+  const fields={from:'2026-11-01',to:'2026-11-29',grouping:'usage-service-type'};
+  assert.equal((await post(path+'?/prepare',fields,viewer)).status,403);
+  const first=await prepare(fields,admin);
+  const quoteRow=await DB.prepare('SELECT quote_budget AS budget,grouping,usage_only AS usageOnly FROM aws_cost_explorer_reports WHERE connection_id=?')
+    .bind(id).first();
+  assert.deepEqual([quoteRow.grouping,quoteRow.usageOnly],['service',1]);
+  assert.notEqual(quoteRow.budget,'usage-service-v1:primary:USD:0.01:3','a previous Worker cannot confirm the new scope');
+  await DB.prepare("UPDATE aws_cost_explorer_reports SET quote_budget='primary:USD:0.01:3' WHERE connection_id=?").bind(id).run();
+  assert.equal((await confirm(first,admin)).status,409);
+  assert.deepEqual(await paid(),callsBefore);
+  assert.equal(await saved(),existing);
+
+  const sealed=await prepare(fields,admin);
+  const result=await post(path+'?/confirm&comparison=day&anomalyDate=2026-11-29',
+    {quoteId:sealed,acceptCharge:'yes',grouping:'total'},admin);
+  assert.equal(result.status,303);
+  assert.equal((await confirm(sealed,admin)).status,409);
+  const stored=await report();
+  assert.equal(stored.grouping,'usage-service-type');
+  assert.equal(stored.days.at(-1).amounts.find(row=>row.service==='Amazon S3' && row.usageType==='').amount,'1');
+  assert.deepEqual(stored.days.find(day=>day.date==='2026-11-15').amounts,[]);
+  const calls=await paid();
+  assert.deepEqual(calls.slice(callsBefore.length).map(call=>[
+    call.TimePeriod,call.Granularity,call.GroupBy,call.Filter,call.NextPageToken
+  ]),[undefined,'fixture-usage-types-tail'].map(token=>[
+    {Start:'2026-11-01',End:'2026-11-30'},'DAILY',
+    [{Type:'DIMENSION',Key:'SERVICE'},{Type:'DIMENSION',Key:'USAGE_TYPE'}],
+    {Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}},token
+  ]));
+
+  const args={connectionId:id,date:'2026-11-29'};
+  const response=await get('/api/v1/aws-cost-explorer-anomalies?'+new URLSearchParams(args),{accept:'application/json',...admin});
+  assert.equal(response.status,200);
+  const {data}=await response.json();
+  const [series]=data.series;
+  assert.deepEqual([series.account.kind,series.account.observed,series.account.expected,series.services.anomalous],['normal','12','12',0]);
+  assert.deepEqual([series.usageTypes.present,series.usageTypes.comparable,series.usageTypes.anomalous,series.usageTypes.unattributed],[3,3,1,1]);
+  const [finding]=series.usageTypes.findings;
+  assert.deepEqual([finding.service,finding.usageType,finding.assessment.kind,finding.assessment.delta,finding.assessment.baseline.usableDays],
+    ['Amazon EC2','Requests','spike','6',27]);
+  assert.deepEqual((await (await mcp('get_aws_cost_explorer_anomalies',args,admin)).json()).result.structuredContent.data,data);
+  const html=await (await get(path+'?comparison=day&anomalyDate=2026-11-29',admin)).text();
+  assert.match(html,/data-aws-cost-explorer-anomaly-usage-type="Requests"/);
+  assert.match(html,/data-aws-cost-explorer-comparison-usage-type="Requests"/);
+  assert.ok(!html.includes(secretAccessKey) && !html.includes(sessionToken));
+
+  const credential=await DB.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').bind(id).first('encrypted');
+  const digest=await digestToken(credential);
+  const fingerprint=await DB.prepare('SELECT report_credential_fingerprint FROM aws_cost_explorer_reports WHERE connection_id=?')
+    .bind(id).first('report_credential_fingerprint');
+  assert.equal(fingerprint,'usage-service-type-v1:'+digest);
+  const storeFingerprint=DB.prepare('UPDATE aws_cost_explorer_reports SET report_credential_fingerprint=? WHERE connection_id=?');
+  for (const oldFingerprint of [digest,'usage-service-v1:'+digest]) {
+    await storeFingerprint.bind(oldFingerprint,id).run();
+    const read=await get('/api/v1/aws-cost-explorer-anomalies?'+new URLSearchParams(args),admin);
+    assert.equal((await read.json()).data,null,'a legacy scope marker cannot publish the typed capture');
+  }
+  await storeFingerprint.bind(fingerprint,id).run();
+  await scheduledCollection(4);
+  assert.deepEqual(await paid(),calls,'reading, comparisons, and routine collection make no Cost Explorer calls');
+
+  const lastGood=await saved();
+  for (const [offset,mode] of ['usage-type-group-limit','usage-type-byte-limit'].entries()) {
+    await configure(5+offset,mode);
+    const attempts=(await paid()).length;
+    const oversize=await prepare(fields,admin);
+    assert.equal((await confirm(oversize,admin)).status,422,mode);
+    assert.equal(await saved(),lastGood);
+    assert.equal((await paid()).length,attempts+1,'no further request after the typed capture fails');
+  }
 });

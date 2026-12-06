@@ -1,7 +1,11 @@
 import { awsCostExplorerDay, nextUtcDay } from '../../../../../packages/plugin-sdk/src/aws-cost-explorer.ts';
 import { compareCostChanges, getCostChangeWindows, type CostChangePeriod, type CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
-import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import type { AwsCostExplorerReport } from '../../../../../packages/providers/aws/cost-explorer.ts';
+import { hasMissingGroupAmounts, partitionServiceAmounts, reportedCurrencies, usageTypeIdentity, validCostAmount,
+  type Day, type Grouping } from './aws-cost-explorer-partitions.ts';
+
+type Comparison = ReturnType<typeof compareCostChanges>['comparisons'][number];
+type AwsComparison = Comparison & {usageTypes?:Comparison['resources']};
 
 type UnavailableReason = 'estimated' | 'estimateUnknown' | 'missing' | 'amountsMissing';
 
@@ -12,11 +16,11 @@ function emptyCoverage() {
 
 /** Compare one completed capture in its original currencies, using only days AWS marked non-estimated. */
 export function compareAwsCostExplorerReport(report:AwsCostExplorerReport,period:CostChangePeriod) {
-  if (!awsCostExplorerDay(report.from) || !awsCostExplorerDay(report.to) || report.from>report.to) return null;
+  if (!Array.isArray(report.days) || !awsCostExplorerDay(report.from) || !awsCostExplorerDay(report.to) || report.from>report.to) return null;
   const windows=getCostChangeWindows(period,new Date(nextUtcDay(report.to)));
   if (!windows) return null;
 
-  const days=Map.groupBy(report.days,day=>day.date);
+  const days=Map.groupBy(report.days.filter(day=>awsCostExplorerDay(day?.date)),day=>day.date);
   const currencies=new Set<string>();
   const readings:CostChangeReading[]=[];
   const coverage={current:emptyCoverage(),previous:emptyCoverage()};
@@ -27,7 +31,7 @@ export function compareAwsCostExplorerReport(report:AwsCostExplorerReport,period
       counts.expected++;
       const matches=date>=report.from && date<=report.to ? days.get(date) ?? [] : [];
       const [day]=matches;
-      for (const row of matches) for (const amount of row.amounts) currencies.add(amount.currency);
+      for (const row of matches) for (const currency of reportedCurrencies(row)) currencies.add(currency);
       let reason:UnavailableReason;
       if (!day) {
         reason='missing';
@@ -36,7 +40,7 @@ export function compareAwsCostExplorerReport(report:AwsCostExplorerReport,period
       } else if (day.estimated===true) {
         reason='estimated';
       } else if (day.estimated!==false) {
-        reason=day.amounts.length || day.missingServices?.length ? 'estimateUnknown' : 'missing';
+        reason=day.amounts?.length || hasMissingGroupAmounts(day) ? 'estimateUnknown' : 'missing';
       } else {
         const eligible=dayReadings(report.grouping,day);
         if (eligible.length) {
@@ -50,30 +54,45 @@ export function compareAwsCostExplorerReport(report:AwsCostExplorerReport,period
       counts.unavailable.push({date,reason});
     }
   }
-  const {comparisons,gaps}=compareCostChanges(windows,readings);
+  const typed=report.grouping==='usage-service-type';
+  if (typed) retainComparableGroups(readings);
+  const comparison=compareCostChanges(windows,readings);
+  const comparisons:AwsComparison[]=comparison.comparisons.map(row=>typed ? {
+    ...row,usageTypes:row.resources,resources:{items:[],residual:{current:row.current,previous:row.previous,delta:row.delta}}
+  } : row);
+  const {gaps}=comparison;
   const incomplete=new Map(gaps.map(gap=>[gap.currency,gap]));
   for (const row of comparisons) currencies.delete(row.currency);
   return {windows,coverage,comparisons,gaps:[...currencies].sort().map(currency=>incomplete.get(currency) ??
     {currency,currentObservedDays:0,previousObservedDays:0})};
 }
 
-function dayReadings(grouping:AwsCostExplorerReport['grouping'],day:AwsCostExplorerReport['days'][number]):CostChangeReading[] {
-  const {amounts,date}=day;
-  if (!amounts.length || day.missingServices?.length) return [];
+function dayReadings(grouping:Grouping,day:Day):CostChangeReading[] {
+  const {date,amounts}=day;
   if (grouping==='total') {
-    const [amount]=amounts;
-    if (amounts.length!==1 || amount?.service!==null) return [];
+    if (!Array.isArray(amounts) || amounts.length!==1 || hasMissingGroupAmounts(day)) return [];
+    const amount=amounts[0]!;
+    if (!validCostAmount(amount) || amount.service!==null || amount.usageType!==undefined) return [];
     return [{date,currency:amount.currency,amount:amount.amount,projects:[]}];
   }
-  const labels=new Set<string>();
-  const currencies=new Map<string,{amount:string;services:{id:string;label:string;amount:string}[]}>();
-  for (const row of amounts) {
-    if (!row.service || labels.has(row.service)) return [];
-    labels.add(row.service);
-    const partition=currencies.get(row.currency) ?? {amount:'0',services:[]};
-    partition.amount=addDecimal(partition.amount,row.amount);
-    partition.services.push({id:row.service,label:row.service,amount:row.amount});
-    currencies.set(row.currency,partition);
+  const result=partitionServiceAmounts(day,grouping);
+  if (!result) return [];
+  return Array.from(result.partitions,([currency,partition])=>({
+    date,currency,amount:partition.amount,projects:[],
+    services:Array.from(partition.services,([id,amount])=>({id,label:id,amount})),
+    resources:Array.from(partition.usageTypes,([id,amount])=>({id,label:usageTypeIdentity(id).join(' / '),amount}))
+  }));
+}
+
+/** A missing group has no observed cost. Leave its known amounts in the residual across both windows. */
+function retainComparableGroups(readings:CostChangeReading[]) {
+  for (const days of Map.groupBy(readings,day=>day.currency).values()) {
+    for (const dimension of ['services','resources'] as const) {
+      const occurrences=new Map<string,number>();
+      for (const day of days) for (const {id} of day[dimension] ?? []) {
+        occurrences.set(id,(occurrences.get(id) ?? 0)+1);
+      }
+      for (const day of days) day[dimension]=day[dimension]?.filter(({id})=>occurrences.get(id)===days.length);
+    }
   }
-  return Array.from(currencies,([currency,partition])=>({date,currency,...partition,projects:[]}));
 }

@@ -205,7 +205,7 @@ The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and c
 
 ### AWS Cost Explorer usage anomalies
 
-`GET /api/v1/aws-cost-explorer-anomalies?connectionId=<uuid>&date=2026-11-29` assesses a UTC date in one saved AWS report of Usage charges. Omit `date` to select the last captured day. A workspace admin or owner session cookie is required. The response contains `data: null` for an unavailable report or a valid date outside its range. Otherwise `data` contains the inclusive capture range, capture time, candidate status, and native-currency account and service findings. Monetary values are exact decimal strings. This query reads only saved data and makes no AWS calls. [Cost Explorer usage review](aws-cost-explorer.md#review-daily-usage-charge-anomalies)
+`GET /api/v1/aws-cost-explorer-anomalies?connectionId=<uuid>&date=2026-11-29` assesses a UTC date in one saved AWS report of Usage charges. Omit `date` to select the last captured day. A workspace admin or owner session cookie is required. The response contains `data: null` for an unavailable report or a valid date outside its range. Otherwise `data` contains the inclusive capture range, capture time, candidate status, and native-currency account and service findings. A capture grouped by service and usage type also returns `series[].usageTypes`, with counts for present, comparable, anomalous, and unattributed types and up to five findings. Each finding identifies its service and usage type. Monetary values are exact decimal strings. This query reads only saved data and makes no AWS calls. [Cost Explorer usage review](aws-cost-explorer.md#review-daily-usage-charge-anomalies)
 
 ### Neon compute estimate
 

@@ -6,8 +6,10 @@ export const awsCostExplorerMaxRequests = 3;
 export const awsCostExplorerCostPerRequestUsd = (usdCentsPerRequest / 100).toFixed(2);
 export const awsCostExplorerMaxCostUsd = (usdCentsPerRequest * awsCostExplorerMaxRequests / 100).toFixed(2);
 export const awsCostExplorerMaxDays = 62;
+export const awsCostExplorerUsageTypeMaxGroups = 1200;
+export const awsCostExplorerUsageTypeMaxReportBytes = 128 * 1024;
 
-export type AwsCostExplorerInput = {from:string;to:string;grouping:'total' | 'service' | 'usage-service'};
+export type AwsCostExplorerInput = {from:string;to:string;grouping:'total' | 'service' | 'usage-service' | 'usage-service-type'};
 
 const dayMs = 86_400_000;
 
@@ -30,7 +32,9 @@ export function awsCostExplorerInput(from: unknown, to: unknown, grouping: unkno
       Date.parse(to) - Date.parse(from) >= awsCostExplorerMaxDays * dayMs) {
     throw new ProviderError('invalid_timestamp');
   }
-  if (grouping !== 'total' && grouping !== 'service' && grouping !== 'usage-service') throw new ProviderError('invalid_manifest');
+  if (grouping !== 'total' && grouping !== 'service' && grouping !== 'usage-service' && grouping !== 'usage-service-type') {
+    throw new ProviderError('invalid_manifest');
+  }
   return {from,to,grouping};
 }
 
@@ -38,13 +42,20 @@ export function validAwsCostExplorerToken(token: unknown): token is string {
   return typeof token === 'string' && token.length > 0 && token.isWellFormed() && [...token].length <= 8192;
 }
 
+export function awsCostExplorerGroupKeys(grouping: AwsCostExplorerInput['grouping']): readonly string[] {
+  if (grouping === 'total') return [];
+  return grouping === 'usage-service-type' ? ['SERVICE','USAGE_TYPE'] : ['SERVICE'];
+}
+
 export function awsCostExplorerBody(input: AwsCostExplorerInput, now: Date, token?: string): string {
   const {from,to,grouping} = awsCostExplorerInput(input.from,input.to,input.grouping,now);
   if (token !== undefined && !validAwsCostExplorerToken(token)) throw new ProviderError('unsupported_cursor');
+  const groupKeys = awsCostExplorerGroupKeys(grouping);
+  const usageOnly = grouping === 'usage-service' || grouping === 'usage-service-type';
   return JSON.stringify({
     TimePeriod:{Start:from,End:nextUtcDay(to)}, Granularity:'DAILY', Metrics:['UnblendedCost'],
-    ...(grouping !== 'total' ? {GroupBy:[{Type:'DIMENSION',Key:'SERVICE'}]} : {}),
-    ...(grouping === 'usage-service' ? {Filter:{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}} : {}),
+    ...(groupKeys.length ? {GroupBy:groupKeys.map(Key => ({Type:'DIMENSION',Key}))} : {}),
+    ...(usageOnly ? {Filter:{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}} : {}),
     NextPageToken:token
   });
 }

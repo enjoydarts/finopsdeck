@@ -4,6 +4,7 @@
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import { lookup } from '$lib/ui/measurements';
   import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
+  import { addDecimal } from '../../../../../../../../packages/pricing/src/decimal.ts';
   import UsageAnomalies from './UsageAnomalies.svelte';
   import type { PageProps } from './$types';
 
@@ -12,6 +13,7 @@
   const locale = $derived(data.locale);
   const quote = $derived(form?.quote);
   const report = $derived(data.report);
+  const reportHasUsageTypes = $derived(report?.grouping === 'usage-service-type');
   const comparison = $derived(data.comparison);
   const comparisonPeriod = $derived(data.comparisonSelection ?? 'day');
   const selectedAnomalyQuery = $derived(data.anomalyDate ? '&anomalyDate=' + encodeURIComponent(data.anomalyDate) : '');
@@ -27,7 +29,10 @@
     ['amountsMissing', 'awsCostExplorer.comparisonAmountsMissing']
   ] as const;
   const groupingLabels = {
-    total: 'awsCostExplorer.dailyTotal', service: 'awsCostExplorer.byService', 'usage-service': 'awsCostExplorer.usageByService'
+    total: 'awsCostExplorer.dailyTotal',
+    service: 'awsCostExplorer.byService',
+    'usage-service': 'awsCostExplorer.usageByService',
+    'usage-service-type': 'awsCostExplorer.usageByServiceAndType'
   } as const;
   const errorLabels = {
     invalidInput: 'awsCostExplorer.invalidInput',
@@ -47,16 +52,26 @@
   const services = $derived([...new Set((report?.days ?? []).flatMap(day =>
     day.amounts.flatMap(row => row.service === null ? [] : [row.service])))].sort((a,b) => a.localeCompare(b,locale)));
   const chartService = $derived(services.includes(selectedService) ? selectedService : services[0]);
-  const chartSamples = $derived(Map.groupBy((report?.days ?? []).flatMap(day => day.amounts
-    .filter(row => report?.grouping === 'total' || row.service === chartService)
-    .map(row => ({
-      at: day.date, calendarDate: true, value: row.amount, currency: row.currency
-    }))), sample => sample.currency));
+  const chartSamples = $derived.by(() => {
+    const samples = (report?.days ?? []).flatMap(day => {
+      const rows = day.amounts.filter(row => report?.grouping === 'total' || row.service === chartService);
+      if (!reportHasUsageTypes) {
+        return rows.map(row => ({
+          at: day.date, calendarDate: true, value: row.amount, currency: row.currency
+        }));
+      }
+      // A missing amount has no currency, so every series for this service is incomplete on this day.
+      if (day.missingUsageTypes?.some(row => row.service === chartService)) return [];
+      return [...Map.groupBy(rows, row => row.currency)].map(([currency, amounts]) => ({
+        at: day.date, calendarDate: true, currency,
+        value: amounts.reduce((total, { amount }) => addDecimal(total, amount), '0')
+      }));
+    });
+    return Map.groupBy(samples, sample => sample.currency);
+  });
 
   function inclusiveEnd(exclusiveEnd: string) {
-    const end = new Date(exclusiveEnd);
-    end.setUTCDate(end.getUTCDate() - 1);
-    return end.toISOString().slice(0, 10);
+    return new Date(Date.parse(exclusiveEnd) - 86_400_000).toISOString().slice(0, 10);
   }
 
   function eligibleDays(observed: number, expected: number) {
@@ -110,7 +125,7 @@
         <span>{t(locale, 'common.to')}</span>
         <input type="date" name="to" value={form?.input?.to ?? quote?.to ?? data.defaults.to} max={data.defaults.to} required />
       </label>
-      <label class="field">
+      <label class="field grouping-field">
         <span>{t(locale, 'awsCostExplorer.grouping')}</span>
         <select name="grouping" value={form?.input?.grouping ?? quote?.grouping ?? data.defaults.grouping}>
           {#each Object.entries(groupingLabels) as [grouping, label] (grouping)}
@@ -122,7 +137,7 @@
         {t(locale, 'awsCostExplorer.prepare')}
       </button>
     </form>
-    {#if !data.anomaly && quote?.grouping !== 'usage-service'}
+    {#if !data.anomaly && quote?.grouping !== 'usage-service' && quote?.grouping !== 'usage-service-type'}
       <p class="anomaly-request-hint">{t(locale, 'awsCostExplorer.anomalyRequestHint')}</p>
     {/if}
   {/if}
@@ -163,13 +178,21 @@
   <section class="panel form-panel query-panel" aria-labelledby="aws-cost-explorer-confirmation">
     <h2 id="aws-cost-explorer-confirmation">{t(locale, 'awsCostExplorer.confirmation')}</h2>
     <p>{@render dateRange(quote.from, quote.to)} · {t(locale, groupingLabels[quote.grouping])}</p>
-    {#if quote.grouping === 'usage-service'}
+    {#if quote.grouping === 'usage-service-type'}
+      <p>{t(locale, 'awsCostExplorer.usageTypeQuoteScope')}</p>
+      <p id="aws-cost-explorer-usage-type-limits">{t(locale, 'awsCostExplorer.usageTypeQuoteLimits', {
+        groups: formatNumber(locale, data.usageTypeMaxGroups),
+        size: formatNumber(locale, data.usageTypeMaxKiB)
+      })}</p>
+    {:else if quote.grouping === 'usage-service'}
       <p>{t(locale, 'awsCostExplorer.usageQuoteScope')}</p>
     {/if}
     <p id="aws-cost-explorer-expiry">
       {t(locale, 'awsCostExplorer.expiresAt', { when: formatDateTime(locale, 'UTC', quote.expiresAt) })}
     </p>
-    <form class="stack-form confirm-form" method="POST" action={'?/confirm' + actionQuery} aria-describedby="aws-cost-explorer-expiry aws-cost-explorer-pricing">
+    <form class="stack-form confirm-form" method="POST" action={'?/confirm' + actionQuery}
+      aria-describedby={'aws-cost-explorer-expiry aws-cost-explorer-pricing' +
+        (quote.grouping === 'usage-service-type' ? ' aws-cost-explorer-usage-type-limits' : '')}>
       <input type="hidden" name="quoteId" value={quote.id} />
       <label class="charge-acceptance">
         <input type="checkbox" name="acceptCharge" value="yes" required />
@@ -180,7 +203,7 @@
   </section>
 {/if}
 
-{#snippet comparisonColumns(first: 'common.currency' | 'costChanges.service')}
+{#snippet comparisonColumns(first: 'common.currency' | 'costChanges.service' | 'awsCostExplorer.serviceAndUsageType')}
   <thead>
     <tr>
       <th scope="col">{t(locale, first)}</th>
@@ -209,7 +232,9 @@
       <div>
         <h2 id="aws-cost-explorer-comparison-title">{t(locale, 'awsCostExplorer.comparisonTitle')}</h2>
         <p>{t(locale, 'awsCostExplorer.comparisonMethod')}</p>
-        {#if report.grouping === 'usage-service'}
+        {#if reportHasUsageTypes}
+          <p>{t(locale, 'awsCostExplorer.comparisonUsageTypeSource')}</p>
+        {:else if report.grouping === 'usage-service'}
           <p>{t(locale, 'awsCostExplorer.comparisonUsageSource')}</p>
         {:else if report.grouping === 'service'}
           <p>{t(locale, 'awsCostExplorer.comparisonServiceSource')}</p>
@@ -293,7 +318,7 @@
       {/if}
       {#if report.grouping !== 'total'}
         {#each comparison.comparisons as row (row.currency)}
-          {#if row.items.length}
+          {#if row.items.length || row.servicesResidual}
             <details class="disclosure service-comparison">
               <summary id={'aws-cost-explorer-services-' + row.currency}>
                 {t(locale, 'awsCostExplorer.comparisonServices', { currency: row.currency })}
@@ -318,6 +343,46 @@
                         {@render comparisonAmounts(row.other, row.currency)}
                       </tr>
                     {/if}
+                    {#if row.servicesResidual}
+                      <tr data-aws-cost-explorer-comparison-service-residual>
+                        <th scope="row">{t(locale, 'awsCostExplorer.comparisonServiceResidual')}</th>
+                        {@render comparisonAmounts(row.servicesResidual, row.currency)}
+                      </tr>
+                    {/if}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          {/if}
+          {#if row.usageTypes}
+            <details class="disclosure service-comparison">
+              <summary id={'aws-cost-explorer-usage-types-' + row.currency}>
+                {t(locale, 'awsCostExplorer.comparisonUsageTypes', { currency: row.currency })}
+              </summary>
+              {#if row.usageTypes.otherCount}
+                <p>{t(locale, 'awsCostExplorer.comparisonUsageTypePreview', {
+                  count: formatNumber(locale, row.usageTypes.otherCount)
+                })}</p>
+              {/if}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+              <div class="table-scroll" role="region" aria-labelledby={'aws-cost-explorer-usage-types-' + row.currency} tabindex="0">
+                <table>
+                  {@render comparisonColumns('awsCostExplorer.serviceAndUsageType')}
+                  <tbody>
+                    {#each row.usageTypes.items as item (item.id)}
+                      {@const [service, usageType] = JSON.parse(item.id) as [string, string]}
+                      <tr data-aws-cost-explorer-comparison-usage-type={usageType}>
+                        <th scope="row" class="usage-type-name">
+                          <bdi>{service}</bdi>
+                          <bdi class="table-secondary">{usageType || t(locale, 'awsCostExplorer.unassignedUsageType')}</bdi>
+                        </th>
+                        {@render comparisonAmounts(item, row.currency)}
+                      </tr>
+                    {/each}
+                    <tr data-aws-cost-explorer-comparison-usage-type-residual>
+                      <th scope="row">{t(locale, 'awsCostExplorer.comparisonUsageTypeResidual')}</th>
+                      {@render comparisonAmounts(row.usageTypes.residual, row.currency)}
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -341,7 +406,7 @@
         })}</p>
       </div>
     </header>
-    {#if chartSamples.size}
+    {#if chartSamples.size || (reportHasUsageTypes && services.length > 1)}
       <div class="daily-charts">
         {#if services.length > 1}
           <label class="field">
@@ -351,6 +416,9 @@
             </select>
           </label>
         {/if}
+        {#if reportHasUsageTypes}
+          <p class="chart-scope">{t(locale, 'awsCostExplorer.usageTypeChartScope')}</p>
+        {/if}
         {#each chartSamples as [currency, samples] (currency)}
           {@const label = (chartService ?? t(locale, 'awsCostExplorer.dailyTotal')) + ' · ' + currency}
           <h3>{label}</h3>
@@ -358,6 +426,8 @@
             dateLabel={t(locale, 'awsCostExplorer.date')}
             formatValue={(value) => formatAlertValue(locale, value, currency, 'money')}
             formatAxisValue={(value) => formatNumber(locale, value, { maximumSignificantDigits: 3 })} />
+        {:else}
+          <p>{t(locale, 'history.noData')}</p>
         {/each}
       </div>
     {/if}
@@ -369,19 +439,31 @@
             <tr>
               <th scope="col">{t(locale, 'awsCostExplorer.date')}</th>
               {#if report.grouping !== 'total'}<th scope="col">{t(locale, 'costChanges.service')}</th>{/if}
+              {#if reportHasUsageTypes}<th scope="col">{t(locale, 'awsCostExplorer.usageType')}</th>{/if}
               <th scope="col" class="numeric-value">{t(locale, 'awsCostExplorer.amount')}</th>
               <th scope="col">{t(locale, 'awsCostExplorer.estimateStatus')}</th>
             </tr>
           </thead>
           {#each report.days as day (day.date)}
-            {@const rows = [...day.amounts,...(day.missingServices ?? []).map(service => ({service,amount:null,currency:null}))]}
+            {@const rows = [
+              ...day.amounts,
+              ...(day.missingServices ?? []).map(service => ({ service, usageType: undefined, amount: null, currency: null })),
+              ...(day.missingUsageTypes ?? []).map(group => ({ ...group, amount: null, currency: null }))
+            ]}
             <tbody>
-              {#each rows as row, rowIndex (JSON.stringify([row.service, row.currency]))}
+              {#each rows as row, rowIndex (JSON.stringify([row.service, row.usageType, row.currency]))}
                 <tr>
                   {#if rowIndex === 0}
                     <th scope="rowgroup" rowspan={rows.length}><time datetime={day.date}>{formatCalendarDate(locale, day.date)}</time></th>
                   {/if}
-                  {#if report.grouping !== 'total'}<th scope="row"><bdi>{row.service ?? t(locale, 'common.unknown')}</bdi></th>{/if}
+                  {#if report.grouping !== 'total'}
+                    <th scope="row" class={{ 'usage-type-name': reportHasUsageTypes }}>
+                      <bdi>{row.service ?? t(locale, 'common.unknown')}</bdi>
+                    </th>
+                  {/if}
+                  {#if reportHasUsageTypes}
+                    <td class="usage-type-name"><bdi>{row.usageType || t(locale, 'awsCostExplorer.unassignedUsageType')}</bdi></td>
+                  {/if}
                   <td class="numeric-value"><bdi>{row.amount !== null && row.currency !== null
                     ? formatAlertValue(locale, row.amount, row.currency, 'money') : t(locale, 'common.unavailable')}</bdi></td>
                   {#if rowIndex === 0}<td rowspan={rows.length}>{estimateLabel(day.estimated)}</td>{/if}
@@ -389,7 +471,7 @@
               {:else}
                 <tr>
                   <th scope="row"><time datetime={day.date}>{formatCalendarDate(locale, day.date)}</time></th>
-                  <td colspan={report.grouping !== 'total' ? 2 : 1}>{t(locale, 'history.noData')}</td>
+                  <td colspan={reportHasUsageTypes ? 3 : report.grouping !== 'total' ? 2 : 1}>{t(locale, 'history.noData')}</td>
                   <td>{estimateLabel(day.estimated)}</td>
                 </tr>
               {/each}
@@ -415,6 +497,10 @@
   .query-form {
     padding: 0;
     margin-block-start: 1rem;
+  }
+
+  .grouping-field {
+    max-inline-size: 100%;
   }
 
   .anomaly-request-hint {
@@ -561,5 +647,21 @@
     gap: 0.5rem;
     padding: 16px;
     border-block-end: 1px solid var(--border);
+    min-inline-size: 0;
+  }
+
+  .daily-charts :is(h3, select),
+  .grouping-field select {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .chart-scope {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .usage-type-name {
+    overflow-wrap: anywhere;
   }
 </style>

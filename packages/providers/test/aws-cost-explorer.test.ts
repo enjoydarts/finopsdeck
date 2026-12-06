@@ -181,3 +181,116 @@ test('incomplete MetricValue fields preserve missing evidence while validating r
       {code:'invalid_response'});
   }
 });
+
+const usageTypeDefinitions = [{Type:'DIMENSION',Key:'SERVICE'},{Type:'DIMENSION',Key:'USAGE_TYPE'}];
+
+test('usage type pages sign only the approved scope and preserve exact service/type cells',async () => {
+  const requests: unknown[] = [];
+  const headers: Headers[] = [];
+  const urls: string[] = [];
+  const pages = [
+    {GroupDefinitions:usageTypeDefinitions,NextPageToken:'more',
+      ResultsByTime:[{TimePeriod:period,Estimated:true,Groups:[
+        {Keys:['EC2','Requests'],Metrics:metric('-0.000000000000000001')},
+        {Keys:['EC2',''],Metrics:metric('0','JPY')},
+        {Keys:['Lambda','']},
+      ]}]},
+    {ResultsByTime:[{TimePeriod:period,Estimated:true,Groups:[
+      {Keys:['Lambda','Requests'],Metrics:metric('9007199254740993.01','EUR')},
+      {Keys:['EC2','Compute'],Metrics:{UnblendedCost:{Unit:'USD'}}},
+      {Keys:['EC2','Storage'],Metrics:{UnblendedCost:{Amount:'2'}}}
+    ]}]}
+  ];
+  const report = await read(async (url,init) => {
+    urls.push(String(url));
+    headers.push(new Headers(init?.headers));
+    requests.push(JSON.parse(String(init?.body)));
+    return response(pages[requests.length-1]);
+  },'usage-service-type');
+  const expected = {TimePeriod:{Start:input.from,End:'2026-12-03'},Granularity:'DAILY',Metrics:['UnblendedCost'],
+    GroupBy:usageTypeDefinitions,Filter:{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}};
+  assert.deepEqual(requests,[expected,{...expected,NextPageToken:'more'}]);
+  assert.deepEqual(urls,Array(2).fill('https://ce.us-east-1.amazonaws.com/'));
+  for (const page of headers) {
+    assert.equal(page.get('x-amz-target'),'AWSInsightsIndexService.GetCostAndUsage');
+    assert.match(page.get('authorization')!,/20261204\/us-east-1\/ce\/aws4_request/);
+  }
+  assert.notEqual(headers[0]!.get('authorization'),headers[1]!.get('authorization'));
+  assert.deepEqual(report,{...input,grouping:'usage-service-type',requestCount:2,days:[
+    {date:period.Start,estimated:true,amounts:[
+      {service:'EC2',usageType:'Requests',amount:'-0.000000000000000001',currency:'USD'},
+      {service:'EC2',usageType:'',amount:'0',currency:'JPY'},
+      {service:'Lambda',usageType:'Requests',amount:'9007199254740993.01',currency:'EUR'}
+    ],missingUsageTypes:[{service:'Lambda',usageType:''},{service:'EC2',usageType:'Compute'},
+      {service:'EC2',usageType:'Storage'}]},
+    {date:'2026-12-01',estimated:null,amounts:[]},{date:'2026-12-02',estimated:null,amounts:[]}
+  ]});
+});
+
+test('usage type scope rejects mismatched definitions and incomplete or malformed keys before another page',async () => {
+  for (const [definitions,keys] of [
+    [usageTypeDefinitions.slice(0,1),['EC2','Requests']],[[...usageTypeDefinitions].reverse(),['EC2','Requests']],
+    [[usageTypeDefinitions[0],{Type:'TAG',Key:'USAGE_TYPE'}],['EC2','Requests']],
+    [usageTypeDefinitions,['EC2']],[usageTypeDefinitions,['EC2','', 'extra']],[usageTypeDefinitions,['','Requests']],
+    [usageTypeDefinitions,['EC2',null]],[usageTypeDefinitions,['EC2','bad\nkey']],
+    [usageTypeDefinitions,['EC2','\ud800']],[usageTypeDefinitions,[4,'Requests']],
+  ]) {
+    let calls = 0;
+    await assert.rejects(read(async () => {
+      calls++;
+      return response({GroupDefinitions:definitions,NextPageToken:'continue',ResultsByTime:[
+        {TimePeriod:period,Groups:[{Keys:keys,Metrics:metric('1')}]}
+      ]});
+    },'usage-service-type'),{code:'invalid_response'});
+    assert.equal(calls,1);
+  }
+});
+
+test('usage type pages reject a repeated pair even when its first observation lacked a metric',async () => {
+  let calls = 0;
+  await assert.rejects(read(async () => {
+    calls++;
+    return response({GroupDefinitions:usageTypeDefinitions,NextPageToken:'page'+calls,ResultsByTime:[{
+      TimePeriod:period,Groups:[{Keys:['S3',''],...(calls===1 ? {} : {Metrics:metric('0')})}]
+    }]});
+  },'usage-service-type'),{code:'invalid_response'});
+  assert.equal(calls,2);
+});
+
+test('usage type pagination stops at the approved three requests without publishing partial data',async () => {
+  let calls = 0;
+  await assert.rejects(read(async () => response({ResultsByTime:[],NextPageToken:String(++calls)}),
+    'usage-service-type'),{code:'response_too_large'});
+  assert.equal(calls,3);
+});
+
+test('usage type budget counts missing and blank groups across dates and pages before another charge',async () => {
+  const nextPeriod = {Start:'2026-12-01',End:'2026-12-02'};
+  for (const extraGroup of [false,true]) {
+    let calls = 0;
+    const readReport = read(async () => {
+      calls++;
+      if (calls > 2) throw new Error('unexpected request');
+      const groups = Array.from({length:600},(_,i) => ({Keys:['S'+i,''],Metrics:metric('0')}));
+      return response({ResultsByTime:[{TimePeriod:calls===1 ? period : nextPeriod,
+        Groups:extraGroup && calls===2 ? [...groups,{Keys:['EC2','Compute']}] : groups}],
+        ...(calls===1 || extraGroup ? {NextPageToken:'page'+calls} : {})});
+    },'usage-service-type');
+    if (extraGroup) await assert.rejects(readReport,{code:'response_too_large'});
+    else {
+      const report = await readReport;
+      assert.deepEqual(report.days.map(day=>day.amounts.length),[600,600,0]);
+    }
+    assert.equal(calls,2);
+  }
+});
+
+test('an oversized first usage type page does not dispatch its continuation',async () => {
+  let calls = 0;
+  await assert.rejects(read(async () => {
+    calls++;
+    return response({ResultsByTime:[{TimePeriod:period,Groups:Array.from({length:1201},(_,i)=>({Keys:['EC2',String(i)]}))}],
+      NextPageToken:'more'});
+  },'usage-service-type'),{code:'response_too_large'});
+  assert.equal(calls,1);
+});

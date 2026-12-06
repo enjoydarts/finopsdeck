@@ -45,7 +45,7 @@ test('AWS compares two closed leap-year months and equal elapsed month days usin
 
 test('AWS skips each unavailable day and diagnoses original currencies independently',()=>{
   const from='2026-11-19',to='2026-12-02';
-  const readings=days(from,to).flatMap((date,index)=>{
+  const readings=days(from,to).flatMap<AwsCostExplorerReport['days'][number]>((date,index)=>{
     if (index===0) return [];
     if (index===1) return [{date,estimated:null,amounts:[]}];
     if (index===2) return [{date,estimated:true,amounts:[total('500')]}];
@@ -86,4 +86,63 @@ test('AWS service comparisons reconcile saved groups by currency and withhold da
   assert.ok(missing);
   assert.equal(missing.coverage.current.amountsMissing,1);
   assert.deepEqual(missing.comparisons,[]);
+});
+
+const typed=(name:string,usageType:string,amount:string,currency='USD')=>({...service(name,amount,currency),usageType});
+
+test('Usage comparisons sum native costs by service and attribute only explicitly comparable tuples',()=>{
+  const from='2026-12-01',to='2026-12-02';
+  const previous=[typed('Compute','Hours','1'),typed('Compute','','2'),typed('Storage','Hours','0'),
+    typed('Storage','Sparse','7'),typed('Other','Hours','8','EUR')];
+  const current=[typed('Compute','Hours','1.000000000000000001'),typed('Compute','','-1'),typed('Storage','Hours','4'),
+    typed('Other','Hours','9','EUR')];
+  const saved=report(from,to,[{date:from,estimated:false,amounts:previous},{date:to,estimated:false,amounts:current}],'usage-service-type');
+  const result=compareAwsCostExplorerReport(saved,'day');
+  assert.ok(result);
+  assert.deepEqual(result.comparisons.map(r=>[r.currency,r.delta]),[['EUR','1'],['USD','-5.999999999999999999']]);
+  const usd=result.comparisons[1]!;
+  assert.deepEqual(usd.services.items.map(row=>[row.id,row.previous,row.current]),[['Compute','3','0.000000000000000001'],['Storage','7','4']]);
+  assert.deepEqual(usd.usageTypes?.items.map(row=>[row.id,row.previous,row.current,row.delta]),[
+    [JSON.stringify(['Compute','Hours']),'1','1.000000000000000001','0.000000000000000001'],
+    [JSON.stringify(['Storage','Hours']),'0','4','4']
+  ]);
+  assert.deepEqual(usd.usageTypes?.residual,{previous:'9',current:'-1',delta:'-10'});
+});
+
+test('Usage type comparisons withhold missing, malformed and duplicate tuple observations',()=>{
+  const from='2026-12-01',to='2026-12-02',row=typed('Compute','Hours','2');
+  const previous={date:from,estimated:false,amounts:[row]};
+  for (const current of [
+    {amounts:[row],missingUsageTypes:[{service:'Compute',usageType:''}]},
+    {amounts:[row,{...row,currency:'JPY'}]}, {amounts:[service('Compute','0')]},
+    {amounts:[{...row,usageType:'bad\u0000name'}]}, {amounts:[{...row,amount:'NaN'}]}
+  ]) {
+    const result=compareAwsCostExplorerReport(report(from,to,[previous,{...current,date:to,estimated:false}],'usage-service-type'),'day');
+    assert.equal(result?.coverage.current.amountsMissing,1);
+    assert.deepEqual(result?.comparisons,[]);
+  }
+});
+
+test('saved Usage reports with malformed dates or missing days cannot create comparisons',()=>{
+  const saved=report('2026-12-01','2026-12-02',[],'usage-service-type');
+  assert.equal(compareAwsCostExplorerReport({...saved,days:null} as unknown as AwsCostExplorerReport,'day'),null);
+  const malformed=compareAwsCostExplorerReport({...saved,days:[null]} as unknown as AwsCostExplorerReport,'day');
+  assert.deepEqual(malformed?.comparisons,[]);
+});
+
+test('Usage type month-to-date and weekly windows only attribute types observed on every included UTC date',()=>{
+  const from='2024-02-01',to='2024-03-14';
+  const readings=days(from,to).map(date=>({
+    date,estimated:false,amounts:[
+      typed('A',' ','1'),...(date==='2024-03-10'?[]:[typed('A','Hours','3')]),
+      typed('B','Hours',date<'2024-03-01'?'0':'2')
+    ]
+  }));
+  const saved=report(from,to,readings,'usage-service-type');
+  for (const [period,prior,current] of [['week','21','18'],['monthToDate','42','39']] as const) {
+    const result=compareAwsCostExplorerReport(saved,period)?.comparisons[0];
+    assert.ok(result);
+    assert.deepEqual(result.usageTypes?.items.map(item=>JSON.parse(item.id)),[['A',' '],['B','Hours']]);
+    assert.deepEqual(result.usageTypes?.residual,{previous:prior,current,delta:'-3'});
+  }
 });

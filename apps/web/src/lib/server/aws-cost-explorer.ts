@@ -1,7 +1,8 @@
 import { createToken, decryptCredentials, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
 import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
 import {
-  awsCostExplorerCostPerRequestUsd, awsCostExplorerInput, awsCostExplorerMaxRequests, readAwsCostExplorer,
+  awsCostExplorerCostPerRequestUsd, awsCostExplorerInput, awsCostExplorerMaxRequests, awsCostExplorerUsageTypeMaxReportBytes,
+  readAwsCostExplorer,
   type AwsCostExplorerInput, type AwsCostExplorerReport
 } from '../../../../../packages/providers/aws/cost-explorer.ts';
 import { findWorkspaceSession } from './auth.ts';
@@ -14,7 +15,19 @@ const quoteBudget = ['primary','USD',awsCostExplorerCostPerRequestUsd,awsCostExp
 
 // Older workers recognize only unprefixed quote budgets and saved-report credential digests.
 const usageScopePrefix = 'usage-service-v1:';
+const usageTypeScopePrefix = 'usage-service-type-v1:';
 const usageQuoteBudget = usageScopePrefix + quoteBudget;
+const usageTypeQuoteBudget = usageTypeScopePrefix + quoteBudget;
+
+function scopePrefix(grouping:AwsCostExplorerInput['grouping']):string|null {
+  switch (grouping) {
+    case 'total':
+    case 'service': return '';
+    case 'usage-service': return usageScopePrefix;
+    case 'usage-service-type': return usageTypeScopePrefix;
+    default: return null;
+  }
+}
 
 type ReadError = 'quoteUnavailable' | 'unavailable' | 'running'
   | 'credentialsChanged' | 'providerFailure' | 'unauthorized' | 'rateLimited' | 'tooLarge' | 'timeout';
@@ -58,12 +71,10 @@ export async function loadAwsCostExplorer(db: D1Database, id: string) {
   let saved: SavedReport | null = null;
   if (report && encrypted && fingerprint) {
     const digest = await digestToken(encrypted);
-    const usageOnly = fingerprint === usageScopePrefix + digest;
-    if (usageOnly || fingerprint === digest) {
+    if ([digest,usageScopePrefix+digest,usageTypeScopePrefix+digest].includes(fingerprint)) {
       const candidate = JSON.parse(report) as SavedReport | null;
-      if (usageOnly ? candidate?.grouping === 'usage-service' : candidate?.grouping === 'service' || candidate?.grouping === 'total') {
-        saved = candidate;
-      }
+      const prefix = candidate && scopePrefix(candidate.grouping);
+      if (prefix !== null && fingerprint === prefix + digest) saved = candidate;
     }
   }
   return {connection:{id:connectionId,label,status},available:!!encrypted && status !== 'paused',report:saved};
@@ -75,7 +86,9 @@ export async function prepareAwsCostExplorer(db: D1Database, id: string, token: 
   const [actor,grant] = await Promise.all([authorized(db,token),activeGrant(db,id)]);
   if (!actor) return failure('unauthorized',403);
   if (!grant) return failure('unavailable',409);
-  const usageOnly = input.grouping === 'usage-service';
+  const scope = scopePrefix(input.grouping);
+  if (scope === null) return failure('quoteUnavailable',409);
+  const usageOnly = scope !== '';
   const quoteId = createToken();
   const expires = now.getTime() + quoteLifetime;
   const [sessionHash,fingerprint] = await Promise.all([digestToken(token),digestToken(grant.encrypted)]);
@@ -89,7 +102,7 @@ export async function prepareAwsCostExplorer(db: D1Database, id: string, token: 
       state='prepared',running_until=NULL
     WHERE (aws_cost_explorer_reports.state<>'running' OR aws_cost_explorer_reports.running_until<=?)
       AND aws_cost_explorer_reports.retry_not_before<=?
-    RETURNING quote_id`).bind(quoteId,usageOnly ? usageQuoteBudget : quoteBudget,actor.id,sessionHash,grant.generation,fingerprint,
+    RETURNING quote_id`).bind(quoteId,scope + quoteBudget,actor.id,sessionHash,grant.generation,fingerprint,
       input.from,input.to,usageOnly ? 'service' : input.grouping,usageOnly ? 1 : 0,expires,
       id,grant.generation,grant.encrypted,now.getTime(),now.getTime()).first();
   if (!saved) return unavailableQuote(db,id,now.getTime());
@@ -122,12 +135,13 @@ export async function confirmAwsCostExplorer(env: Env, id: string, token: string
   const quote = await DB.prepare(`UPDATE aws_cost_explorer_reports SET state='running',running_until=?1
     WHERE connection_id=?2 AND quote_id=?3 AND actor_id=?4 AND actor_session_hash=?5
       AND generation=?6 AND credential_fingerprint=?7 AND expires_at>?8 AND state='prepared' AND retry_not_before<=?8
-      AND ((usage_only=0 AND quote_budget=?10) OR (usage_only=1 AND grouping='service' AND quote_budget=?11))
+      AND ((usage_only=0 AND quote_budget=?10) OR (usage_only=1 AND grouping='service' AND quote_budget IN (?11,?12)))
       AND EXISTS (SELECT 1 FROM connections c JOIN credentials k ON k.connection_id=c.id
         WHERE c.id=?2 AND c.provider_id='aws' AND c.status<>'paused' AND c.generation=?6 AND k.encrypted=?9)
     RETURNING start_date AS fromDate,end_date AS toDate,
-      CASE usage_only WHEN 1 THEN 'usage-service' ELSE grouping END AS grouping`).bind(ms+runLifetime,id,quoteId,actor.id,sessionHash,grant.generation,
-      fingerprint,ms,grant.encrypted,quoteBudget,usageQuoteBudget).first<{fromDate:string;toDate:string;grouping:AwsCostExplorerInput['grouping']}>();
+      CASE WHEN usage_only=0 THEN grouping WHEN quote_budget=?12 THEN 'usage-service-type' ELSE 'usage-service' END AS grouping`)
+    .bind(ms+runLifetime,id,quoteId,actor.id,sessionHash,grant.generation,
+      fingerprint,ms,grant.encrypted,quoteBudget,usageQuoteBudget,usageTypeQuoteBudget).first<{fromDate:string;toDate:string;grouping:AwsCostExplorerInput['grouping']}>();
   if (!quote) return unavailableQuote(DB,id,ms);
 
   const ensureCurrent = async (): Promise<Failure|null> => {
@@ -166,8 +180,11 @@ export async function confirmAwsCostExplorer(env: Env, id: string, token: string
   const changed = await ensureCurrent();
   if (changed) return finishFailure(changed);
   const encoded = JSON.stringify(report);
-  if (new TextEncoder().encode(encoded).byteLength > maxReportBytes) return finishFailure(failure('tooLarge',422));
-  const reportFingerprint = report.grouping === 'usage-service' ? usageScopePrefix + fingerprint : fingerprint;
+  const byteLimit=report.grouping==='usage-service-type' ? awsCostExplorerUsageTypeMaxReportBytes : maxReportBytes;
+  if (new TextEncoder().encode(encoded).byteLength > byteLimit) return finishFailure(failure('tooLarge',422));
+  const reportScope = scopePrefix(report.grouping);
+  if (reportScope === null || report.grouping !== quote.grouping) return finishFailure(failure('providerFailure',502));
+  const reportFingerprint = reportScope + fingerprint;
   const saved = await DB.prepare(`UPDATE aws_cost_explorer_reports SET state='completed',running_until=NULL,actor_session_hash=NULL,
       retry_not_before=0,report=?1,report_credential_fingerprint=?2
     WHERE connection_id=?3 AND quote_id=?4 AND state='running' AND running_until>?5

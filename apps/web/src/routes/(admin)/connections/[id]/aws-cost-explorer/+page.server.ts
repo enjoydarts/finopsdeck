@@ -7,9 +7,10 @@ import { compareAwsCostExplorerReport } from '$lib/server/aws-cost-explorer-comp
 import { reviewSavedAwsCostExplorerUsage } from '$lib/server/aws-cost-explorer-usage-review';
 import { awsCostExplorerDay } from '../../../../../../../../packages/plugin-sdk/src/aws-cost-explorer.ts';
 import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
-import { subtractDecimal } from '../../../../../../../../packages/pricing/src/decimal.ts';
+import { addDecimal, subtractDecimal } from '../../../../../../../../packages/pricing/src/decimal.ts';
 import {
-  awsCostExplorerCostPerRequestUsd, awsCostExplorerInput, awsCostExplorerMaxCostUsd, awsCostExplorerMaxDays, awsCostExplorerMaxRequests
+  awsCostExplorerCostPerRequestUsd, awsCostExplorerInput, awsCostExplorerMaxCostUsd, awsCostExplorerMaxDays, awsCostExplorerMaxRequests,
+  awsCostExplorerUsageTypeMaxGroups, awsCostExplorerUsageTypeMaxReportBytes
 } from '../../../../../../../../packages/providers/aws/cost-explorer.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -33,25 +34,39 @@ function selectedAnomalyDate(url: URL) {
   return extras.length === 0 && awsCostExplorerDay(value) ? value : undefined;
 }
 
+type ComparisonRow = NonNullable<ReturnType<typeof compareAwsCostExplorerReport>>['comparisons'][number];
+
+const fields = ['current','previous','delta'] as const;
+
+function dimensionPreview(dimension:ComparisonRow['services']) {
+  const ranked = dimension.items.toSorted((a,b)=>{
+    const difference = subtractDecimal(b.delta.replace(/^-/,''),a.delta.replace(/^-/,''));
+    return difference==='0' ? 0 : difference.startsWith('-') ? -1 : 1;
+  });
+  const items=ranked.slice(0,servicePreviewLimit);
+  const rest=ranked.slice(servicePreviewLimit);
+  const remainder = (field:typeof fields[number]) => rest.reduce((amount,item)=>addDecimal(amount,item[field]),'0');
+  const other=rest.length ? {count:rest.length,current:remainder('current'),previous:remainder('previous'),delta:remainder('delta')} : null;
+  return {items,other};
+}
+
 function comparisonPreview(comparison: ReturnType<typeof compareAwsCostExplorerReport>) {
   if (!comparison) return null;
   return {
     ...comparison,
-    comparisons: comparison.comparisons.map(({ currency, current, previous, delta, services }) => {
-      const items = services.items.toSorted((a, b) => {
-        const difference = subtractDecimal(b.delta.replace(/^-/, ''), a.delta.replace(/^-/, ''));
-        return difference === '0' ? 0 : difference.startsWith('-') ? -1 : 1;
-      }).slice(0, servicePreviewLimit);
-      const otherCount = services.items.length - items.length;
-      const remaining = (field: 'current' | 'previous' | 'delta', total: string) =>
-        items.reduce((amount, item) => subtractDecimal(amount, item[field]), total);
-      const other = otherCount ? {
-        count: otherCount,
-        current: remaining('current', current),
-        previous: remaining('previous', previous),
-        delta: remaining('delta', delta)
-      } : null;
-      return { currency, current, previous, delta, items, other };
+    comparisons: comparison.comparisons.map(({currency,current,previous,delta,services,usageTypes})=>{
+      const service=dimensionPreview(services);
+      const typed=usageTypes && dimensionPreview(usageTypes);
+      return {currency,current,previous,delta,...service,
+        ...(typed && usageTypes && {
+          ...(fields.some(field=>services.residual[field]!=='0') && {servicesResidual:services.residual}),
+          usageTypes:{items:typed.items,otherCount:typed.other?.count ?? 0,residual:{
+            current:addDecimal(usageTypes.residual.current,typed.other?.current ?? '0'),
+            previous:addDecimal(usageTypes.residual.previous,typed.other?.previous ?? '0'),
+            delta:addDecimal(usageTypes.residual.delta,typed.other?.delta ?? '0')
+          }}
+        })
+      };
     })
   };
 }
@@ -64,12 +79,12 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const comparisonSelection = selectedComparison(url);
   const comparison = saved.report ? comparisonPreview(compareAwsCostExplorerReport(saved.report, comparisonSelection ?? 'day')) : null;
   const requested = selectedAnomalyDate(url);
-  const anomalyDate = requested && saved.report?.grouping === 'usage-service' &&
-    requested >= saved.report.from && requested <= saved.report.to ? requested : null;
-  const anomaly = await reviewSavedAwsCostExplorerUsage(locals.env.DB,saved,anomalyDate ?? undefined);
-  return {...saved,comparisonSelection,comparison,anomalyDate,anomaly,
+  const dateInRange = requested && saved.report && requested >= saved.report.from && requested <= saved.report.to ? requested : undefined;
+  const anomaly = await reviewSavedAwsCostExplorerUsage(locals.env.DB,saved,dateInRange);
+  return {...saved,comparisonSelection,comparison,anomalyDate:anomaly && dateInRange ? dateInRange : null,anomaly,
     defaults:{from:day(7),to:day(1),grouping:'total' as const},maxDays:awsCostExplorerMaxDays,
-    maxRequests:awsCostExplorerMaxRequests,costPerRequestUsd:awsCostExplorerCostPerRequestUsd,maxCostUsd:awsCostExplorerMaxCostUsd};
+    maxRequests:awsCostExplorerMaxRequests,costPerRequestUsd:awsCostExplorerCostPerRequestUsd,maxCostUsd:awsCostExplorerMaxCostUsd,
+    usageTypeMaxGroups:awsCostExplorerUsageTypeMaxGroups,usageTypeMaxKiB:awsCostExplorerUsageTypeMaxReportBytes/1024};
 };
 
 export const actions: Actions = {

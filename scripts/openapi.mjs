@@ -1018,11 +1018,16 @@ const awsCostExplorerUsageAssessment = object({
     services:object({
       present:integers(0),comparable:integers(0),anomalous:integers(0),
       findings:{...array(object({service:text,assessment:ref('DailyCostAnomaly')})),maxItems:5}
-    })
-  }))
+    }),
+    usageTypes:{
+      ...object({present:integers(0),comparable:integers(0),anomalous:integers(0),unattributed:integers(0),
+        findings:{...array(object({service:text,usageType:text,assessment:ref('DailyCostAnomaly')})),maxItems:5}}),
+      description:'Present only for a saved report grouped by service and usage type. Blank usage types count as unattributed and are included in totals. Each finding requires at least seven explicitly observed baseline days for the same service, type and currency.'
+    }
+  },['account','services']))
 });
 const awsCostExplorerAnomalies = operation('getAwsCostExplorerAnomalies','Review a saved AWS usage charge anomaly',
-  'Reads the latest approved AWS primary billing-view report scoped to the Usage charge type in its original currencies. Optional date defaults to the last saved UTC day, whose estimate or missing status is reported explicitly. A workspace administrator or owner session is required. A paused connection, missing or differently scoped capture, or date outside the report returns null. Makes no AWS requests.',
+  'Reads the latest approved AWS primary billing-view report scoped to the Usage charge type in its original currencies. Optional date defaults to the last saved UTC day, whose estimate or missing status is reported explicitly. A capture grouped by service and usage type also returns usage type findings. A workspace administrator or owner session is required. A paused connection, missing or differently scoped capture, or date outside the report returns null. Makes no AWS requests.',
   [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},
     {name:'date',in:'query',schema:date,description:'Select an inclusive date from the captured UTC interval.'}],
   jsonResponse('Saved usage anomaly assessment and read time.',

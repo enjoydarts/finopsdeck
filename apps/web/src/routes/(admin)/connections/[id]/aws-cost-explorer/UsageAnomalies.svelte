@@ -37,6 +37,7 @@
   const amountFields = [
     ['observed', 'anomaly.observed'], ['expected', 'anomaly.expected'], ['delta', 'metric.delta']
   ] as const;
+  type Finding = { service: string; usageType?: string; assessment: DailyCostAnomaly };
 </script>
 
 {#snippet amount(value: string | null, currency: string)}
@@ -49,6 +50,54 @@
     to: formatCalendarDate(locale, end),
     count: formatNumber(locale, usableDays)
   })}
+{/snippet}
+
+{#snippet findingsTable(headingId: string, findings: readonly Finding[], anomalous: number, byUsageType = false)}
+  {#if findings.length}
+    {#if findings.length < anomalous}
+      <p class="assessment-meta">{t(locale, 'awsCostExplorer.anomalyMoreFindings', {
+        shown: formatNumber(locale, findings.length),
+        total: formatNumber(locale, anomalous)
+      })}</p>
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+    <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t(locale, byUsageType ? 'awsCostExplorer.serviceAndUsageType' : 'costChanges.service')}</th>
+            {#each amountFields as [field, label] (field)}
+              <th scope="col" class="numeric-value">{t(locale, label)}</th>
+            {/each}
+            <th scope="col">{t(locale, 'common.status')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each findings as { service, usageType, assessment } (JSON.stringify([service, usageType]))}
+            <tr data-aws-cost-explorer-anomaly-service={byUsageType ? undefined : service}
+              data-aws-cost-explorer-anomaly-usage-type={usageType}>
+              <th scope="row">
+                <bdi>{service}</bdi>
+                {#if byUsageType}
+                  <bdi class="table-secondary">{usageType || t(locale, 'awsCostExplorer.unassignedUsageType')}</bdi>
+                {/if}
+              </th>
+              {#each amountFields as [field] (field)}
+                <td class="numeric-value">{@render amount(assessment[field], assessment.currency)}</td>
+              {/each}
+              <td>
+                <strong>{t(locale, kindLabels[assessment.kind])}</strong>
+                <small class="table-secondary">{@render baseline(assessment.baseline)}</small>
+                {#if byUsageType && assessment.reason !== 'within_thresholds'}
+                  <small class="table-secondary">{t(locale, reasonLabels[assessment.reason])}</small>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
 {/snippet}
 
 <section id="aws-cost-explorer-anomalies" class="panel" aria-labelledby="aws-cost-explorer-anomaly-title"
@@ -70,7 +119,9 @@
     <button type="submit" class="button button-secondary">{t(locale, 'awsCostExplorer.anomalyReviewDate')}</button>
   </form>
   <p class="candidate-state">{t(locale, candidateLabels[anomaly.candidateState])}</p>
-  {#each anomaly.series as { account, services } (account.currency)}
+  {#each anomaly.series as { account, services, usageTypes } (account.currency)}
+    {@const serviceHeading = 'aws-cost-explorer-anomaly-services-' + account.currency}
+    {@const usageTypeHeading = 'aws-cost-explorer-anomaly-usage-types-' + account.currency}
     <div class="currency-assessment" data-aws-cost-explorer-anomaly-currency={account.currency}>
       <h3>{t(locale, 'awsCostExplorer.anomalyAccountTotal')} · <bdi>{account.currency}</bdi></h3>
       <dl class="assessment-amounts">
@@ -90,47 +141,26 @@
       <p class="assessment-meta">{formatAnomalyThresholds(locale, account.currency,
         account.thresholds.minimumAbsoluteIncrease, account.thresholds.minimumRelativeIncreaseBps)}</p>
 
-      <h4 id={'aws-cost-explorer-anomaly-services-' + account.currency}>{t(locale, 'awsCostExplorer.anomalyServices')}</h4>
+      <h4 id={serviceHeading}>{t(locale, 'awsCostExplorer.anomalyServices')}</h4>
       <p class="assessment-meta">{t(locale, 'awsCostExplorer.anomalyServiceCoverage', {
         comparable: formatNumber(locale, services.comparable),
         present: formatNumber(locale, services.present),
         anomalous: formatNumber(locale, services.anomalous)
       })}</p>
-      {#if services.findings.length}
-        {#if services.findings.length < services.anomalous}
-          <p class="assessment-meta">{t(locale, 'awsCostExplorer.anomalyMoreFindings', {
-            shown: formatNumber(locale, services.findings.length),
-            total: formatNumber(locale, services.anomalous)
+      {@render findingsTable(serviceHeading, services.findings, services.anomalous)}
+      {#if usageTypes}
+        <h4 id={usageTypeHeading}>{t(locale, 'awsCostExplorer.anomalyUsageTypes')}</h4>
+        <p class="assessment-meta">{t(locale, 'awsCostExplorer.anomalyUsageTypeCoverage', {
+          comparable: formatNumber(locale, usageTypes.comparable),
+          present: formatNumber(locale, usageTypes.present),
+          anomalous: formatNumber(locale, usageTypes.anomalous)
+        })}</p>
+        {#if usageTypes.unattributed}
+          <p class="assessment-meta">{t(locale, 'awsCostExplorer.anomalyUnassignedUsageTypes', {
+            count: formatNumber(locale, usageTypes.unattributed)
           })}</p>
         {/if}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
-        <div class="table-scroll" role="region" aria-labelledby={'aws-cost-explorer-anomaly-services-' + account.currency} tabindex="0">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{t(locale, 'costChanges.service')}</th>
-                {#each amountFields as [field, label] (field)}
-                  <th scope="col" class="numeric-value">{t(locale, label)}</th>
-                {/each}
-                <th scope="col">{t(locale, 'common.status')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each services.findings as { service, assessment } (service)}
-                <tr data-aws-cost-explorer-anomaly-service={service}>
-                  <th scope="row"><bdi>{service}</bdi></th>
-                  {#each amountFields as [field] (field)}
-                    <td class="numeric-value">{@render amount(assessment[field], assessment.currency)}</td>
-                  {/each}
-                  <td>
-                    <strong>{t(locale, kindLabels[assessment.kind])}</strong>
-                    <small class="table-secondary">{@render baseline(assessment.baseline)}</small>
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
+        {@render findingsTable(usageTypeHeading, usageTypes.findings, usageTypes.anomalous, true)}
       {/if}
     </div>
   {/each}

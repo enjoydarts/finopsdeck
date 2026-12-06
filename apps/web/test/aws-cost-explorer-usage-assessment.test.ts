@@ -73,14 +73,79 @@ test('a six-day baseline stays unavailable despite estimates, duplicates, incomp
   assert.deepEqual(series?.services,{present:1,comparable:0,anomalous:0,findings:[]});
 });
 
-test('service increases can stand out against a flat account, with complete explicit service baselines and exact top five ordering',()=>{
+test('sparse service history keeps legacy coverage while typed service and tuple findings use seven observations',()=>{
   const ids=['G','F','E','D','C','B','A'];
   const baseline=[...ids.map(id=>service(id,'0')),service('Offset','100')];
   const history=[...baselineDates,'2024-02-28'].map((date,index)=>day(date,
     index===0?baseline:[...baseline,service('Sparse','0')]));
   const current=[...ids.map(id=>service(id,id==='G'?'10.000000000000000001':'10')),service('Offset','0'),service('Sparse','30')];
-  const [series]=assessAwsCostExplorerUsage(capture([...history,day(target,current)]),target)!.series;
+  const report=capture([...history,day(target,current)]);
+  const [series]=assessAwsCostExplorerUsage(report,target)!.series;
   assert.equal(series!.account.kind,'normal');
   assert.deepEqual([series!.services.present,series!.services.comparable,series!.services.anomalous],[9,8,7]);
   assert.deepEqual(series!.services.findings.map(f=>f.service),['G','A','B','C','D']);
+
+  const typedDays=report.days.map(day=>({...day,amounts:day.amounts.map(row=>({...row,usageType:'Hours'}))}));
+  const [typedSeries]=assessAwsCostExplorerUsage({...report,grouping:'usage-service-type',days:typedDays},target)!.series;
+  for (const summary of [typedSeries!.services,typedSeries!.usageTypes!]) {
+    assert.deepEqual([summary.present,summary.comparable,summary.anomalous],[9,9,8]);
+    assert.deepEqual(summary.findings.map(f=>f.service),['Sparse','G','A','B','C']);
+  }
+});
+
+const typed=(name:string,usageType:string,amount:string,currency='USD')=>({...service(name,amount,currency),usageType});
+
+test('tuple findings use seven explicit days, exact native thresholds and expose increases hidden in flat services',()=>{
+  const baseline=[typed('Compute','Hours','0'),typed('Compute','','10'),typed('Storage','Hours','1'),
+    typed('Tax','Hours','1','EUR')];
+  const history=baselineDates.map(date=>day(date,baseline));
+  history.push(day('2024-02-28',[typed('Compute','','10'),typed('Storage','Hours','1')]));
+  const current=[typed('Compute','Hours','1.000000000000000001'),typed('Compute','','8.999999999999999999'),
+    typed('Storage','Hours','1'),typed('Storage','Sparse','9'),typed('Tax','Hours','2','EUR')];
+  const report={...capture([...history,day(target,current)]),grouping:'usage-service-type' as const};
+  const result=assessAwsCostExplorerUsage(report,target,[{currency:'EUR',minimumAbsoluteIncrease:'1.01',minimumRelativeIncreaseBps:0}]);
+  assert.ok(result);
+  const [eur,usd]=result.series;
+  assert.equal(eur?.usageTypes?.anomalous,0);
+  assert.ok(usd && usd.usageTypes);
+  assert.deepEqual(usd.services.findings.map(f=>f.service),['Storage']);
+  assert.deepEqual([usd.usageTypes.present,usd.usageTypes.comparable,usd.usageTypes.anomalous,usd.usageTypes.unattributed],[3,2,1,1]);
+  assert.deepEqual(usd.usageTypes.findings.map(f=>[f.service,f.usageType,f.assessment.baseline.usableDays,f.assessment.delta]),
+    [['Compute','Hours',7,'1.000000000000000001']]);
+});
+
+test('malformed, missing, estimated and negative tuple days are not evidence',()=>{
+  const good=typed('Compute','Hours','0');
+  const history=baselineDates.map(date=>day(date,[good]));
+  const current=day(target,[good]);
+  const cases:[Day,string][]=[
+    [{...current,missingUsageTypes:[{service:'Compute',usageType:''}]},'amounts_missing'],
+    [day(target,[good,{...good,currency:'JPY'}]),'amounts_missing'],
+    [day(target,[service('Compute','0')]),'amounts_missing'],
+    [day(target,[{...good,usageType:'bad\u0000name'}]),'amounts_missing'],
+    [day(target,[good,{...good,usageType:'Discount',amount:'-0.00001'}]),'adjustment'],
+    [{...current,estimated:true},'estimated'],
+    [{...current,estimated:null,amounts:[],missingUsageTypes:[{service:'Compute',usageType:''}]},'estimate_unknown']
+  ];
+  for (const [candidate,state] of cases) {
+    const report={...capture([...history,candidate]),grouping:'usage-service-type' as const};
+    const result=assessAwsCostExplorerUsage(report,target);
+    assert.equal(result?.candidateState,state);
+    assert.equal(result?.series[0]?.account.observed,null);
+    assert.deepEqual(result?.series[0]?.usageTypes,{present:0,comparable:0,anomalous:0,unattributed:0,findings:[]});
+  }
+});
+
+test('Usage findings are bounded after ranking all eligible tuples by exact absolute impact',()=>{
+  const names=['G','F','E','D','C','B','A'];
+  const rows=(candidate:boolean)=>names.map(name=>typed('Service',name,candidate?(name==='F'?'2.000000000000000001':'2'):'0'));
+  const report={...capture([...baselineDates.map(date=>day(date,rows(false))),day(target,rows(true))]),grouping:'usage-service-type' as const};
+  const result=assessAwsCostExplorerUsage(report,target)?.series[0]?.usageTypes;
+  assert.equal(result?.anomalous,7);
+  assert.deepEqual(result.findings.map(f=>f.usageType),['F','A','B','C','D']);
+});
+
+test('saved Usage reports without days have no assessment',()=>{
+  const invalid={...capture([]),days:undefined} as unknown as AwsCostExplorerReport;
+  assert.equal(assessAwsCostExplorerUsage(invalid,target),null);
 });
