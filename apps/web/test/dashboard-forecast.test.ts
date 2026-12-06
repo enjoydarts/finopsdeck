@@ -35,7 +35,7 @@ function fixture() {
       first: () => statement.get(...params) ?? null
     };
   }
-  const db = { prepare } as unknown as D1Database;
+  const db = { prepare,batch:(statements: ReturnType<typeof prepare>[]) => statements.map(statement=>statement.all()) } as unknown as D1Database;
 
   function connect(id: string, providerId = 'anthropic') {
     sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)

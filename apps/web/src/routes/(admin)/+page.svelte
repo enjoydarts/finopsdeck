@@ -17,6 +17,7 @@
   import DashboardBudget from './DashboardBudget.svelte';
   import DashboardMonth from './DashboardMonth.svelte';
   import DashboardResources from './DashboardResources.svelte';
+  import OverviewScopedFixedCosts from './OverviewScopedFixedCosts.svelte';
   import OverviewScopedForecast from './OverviewScopedForecast.svelte';
   import OverviewScopedSpend from './OverviewScopedSpend.svelte';
   import type { PageProps } from './$types';
@@ -84,8 +85,9 @@
   {#each visibleWidgets as widget (widget.id)}
     {#if widget.id === 'financialSummary' && data.scopedSpend}
       <OverviewScopedSpend report={data.scopedSpend} {locale} />
-    {:else if widget.id === 'monthOutlook' && data.scopedForecast}
-      <OverviewScopedForecast report={data.scopedForecast} {locale} />
+    {:else if widget.id === 'monthOutlook'}
+      {#if data.scopedForecast}<OverviewScopedForecast report={data.scopedForecast} {locale} />{/if}
+      {#if data.scopedFixedCosts}<OverviewScopedFixedCosts report={data.scopedFixedCosts} {locale} />{/if}
     {:else if widget.id === 'budgets' && data.scopedBudget}
       <DashboardBudget {locale} {timeZone} budgetProgress={data.scopedBudget.report} scope={data.scopedBudget.scope} />
     {:else if widget.id === 'resourceOutlook' && data.scopedResources}

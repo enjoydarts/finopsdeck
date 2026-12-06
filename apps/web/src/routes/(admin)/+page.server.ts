@@ -18,6 +18,7 @@ import type { DashboardWidgetId } from '$lib/dashboard-layout';
 import { findProvider } from '$lib/providers';
 import { loadOverviewScopedBudget } from '$lib/server/overview-scoped-budget';
 import { loadOverviewScopedForecast } from '$lib/server/overview-scoped-forecast';
+import { loadOverviewScopedFixedCosts } from '$lib/server/overview-scoped-fixed-costs';
 import { loadOverviewScopedResourceOutlook } from '$lib/server/overview-scoped-resource-outlook';
 import { loadOverviewScopedSpend } from '$lib/server/overview-scoped-spend';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -36,7 +37,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const aimlapiForecastScope = readForecastScope(url.searchParams,'aimlapiForecastConnection');
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
   const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts,
-    scopedSpend, scopedForecast, scopedBudget, scopedResources] = await Promise.all([
+    scopedSpend, scopedForecast, scopedFixedCosts, scopedBudget, scopedResources] = await Promise.all([
     dashboard(DB,{
       metrics:shows('financialSummary','overviewFacts','trendAndSources','observations'),
       history:shows('trendAndSources'),
@@ -63,6 +64,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       ? loadDashboardProjectCosts(DB,filters,url.searchParams,locals.settings.timeZone,now,{preserveDateFilters:true}) : null,
     visible.has('financialSummary') && filters.active ? loadOverviewScopedSpend(DB,filters,now) : null,
     visible.has('monthOutlook') && filters.active ? loadOverviewScopedForecast(DB,filters,now) : null,
+    visible.has('monthOutlook') && filters.active ? loadOverviewScopedFixedCosts(DB,filters,{now,authenticated:locals.authenticated}) : null,
     visible.has('budgets') && filters.active ? loadOverviewScopedBudget(DB,filters,now) : null,
     visible.has('resourceOutlook') && filters.active ? loadOverviewScopedResourceOutlook(DB,filters,{
       now,timeZone:locals.settings.timeZone,authenticated:locals.authenticated
@@ -95,7 +97,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedForecast, scopedBudget, scopedResources,
+    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedForecast, scopedFixedCosts, scopedBudget, scopedResources,
     layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
     layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };

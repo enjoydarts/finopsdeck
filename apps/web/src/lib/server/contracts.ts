@@ -45,7 +45,7 @@ export interface ContractLink extends Omit<ContractCharge,'evidence'|'sourceType
 }
 type SaveResult = {status:'saved'; id:string} | {status:'invalid'|'changed'|'locked'|'limit'};
 
-const activeLimit = 250;
+export const activeContractLimit = 250;
 const columns = {
   name:'name', billingMode:'billing_mode', connectionId:'connection_id', projectId:'project_id', url:'url',
   cadence:'cadence', startsOn:'starts_on', endsOn:'ends_on', firstRenewalOn:'first_renewal_on',
@@ -62,19 +62,42 @@ export async function getContract(db: D1Database, id: string) {
 export async function listContracts(db: D1Database, offset = 0) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('invalid_offset');
   return (await db.prepare(`SELECT ${selectContract} FROM fixed_contracts ORDER BY archived_at IS NOT NULL, name, id LIMIT ? OFFSET ?`)
-    .bind(activeLimit+1,offset).all<FixedContract>()).results;
+    .bind(activeContractLimit+1,offset).all<FixedContract>()).results;
 }
 
 export interface ContractBillingScope {
-  connectionId: string;
-  currency: string;
+  connectionId?: string;
+  projectId?: string;
+  currency?: string;
+}
+
+function contractBillingFilter(scope: ContractBillingScope, payer: string, currency: string) {
+  const conditions = [];
+  const args: string[] = [];
+  if (scope.connectionId !== undefined) {
+    conditions.push(`${payer} = ?`);
+    args.push(scope.connectionId);
+  }
+  if (scope.projectId !== undefined) {
+    conditions.push('c.project_id = ?');
+    args.push(scope.projectId);
+  }
+  if (scope.currency !== undefined) {
+    conditions.push(`${currency} = ?`);
+    args.push(scope.currency);
+  }
+  return {predicate:conditions.join(' AND ') || '1',args};
+}
+
+function activeContractsStatement(db: D1Database, scope: ContractBillingScope | undefined, limit: number) {
+  const filter = scope && contractBillingFilter(scope,'c.connection_id','c.currency');
+  return db.prepare(`SELECT ${selectContract} FROM fixed_contracts c WHERE archived_at IS NULL
+    ${filter ? 'AND ' + filter.predicate : ''}
+    ORDER BY name, id LIMIT ?`).bind(...(filter?.args ?? []),limit);
 }
 
 export async function listActiveContracts(db: D1Database, scope?: ContractBillingScope) {
-  return (await db.prepare(`SELECT ${selectContract} FROM fixed_contracts WHERE archived_at IS NULL
-    ${scope ? 'AND connection_id = ? AND currency = ?' : ''}
-    ORDER BY name, id LIMIT ?`)
-    .bind(...(scope ? [scope.connectionId,scope.currency] : []),activeLimit).all<FixedContract>()).results;
+  return (await activeContractsStatement(db,scope,activeContractLimit).all<FixedContract>()).results;
 }
 
 function validFee(value: unknown, maxLength=128): value is string {
@@ -125,7 +148,7 @@ export async function saveContract(db: D1Database, input: ContractInput, id?: st
     const created = await db.prepare(`INSERT INTO fixed_contracts(id, ${Object.values(columns).join(',')})
       SELECT ?, ${fields.map(() => '?').join(',')} WHERE ${referenceGuard}
       AND (SELECT count(*) FROM fixed_contracts WHERE archived_at IS NULL) < ? RETURNING id`)
-      .bind(newId,...values,...refs,activeLimit).first<{id:string}>();
+      .bind(newId,...values,...refs,activeContractLimit).first<{id:string}>();
     if (created) return {status:'saved',id:newId};
     const valid = await db.prepare(`SELECT 1 AS ok WHERE ${referenceGuard}`).bind(...refs).first();
     return {status:valid ? 'limit' : 'invalid'};
@@ -376,16 +399,30 @@ export async function listContractLinks(db: D1Database, id: string) {
     ORDER BY l.renewal_on DESC, l.linked_at DESC, l.id LIMIT 250`).bind(id).all<ContractLink>()).results;
 }
 
-/** Half-open renewal date window. A 1001st row signals the report cannot safely total the period. */
-export async function loadPeriodContractLinks(db: D1Database, fromDate: string, toDate: string, scope?: ContractBillingScope) {
+function periodContractLinksStatement(db: D1Database, fromDate: string, toDate: string, scope?: ContractBillingScope) {
   if (!isContractDate(fromDate) || !isContractDate(toDate) || fromDate >= toDate) throw new RangeError('invalid_contract_interval');
   // Keep conflicting links for selected active contracts so reconciliation can flag them for review.
-  const scopePredicate = scope ? `AND (
-    (c.archived_at IS NULL AND c.connection_id = ? AND c.currency = ?)
-    OR (c.archived_at IS NOT NULL AND l.connection_id = ? AND json_extract(l.snapshot,'$.currency') = ?)
+  const active = scope && contractBillingFilter(scope,'c.connection_id','c.currency');
+  const archived = scope && contractBillingFilter(scope,'l.connection_id',"json_extract(l.snapshot,'$.currency')");
+  const scopePredicate = active && archived ? `AND (
+    (c.archived_at IS NULL AND ${active.predicate})
+    OR (c.archived_at IS NOT NULL AND ${archived.predicate})
   )` : '';
-  const scopeParams = scope ? [scope.connectionId,scope.currency,scope.connectionId,scope.currency] : [];
-  return (await db.prepare(`${selectLinks} WHERE l.renewal_on >= ? AND l.renewal_on < ? AND l.unlinked_at IS NULL
+  const scopeParams = [...(active?.args ?? []),...(archived?.args ?? [])];
+  return db.prepare(`${selectLinks} WHERE l.renewal_on >= ? AND l.renewal_on < ? AND l.unlinked_at IS NULL
     ${scopePredicate}
-    ORDER BY l.renewal_on, l.contract_id LIMIT 1001`).bind(fromDate,toDate,...scopeParams).all<ContractLink>()).results;
+    ORDER BY l.renewal_on, l.contract_id LIMIT 1001`).bind(fromDate,toDate,...scopeParams);
+}
+
+/** Half-open renewal date window. A 1001st row signals the report cannot safely total the period. */
+export async function loadPeriodContractLinks(db: D1Database, fromDate: string, toDate: string, scope?: ContractBillingScope) {
+  return (await periodContractLinksStatement(db,fromDate,toDate,scope).all<ContractLink>()).results;
+}
+
+/** Read current contract terms and the selected links in one snapshot. */
+export async function loadScopedContractInputs(db: D1Database, fromDate: string, toDate: string, scope: ContractBillingScope) {
+  const [contracts,links] = await db.batch<FixedContract | ContractLink>([
+    activeContractsStatement(db,scope,activeContractLimit+1),periodContractLinksStatement(db,fromDate,toDate,scope)
+  ]);
+  return {contracts:contracts!.results as FixedContract[],links:links!.results as ContractLink[]};
 }

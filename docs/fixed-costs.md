@@ -10,6 +10,16 @@ Taxes included in the quote are counted once. Add a known tax amount to a tax-ex
 
 From **Cloudflare account billing**, select **Registrar registrations** to check a domain's expiry and auto-renew state. Open the manual annual contract form from an active domain to prefill its connection and name. Use the expected renewal date, amount and currency from your billing evidence. [Cloudflare Registrar review](audits/cloudflare.md#registrar-registration-and-renewal-review)
 
+## Review fixed costs in a filtered Overview
+
+With **Monthly comparison and forecast** visible, select a billing connection or a project in **Overview**. Use the **Billing** category or leave the category set to **All**. Leave the date filters clear or select the entire current UTC calendar month. A partial or historical date range shows a message about the supported period.
+
+Selecting both a connection and a project requires a contract to match both. A project selection on its own includes manual contracts assigned directly to it. The original-currency filter applies to the payment schedule and matched fees.
+
+The schedule shows scheduled payments, matched billed fees, the portion from recorded Cloudflare invoice lines, and the count of unresolved renewals for each original currency. A known zero is shown as zero. Conflicting payer or currency evidence on an active contract requires review. Archived fee matches use the saved payer and original currency. Open a dated renewal to review its contract evidence.
+
+This section is available for connections without a supported usage forecast. The payment schedule and variable usage forecast appear separately. Where the existing model supports a combined estimate, it requires matching connection, original currency, and UTC month with resolved fee evidence.
+
 ## Match an invoice
 
 Open a contract, select its renewal date, and choose the billed ledger item that represents that fee. The connection, currency, exact gross amount and applicable date must agree. Shared billing evidence can match one renewal across connections. Lookalike records with an unresolved payer block a second match. A material change between selection and submission requires a fresh selection. A later correction or removed source prompts a reconciliation review.

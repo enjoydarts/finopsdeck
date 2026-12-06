@@ -4,7 +4,7 @@ import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts
 import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
-import { listActiveContracts, loadPeriodContractLinks, type ContractBillingScope, type ContractLink, type FixedContract } from './contracts.ts';
+import { activeContractLimit, listActiveContracts, loadPeriodContractLinks, loadScopedContractInputs, type ContractBillingScope, type ContractLink, type FixedContract } from './contracts.ts';
 import { loadCurrentForecasts, type ForecastOptions, type UtcReportedForecastCoverage } from './forecasts.ts';
 import type { CloudflareForecastCoverage } from './cloudflare-cost-forecast.ts';
 
@@ -101,7 +101,7 @@ function totalsFor(currency: string, rows: Occurrence[]): Total {
 }
 
 export function summarizeFixedCosts(contracts: readonly FixedContract[], links: readonly ContractLink[],
-  periodStart: string, periodEnd: string): FixedCostReport {
+  periodStart: string, periodEnd: string, scopedLinks = false): FixedCostReport {
   const empty = { periodStart,periodEnd,rows:[],totals:[] };
   if (links.length > linkLimit) return { ...empty,truncated:true };
   const byEvent = new Map(links.filter(link => link.status !== 'unlinked' &&
@@ -126,7 +126,18 @@ export function summarizeFixedCosts(contracts: readonly FixedContract[], links: 
   }
 
   // Ending or archiving a contract does not remove an already matched billed charge.
+  const active = scopedLinks ? new Map(contracts.filter(contract=>contract.archivedAt === null).map(contract=>[contract.id,contract]))
+    : null;
   for (const link of byEvent.values()) {
+    const contract = active?.get(link.contractId);
+    if (contract && (contract.connectionId !== link.connectionId || contract.currency !== link.currency)) {
+      // A changed renewal can leave a link without a current occurrence. Keep any conflicting
+      // evidence under the active contract's scope rather than reporting it as a matched bill.
+      rows.push({contractId:contract.id,contractName:contract.name,connectionId:contract.connectionId,
+        projectId:contract.projectId,renewalOn:link.renewalOn,quoted:contractAmounts(contract,contract.cadence).quoted,
+        payable:null,billed:null,state:'review'});
+      continue;
+    }
     const billed = link.status === 'paid' || link.status === 'recorded' ? money(link.currency,link.amount) : null;
     const { contractId,contractName,connectionId,projectId,renewalOn } = link;
     rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted:money(link.currency,link.amount),
@@ -165,16 +176,25 @@ export function addFixedCosts(row: VariableForecast, report: FixedCostReport): C
   };
 }
 
-async function loadFixedCostsForPeriod(db: D1Database, periodStart: string, periodEnd: string, scope?: ContractBillingScope) {
+async function loadFixedCostsForPeriod(db: D1Database, periodStart: string, periodEnd: string) {
   const [contracts,links] = await Promise.all([
-    listActiveContracts(db,scope),loadPeriodContractLinks(db,periodStart,periodEnd,scope)
+    listActiveContracts(db),loadPeriodContractLinks(db,periodStart,periodEnd)
   ]);
   return summarizeFixedCosts(contracts,links,periodStart,periodEnd);
 }
 
-export async function loadFixedCostForecast(db: D1Database, now = new Date()) {
+async function loadScopedFixedCostsForPeriod(db: D1Database, periodStart: string, periodEnd: string, scope: ContractBillingScope) {
+  const {contracts,links} = await loadScopedContractInputs(db,periodStart,periodEnd,scope);
+  if (contracts.length > activeContractLimit) return {periodStart,periodEnd,rows:[],totals:[],truncated:true};
+  return summarizeFixedCosts(contracts,links,periodStart,periodEnd,true);
+}
+
+export async function loadFixedCostForecast(db: D1Database, now = new Date(), scope?: ContractBillingScope): Promise<FixedCostReport> {
   const period = utcCalendarMonth(now.toISOString());
-  return loadFixedCostsForPeriod(db,period.periodStart.slice(0,10),period.periodEnd.slice(0,10));
+  const periodStart = period.periodStart.slice(0,10);
+  const periodEnd = period.periodEnd.slice(0,10);
+  return scope ? loadScopedFixedCostsForPeriod(db,periodStart,periodEnd,scope)
+    : loadFixedCostsForPeriod(db,periodStart,periodEnd);
 }
 
 export async function loadScopedForecastFixedCosts(db: D1Database, row: VariableForecast & FixedCostForecastSource,
@@ -190,7 +210,7 @@ export async function loadScopedForecastFixedCosts(db: D1Database, row: Variable
   const aimlapiWalletUsage = row.providerId === 'aimlapi' && row.method === 'utc_daily_reported_cost_run_rate';
   if (!(anthropicUsage || aimlapiWalletUsage) || !supportsFixedCosts(row)) return null;
   const scope = { connectionId: row.connectionId,currency: row.currency };
-  return addFixedCosts(row,await loadFixedCostsForPeriod(db,periodStart,periodEnd,scope));
+  return addFixedCosts(row,await loadScopedFixedCostsForPeriod(db,periodStart,periodEnd,scope));
 }
 
 export async function loadMonthlyForecastWithContracts(db: D1Database, options: ForecastOptions = {}) {

@@ -191,6 +191,20 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
     assert.match(cloudflareScoped,/data-forecast-backtest-actual="56\.874999999999999999"/);
     assert.doesNotMatch(cloudflareScoped,/data-overview-forecast-combined=|data-overview-forecast-currency="EUR"/);
 
+    const fullMonthScope = {connection:primary.id,section:'billing',currency:'USD',from:'2026-12-01',to:'2026-12-31'};
+    const fixedOverview = (scope = fullMonthScope) => forecastHtml('/?'+new URLSearchParams(scope));
+    const fixedSchedule = /<section\b(?=[^>]*id="overview-scoped-fixed-costs")[^>]*>[\s\S]*?<\/section>/;
+    const fee = (html,label) => html.match(new RegExp(`<dt\\b[^>]*>${label}</dt>\\s*<dd\\b[^>]*>([\\s\\S]*?)</dd>`))?.[1]
+      .replaceAll(/<span\b[^>]*>[\s\S]*?<\/span>|<!--[\s\S]*?-->/g,'').trim().replaceAll(/\s+/g,' ') ?? '';
+    const plannedOverview = await fixedOverview();
+    assert.match(plannedOverview,/data-overview-forecast-estimate="193\.750000000000000031"/);
+    const plannedSchedule = plannedOverview.match(fixedSchedule)?.[0];
+    assert.ok(plannedSchedule,'the full UTC month shows the selected connection’s standalone fixed schedule');
+    assert.match(plannedSchedule,/data-forecast-fixed-currency="USD"/);
+    assert.equal(fee(plannedSchedule,'Scheduled payments'),'USD 7.25');
+    assert.equal(fee(plannedSchedule,'Matched billed fees'),'USD 0.00');
+    assert.doesNotMatch(plannedSchedule,/data-cloudflare-recorded-invoice-billed=/);
+
     const contractUrl='/costs/contracts/'+contractId;
     const renewalQuery='renewalOn='+renewal;
     const recordForm=await forecastHtml(contractUrl+'?'+renewalQuery);
@@ -237,6 +251,15 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
       assert.match(html,/data-cloudflare-recorded-invoice-billed="7.25"/);
       assert.doesNotMatch(html,/IN-1234/);
     }
+    const recordedOverview = await fixedOverview();
+    const recordedSchedule = recordedOverview.match(fixedSchedule)?.[0] ?? '';
+    assert.equal(fee(recordedSchedule,'Scheduled payments'),'USD 0.00');
+    assert.equal(fee(recordedSchedule,'Matched billed fees'),'USD 7.25');
+    assert.match(recordedSchedule,/data-cloudflare-recorded-invoice-billed="7\.25"/);
+    assert.match(recordedOverview,/data-overview-forecast-estimate="193\.750000000000000031"/);
+    assert.doesNotMatch(recordedOverview,/data-overview-forecast-combined=|IN-1234/);
+    const otherCurrency = (await fixedOverview({...fullMonthScope,currency:'EUR'})).match(fixedSchedule)?.[0] ?? '';
+    assert.doesNotMatch(otherCurrency,/7\.25|data-forecast-fixed-currency="USD"/);
 
     await DB.batch([seedConnection(secondary),...[1,2,3].map(day => seedReceipt(secondary.id,secondPayer,'2026-12-0'+day,
       '2026-12-0'+(day+1)+'T06:00:00.000Z',[['EUR',metric,'2.5',monthStart,false]]))]);
