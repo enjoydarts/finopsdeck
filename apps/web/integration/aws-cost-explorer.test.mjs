@@ -170,6 +170,22 @@ function fixtureWorker(main) {
         return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
           ...(second ? {} : {NextPageToken:'fixture-usage-tail'})},'1.1');
       }
+      if (mode === 'usage-forecast') {
+        if (body.TimePeriod.Start !== '2026-11-01' || body.TimePeriod.End !== '2026-12-05' ||
+            body.Granularity !== 'DAILY' || body.GroupBy?.map(group=>group.Key).join(',') !== 'SERVICE,USAGE_TYPE' ||
+            body.Metrics?.join(',') !== 'UnblendedCost' || body.Filter?.Dimensions?.Key !== 'RECORD_TYPE' ||
+            body.Filter.Dimensions.Values.join(',') !== 'Usage') throw new Error('Unexpected forecast fixture scope');
+        const results = Array.from({length:34},(_,index)=>{
+          const start = Date.parse('2026-11-01')+index*86_400_000;
+          const date = offset => new ActualDate(start+offset*86_400_000).toISOString().slice(0,10);
+          const charge = index<23 ? '1' : index<30 ? '2' : String(index-29);
+          return {TimePeriod:{Start:date(0),End:date(1)},Estimated:index===33,Total:{},Groups:[
+            {Keys:['Amazon EC2','Requests'],Metrics:amount(charge)},
+            {Keys:['Amazon S3',''],Metrics:amount('0')}
+          ]};
+        });
+        return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:results},'1.1');
+      }
       if (mode === 'usage-type-group-limit' || mode === 'usage-type-byte-limit') {
         if (body.GroupBy?.map(dimension=>dimension.Key).join(',') !== 'SERVICE,USAGE_TYPE')
           throw new Error('Unexpected grouping used for size test');
@@ -729,4 +745,70 @@ test('AWS approved usage-type detail reconciles two dimensions and finds a hidde
     assert.equal(await saved(),lastGood);
     assert.equal((await paid()).length,attempts+1,'no further request after the typed capture fails');
   }
+});
+
+
+test('AWS Usage monthly forecast shares the saved projection across the connection, REST and MCP', {timeout:60_000}, async t=>{
+  const {DB,id,path,get,mcp,configure,prepare,confirm,paid,member,rows}=await awsFixture(t);
+  const endpoint='/api/v1/aws-cost-explorer-usage-forecast?connectionId='+id;
+  const tool='get_aws_cost_explorer_usage_forecast';
+  const args={connectionId:id};
+  const json=(url,headers)=>get(url,{accept:'application/json',...headers});
+  const viewer=await member('viewer');
+  const admin=await member('admin');
+  const readToken=token();
+  await DB.prepare("INSERT INTO access_tokens (id,token_hash,label,scope,created_at,expires_at) VALUES (?,?,?,'read',?,?)")
+    .bind(crypto.randomUUID(),await digestToken(readToken),'fixture',observedAt,Date.parse(observedAt)+86_400_000).run();
+  assert.equal((await json(endpoint,{cookie:''})).status,401);
+  for (const denied of [viewer,{cookie:'',authorization:'Bearer '+readToken}]) {
+    assert.equal((await json(endpoint,denied)).status,403);
+    const result=await (await mcp(tool,args,denied)).json();
+    assert.equal(result.result?.isError,true,JSON.stringify(result));
+  }
+  const unsupported=await prepare();
+  assert.equal((await confirm(unsupported)).status,303);
+  assert.equal((await (await json(endpoint)).json()).data,null);
+  const evidence=()=>rows('SELECT id,source_hash FROM aws_focus_batches ORDER BY id');
+  const focusBefore=await evidence();
+
+  await configure(1200,'usage-forecast');
+  const quote=await prepare({from:'2026-11-01',to:'2026-12-04',grouping:'usage-service-type'},admin);
+  assert.equal((await confirm(quote,admin)).status,303);
+  const captures=await paid();
+  assert.equal(captures.length,3);
+  assert.deepEqual(captures.at(-1).Filter,{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}});
+
+  const response=await json(endpoint,admin);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const {data,meta}=await response.json();
+  assert.equal(data.source,'aws-cost-explorer-primary-usage');
+  assert.equal(data.method,'utc-daily-mean');
+  assert.equal(data.periodStart,'2026-12-01');
+  assert.equal(data.periodEnd,'2027-01-01');
+  assert.deepEqual(data.rows,[{currency:'USD',status:'ready',projection:{
+    observedDays:3,observedThrough:'2026-12-03',observedAmount:'6',
+    monthEndAmount:'62',lowerAmount:'34',upperAmount:'90'
+  },backtest:{
+    periodStart:'2026-11-01',periodEnd:'2026-12-01',forecastDate:'2026-11-24',
+    forecastAmount:'30',actualAmount:'37',absoluteError:'7'
+  }}]);
+  const reply=await mcp(tool,args,admin);
+  assert.equal(reply.status,200);
+  assert.deepEqual((await reply.json()).result.structuredContent,{data,asOf:meta.asOf});
+  for (const invalid of [endpoint+'&connectionId='+id,endpoint+'&date=2026-12-04',endpoint.replace(id,'bad')]) {
+    assert.equal((await json(invalid,admin)).status,400);
+  }
+  const page=await get(path,admin);
+  assert.equal(page.status,200);
+  const html=await page.text();
+  assert.match(html,/id="aws-cost-explorer-usage-forecast"/);
+  assert.match(html,/USD\s*62(?:[.,]00)?/);
+  await DB.prepare("UPDATE connections SET status='paused' WHERE id=?").bind(id).run();
+  assert.equal((await (await json(endpoint,admin)).json()).data,null);
+  await DB.prepare("UPDATE connections SET status='connected' WHERE id=?").bind(id).run();
+  await DB.prepare('UPDATE credentials SET encrypted=? WHERE connection_id=?').bind('rotated-fixture',id).run();
+  assert.equal((await (await json(endpoint,admin)).json()).data,null);
+  assert.deepEqual(await paid(),captures,'opening any forecast surface never contacts AWS');
+  assert.deepEqual(await evidence(),focusBefore);
 });

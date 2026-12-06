@@ -1003,6 +1003,257 @@
         ]
       }
     },
+    "/api/v1/aws-cost-explorer-usage-forecast": {
+      "get": {
+        "operationId": "getAwsCostExplorerUsageForecast",
+        "summary": "Forecast a saved AWS Usage charge series",
+        "description": "Projects the Usage charge type from one saved primary billing-view report in the original currencies, with a retrospective comparison for a complete preceding UTC month. Daily amounts must be non-estimated and explicitly present. The projection requires at least three contiguous dates starting at month start and permits up to three closed dates after that prefix. Every omitted date inside the capture must have an explicit AWS estimate flag. Invoice totals and commitment-covered usage are outside this scope. Requires a workspace administrator or owner session and makes no AWS requests.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved AWS Usage forecast evidence and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "method",
+                            "observedAt",
+                            "from",
+                            "to",
+                            "periodStart",
+                            "periodEnd",
+                            "rows"
+                          ],
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "aws-cost-explorer-primary-usage"
+                              ]
+                            },
+                            "method": {
+                              "type": "string",
+                              "enum": [
+                                "utc-daily-mean"
+                              ]
+                            },
+                            "observedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "from": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "to": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "periodStart": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "periodEnd": {
+                              "type": "string",
+                              "format": "date",
+                              "description": "Exclusive UTC end of the current calendar month."
+                            },
+                            "rows": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "currency",
+                                  "status",
+                                  "projection",
+                                  "backtest"
+                                ],
+                                "properties": {
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "ISO currency code in which the amount was reported."
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ready",
+                                      "shortHistory",
+                                      "stale",
+                                      "missingEvidence",
+                                      "adjustment"
+                                    ]
+                                  },
+                                  "projection": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "required": [
+                                          "observedDays",
+                                          "observedThrough",
+                                          "observedAmount",
+                                          "monthEndAmount",
+                                          "lowerAmount",
+                                          "upperAmount"
+                                        ],
+                                        "properties": {
+                                          "observedDays": {
+                                            "type": "integer",
+                                            "minimum": 3,
+                                            "maximum": 30
+                                          },
+                                          "observedThrough": {
+                                            "type": "string",
+                                            "format": "date",
+                                            "description": "Inclusive last non-estimated day used in the projection."
+                                          },
+                                          "observedAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          },
+                                          "monthEndAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          },
+                                          "lowerAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          },
+                                          "upperAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "backtest": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "required": [
+                                          "periodStart",
+                                          "periodEnd",
+                                          "forecastDate",
+                                          "forecastAmount",
+                                          "actualAmount",
+                                          "absoluteError"
+                                        ],
+                                        "properties": {
+                                          "periodStart": {
+                                            "type": "string",
+                                            "format": "date"
+                                          },
+                                          "periodEnd": {
+                                            "type": "string",
+                                            "format": "date",
+                                            "description": "Exclusive UTC end of the preceding calendar month."
+                                          },
+                                          "forecastDate": {
+                                            "type": "string",
+                                            "format": "date",
+                                            "description": "First omitted UTC day at a cutoff seven days before the end of the month."
+                                          },
+                                          "forecastAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          },
+                                          "actualAmount": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          },
+                                          "absoluteError": {
+                                            "type": "string",
+                                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                            "description": "Exact decimal string without exponent notation."
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "AdministratorSession": []
+          }
+        ]
+      }
+    },
     "/api/v1/neon-free-compute": {
       "get": {
         "operationId": "getNeonFreeCompute",

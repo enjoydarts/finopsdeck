@@ -1033,6 +1033,25 @@ const awsCostExplorerAnomalies = operation('getAwsCostExplorerAnomalies','Review
   jsonResponse('Saved usage anomaly assessment and read time.',
     object({data:nullable(awsCostExplorerUsageAssessment),meta:object({asOf:utc})})),[400,403]);
 
+const awsCostExplorerUsageForecast = operation('getAwsCostExplorerUsageForecast','Forecast a saved AWS Usage charge series',
+  'Projects the Usage charge type from one saved primary billing-view report in the original currencies, with a retrospective comparison for a complete preceding UTC month. Daily amounts must be non-estimated and explicitly present. The projection requires at least three contiguous dates starting at month start and permits up to three closed dates after that prefix. Every omitted date inside the capture must have an explicit AWS estimate flag. Invoice totals and commitment-covered usage are outside this scope. Requires a workspace administrator or owner session and makes no AWS requests.',
+  [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+  jsonResponse('Saved AWS Usage forecast evidence and read time.',object({data:nullable(object({
+    source:choices('aws-cost-explorer-primary-usage'),method:choices('utc-daily-mean'),observedAt:utc,from:date,to:date,
+    periodStart:date,periodEnd:{...date,description:'Exclusive UTC end of the current calendar month.'},
+    rows:array(object({
+      currency,status:choices('ready','shortHistory','stale','missingEvidence','adjustment'),
+      projection:nullable(object({observedDays:integers(3,30),
+        observedThrough:{...date,description:'Inclusive last non-estimated day used in the projection.'},
+        observedAmount:decimal,monthEndAmount:decimal,lowerAmount:decimal,upperAmount:decimal})),
+      backtest:nullable(object({
+        periodStart:date,periodEnd:{...date,description:'Exclusive UTC end of the preceding calendar month.'},
+        forecastDate:{...date,description:'First omitted UTC day at a cutoff seven days before the end of the month.'},
+        forecastAmount:decimal,actualAmount:decimal,absoluteError:decimal
+      }))
+    }))
+  })),meta:object({asOf:utc})})),[400,403]);
+
 const document = {
   openapi: '3.1.0',
   info: {
@@ -1077,6 +1096,9 @@ const document = {
         object({data:ref('NeonFreeStorage'),meta:object({asOf:utc})})),[400]),
     '/api/v1/aws-cost-explorer-anomalies': {
       get: {...awsCostExplorerAnomalies.get,security:[{AdministratorSession:[]}]}
+    },
+    '/api/v1/aws-cost-explorer-usage-forecast': {
+      get: {...awsCostExplorerUsageForecast.get,security:[{AdministratorSession:[]}]}
     },
     '/api/v1/neon-free-compute': operation('getNeonFreeCompute','Get Neon Free compute allowances',
       'Reads saved per-project approximate compute usage, the published Free allowance, and eligible limit forecasts for a verified native Free organization. Missing inventory or measurements stay unavailable. Makes no provider requests.',

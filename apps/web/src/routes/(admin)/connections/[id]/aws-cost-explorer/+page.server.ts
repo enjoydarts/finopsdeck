@@ -4,6 +4,7 @@ import { sessionCookie } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
 import { confirmAwsCostExplorer, loadAwsCostExplorer, prepareAwsCostExplorer } from '$lib/server/aws-cost-explorer';
 import { compareAwsCostExplorerReport } from '$lib/server/aws-cost-explorer-comparison';
+import { reviewSavedAwsCostExplorerUsageForecast } from '$lib/server/aws-cost-explorer-usage-forecast';
 import { reviewSavedAwsCostExplorerUsage } from '$lib/server/aws-cost-explorer-usage-review';
 import { awsCostExplorerDay } from '../../../../../../../../packages/plugin-sdk/src/aws-cost-explorer.ts';
 import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
@@ -81,7 +82,8 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const requested = selectedAnomalyDate(url);
   const dateInRange = requested && saved.report && requested >= saved.report.from && requested <= saved.report.to ? requested : undefined;
   const anomaly = await reviewSavedAwsCostExplorerUsage(locals.env.DB,saved,dateInRange);
-  return {...saved,comparisonSelection,comparison,anomalyDate:anomaly && dateInRange ? dateInRange : null,anomaly,
+  const forecast = reviewSavedAwsCostExplorerUsageForecast(saved,new Date(now));
+  return {...saved,comparisonSelection,comparison,anomalyDate:anomaly && dateInRange ? dateInRange : null,anomaly,forecast,
     defaults:{from:day(7),to:day(1),grouping:'total' as const},maxDays:awsCostExplorerMaxDays,
     maxRequests:awsCostExplorerMaxRequests,costPerRequestUsd:awsCostExplorerCostPerRequestUsd,maxCostUsd:awsCostExplorerMaxCostUsd,
     usageTypeMaxGroups:awsCostExplorerUsageTypeMaxGroups,usageTypeMaxKiB:awsCostExplorerUsageTypeMaxReportBytes/1024};

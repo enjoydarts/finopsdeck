@@ -6,6 +6,7 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connection, connections, queryMetrics } from '$lib/server/data';
 import { parseWindow } from '$lib/server/api-format';
+import { awsCostExplorerUsageForecastScope, readAwsCostExplorerUsageForecast } from '$lib/server/aws-cost-explorer-usage-forecast';
 import { awsCostExplorerUsageScope, readAwsCostExplorerUsage } from '$lib/server/aws-cost-explorer-usage-review';
 import { readBoundedBody } from '$lib/server/request-body';
 import { costAnomalyProviders, loadSelectedCostAnomalies } from '$lib/server/cost-anomaly-providers';
@@ -110,6 +111,16 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     }
     const asOf = new Date().toISOString();
     return toolResult(await readAwsCostExplorerUsage(db,selection),asOf);
+  });
+  server.registerTool('get_aws_cost_explorer_usage_forecast',{
+    description:t(locals.locale,'awsCostExplorer.usageForecastScope'),
+    inputSchema:awsCostExplorerUsageForecastScope,annotations
+  },async (selection) => {
+    if (!hasWorkspacePermission(locals.member?.role,'admin')) {
+      return { isError: true, content: [{ type: 'text', text: t(locals.locale,'error.forbidden') }] };
+    }
+    const now = new Date();
+    return toolResult(await readAwsCostExplorerUsageForecast(db,selection,now),now.toISOString());
   });
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({

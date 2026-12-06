@@ -6,6 +6,7 @@
   import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
   import { addDecimal } from '../../../../../../../../packages/pricing/src/decimal.ts';
   import UsageAnomalies from './UsageAnomalies.svelte';
+  import UsageForecast from './UsageForecast.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -221,6 +222,8 @@
   {/each}
   <td class="numeric-value"><bdi>{formatAlertValue(locale, row.delta, currency, 'money')}</bdi></td>
 {/snippet}
+
+<UsageForecast {locale} forecast={data.forecast} />
 
 {#if report}
   {#if data.anomaly}

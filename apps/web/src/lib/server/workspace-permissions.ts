@@ -93,6 +93,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/usage',page('viewer')],
   ['/api/v1/[collection]',workspaceRead],
   ['/api/v1/aws-cost-explorer-anomalies',workspaceRead],
+  ['/api/v1/aws-cost-explorer-usage-forecast',workspaceRead],
   ['/api/v1/business-unit-costs',workspaceRead],
   ['/api/v1/connections/[id]',workspaceRead],
   ['/api/v1/health',workspaceRead],
