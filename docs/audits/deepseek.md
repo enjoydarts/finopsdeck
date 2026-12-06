@@ -28,6 +28,8 @@ DeepSeek's platform Usage page provides date and key filters and a ZIP containin
 
 Per-request inference responses can report token usage. Reading an entire account's historical inference traffic would require a separate reporting source. Published model prices vary by model, input cache category and output, and some tools use separate charging units. The public concurrency table describes model-specific account defaults and a request process for higher capacity. Actual account concurrency, usage, remaining requests, recurring free allowances, negotiated prices and reset times remain unverified. The collector performs no inference, sends no paid probe and derives no account allowance or charge from those tables. [Token usage](https://api-docs.deepseek.com/quick_start/token_usage/) · [Rates and deduction rules](https://api-docs.deepseek.com/quick_start/pricing/) · [Concurrency and capacity requests](https://api-docs.deepseek.com/quick_start/rate_limit/)
 
+Public sources were rechecked on December 6, 2026. The FAQ and API docs continue to describe account balance and usage export through separate interfaces. Request usage fields from Chat Completions and Responses describe an individual response. The reviewed sources leave exported amount columns, date boundaries, currency and account identity unverified. [DeepSeek usage FAQ](https://api-docs.deepseek.com/zh-cn/faq/) · [Responses usage](https://api-docs.deepseek.com/guides/responses_api/#response-fields)
+
 ## Verification by capability
 
 | Capability | Status | Tested behavior |

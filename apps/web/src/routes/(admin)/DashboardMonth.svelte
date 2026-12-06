@@ -246,9 +246,10 @@
     (openaiServices || report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
   {@const cloudflareProducts = report.provider === 'cloudflare' && dimension === 'services'}
   {@const githubProducts = report.provider === 'github' && dimension === 'services'}
+  {@const moonshotProducts = report.provider === 'moonshot' && dimension === 'services'}
   {@const vercelProducts = report.provider === 'vercel' && dimension === 'services'}
   {@const openRouterProviders = report.provider === 'openrouter' && dimension === 'services'}
-  {@const productBreakdown = cloudflareProducts || githubProducts || vercelProducts}
+  {@const productBreakdown = cloudflareProducts || githubProducts || moonshotProducts || vercelProducts}
   {@const [heading, name, remainder] = openRouterProviders
     ? ['costChanges.openRouterProviders', 'costChanges.openRouterProvider', 'costChanges.residual'] as const
     : productBreakdown ? ['providerDashboard.billingProducts', 'costChanges.product', 'costChanges.residual'] as const
@@ -257,7 +258,8 @@
   {@const costsTarget = group.state === 'unsupported' ? costsHref(report)
     : costsHref(report, { dimension, currency }) + '#cost-change-' + currency + '-' + dimension}
   <section class="breakdown" aria-labelledby={headingId}
-    data-overview-breakdown={dimension} data-overview-breakdown-state={group.state}>
+    data-overview-breakdown={dimension} data-overview-breakdown-state={group.state}
+    data-moonshot-product-coverage={moonshotProducts ? group.state === 'ready' ? 'complete' : group.state : undefined}>
     <div class="group-heading">
       <h5 id={headingId}>{t(locale, heading)}</h5>
       <div class="breakdown-links">
@@ -270,7 +272,9 @@
         {/if}
       </div>
     </div>
-    {#if group.state === 'ready'}
+    {#if moonshotProducts && group.state === 'ready' && !group.items.length && !group.other}
+      <p class="secondary" data-moonshot-product-zero>{t(locale, 'costChanges.moonshotProductZero')}</p>
+    {:else if group.state === 'ready'}
       {#if report.provider === 'vercel' && dimension === 'projects'}
         <p class="secondary">{t(locale, 'costChanges.vercelProjectHelp')}</p>
       {/if}
@@ -301,10 +305,12 @@
               {@render breakdownAmounts(group.other, currency)}
             </tr>
           {/if}
-          <tr data-overview-breakdown-remainder="residual" data-overview-breakdown-delta={group.residual.delta}>
-            <th scope="row">{t(locale, remainder)}</th>
-            {@render breakdownAmounts(group.residual, currency)}
-          </tr>
+          {#if !moonshotProducts || group.residual.current !== '0' || group.residual.previous !== '0'}
+            <tr data-overview-breakdown-remainder="residual" data-overview-breakdown-delta={group.residual.delta}>
+              <th scope="row">{t(locale, remainder)}</th>
+              {@render breakdownAmounts(group.residual, currency)}
+            </tr>
+          {/if}
         </tbody>
       </table>
     {:else}
@@ -312,6 +318,7 @@
         ? 'costChanges.githubProductsUnavailable' : cloudflareProducts && group.state === 'unavailable'
         ? 'costChanges.cloudflareProductsUnavailable' : openRouterProviders && group.state === 'unavailable'
           ? 'costChanges.openRouterBreakdownsUnavailable'
+        : moonshotProducts && group.state === 'unavailable' ? 'costChanges.moonshotProductUnavailable'
         : vercelProducts && group.state === 'unavailable' ? 'costChanges.vercelProductUnavailable'
         : openaiServices ? 'costChanges.openaiBreakdownsUnavailable' : breakdownStates[group.state])}</p>
     {/if}
@@ -415,7 +422,7 @@
                   {/if}
                   {#if breakdownRequested}
                     {#each breakdownDimensions as dimension (dimension)}
-                      {#if !(moonshot || aimlapi) || dimension === 'projects'}
+                      {#if !aimlapi || dimension === 'projects'}
                         {@render breakdown(report, row.currency, dimension)}
                       {/if}
                     {/each}

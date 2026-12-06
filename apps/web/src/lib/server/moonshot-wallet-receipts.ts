@@ -4,6 +4,8 @@ import { accountKey, moonshotDailyCharge } from '../../../../../packages/provide
 import { costRecordWrites } from './cost-records.ts';
 import type { CollectionJob } from './collector.ts';
 import { historyDate } from './history.ts';
+import { prepareMoonshotProductProof } from './moonshot-product-proof.ts';
+import { moonshotProductReceiptWrite } from './moonshot-product-receipts.ts';
 import { moonshotEmptyDailyBillVersion } from './moonshot-bill-coverage.ts';
 import { moonshotCostAnomalyPendingWrite, revokeMismatchedMoonshotPending } from './moonshot-cost-anomaly-tracking.ts';
 
@@ -98,19 +100,22 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
       record.listCost === null && record.contractedCost === null && record.chargePeriodStart === native.periodStart &&
       record.chargePeriodEnd === native.periodEnd) {
     writes.push(...costRecordWrites(db,job,[record]));
+    writes.push(moonshotProductReceiptWrite(db,job,record,prepareMoonshotProductProof(page,record)));
     if (job.historyDate === undefined && reportedDate === moonshotDailyPeriod(observedAt).reportedDate) {
       writes.push(moonshotCostAnomalyPendingWrite(db,job,record));
     }
   } else if (daily === 'no_data' && !charges.length && !records.length) {
     // The same source key lets an explicit empty revision supersede a charge without manufacturing zero.
-    writes.push(...costRecordWrites(db,job,[{
+    const empty:CostRecord = {
       connectionId:job.connectionId,sourceRecordKey,sourceRevision:null,mappingVersion:moonshotEmptyDailyBillVersion,
       focusInputVersion:null,sourceType:'provider_api',sourceRef,billingAccountKey,billingCurrency:currency,
       billingPeriodStart:null,billingPeriodEnd:null,chargePeriodStart:native.periodStart,chargePeriodEnd:native.periodEnd,
       reportedDate,billedCost:null,effectiveCost:null,listCost:null,contractedCost:null,reportedCost:null,
       estimatedCost:null,manualCost:null,serviceName:null,resourceId:null,metricId:moonshotDailyCharge,grain:'daily',
       scope:'account',completeness:'unknown',observedAt
-    }]));
+    };
+    writes.push(...costRecordWrites(db,job,[empty]));
+    writes.push(moonshotProductReceiptWrite(db,job,empty,null));
   }
   return writes;
 }

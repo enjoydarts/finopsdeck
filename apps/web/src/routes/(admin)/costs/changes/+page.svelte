@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatAlertValue } from '$lib/alert-values';
   import { formatCalendarDate, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
-  import { providerText } from '$lib/providers';
+  import { findProviderContract, providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
   import { vercelProductSku } from '$lib/vercel-product-id';
   import GitHubSpendDrivers from './GitHubSpendDrivers.svelte';
@@ -15,6 +15,7 @@
   let selectedProvider = $derived(report.provider);
   let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
   let moonshot = $derived(report.provider === 'moonshot');
+  let moonshotProductsFocused = $derived(moonshot && data.focus?.dimension === 'services');
   let vercel = $derived(report.provider === 'vercel');
   let aimlapi = $derived(report.provider === 'aimlapi');
   let selectedConnectionId = $derived(data.connectionId ?? (moonshot || vercel || aimlapi ? report.connection?.id : undefined));
@@ -43,6 +44,9 @@
       (!comparison.resources.items.length && (openRouterCoverage(comparison, 'resources') ?? 'unavailable') === 'unavailable'))));
   let missingAimlapiModels = $derived(aimlapi && !data.focus &&
     report.comparisons.some(comparison => aimlapiModelStatus(comparison) === 'unavailable'));
+  let missingMoonshotProducts = $derived(moonshot && (data.focus
+    ? moonshotProductsFocused && data.focus.state === 'unavailable'
+    : report.gaps.length > 0 || report.comparisons.some(comparison => moonshotProductStatus(comparison) === 'unavailable')));
   let historyLink = $derived(report.connection &&
     data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')
     ? '/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title' : null);
@@ -65,6 +69,8 @@
   type Breakdown = NonNullable<Comparison['projects']>;
   type Window = NonNullable<PageProps['data']['report']['windows']>['current'];
 
+  const moonshotProductSource = findProviderContract('moonshot')?.metrics
+    .find(metric => metric.key === 'moonshot.daily_product_fee')?.sourceDocsUrl;
   const periodKeys = {
     day: 'costChanges.day',
     week: 'costChanges.week',
@@ -93,8 +99,8 @@
   });
   const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
-    services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown || vercel ? 'providerDashboard.billingProducts' : 'costChanges.services',
-      openRouter ? 'costChanges.openRouterProvider' : productBreakdown || vercel ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
+    services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown || moonshot || vercel ? 'providerDashboard.billingProducts' : 'costChanges.services',
+      openRouter ? 'costChanges.openRouterProvider' : productBreakdown || moonshot || vercel ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
     vercelTeams: ['costChanges.vercelTeams', 'costChanges.vercelTeam', 'costChanges.vercelTeamUnallocated'],
     resources: [openRouter || aimlapi ? 'costChanges.openRouterModels' : cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
       openRouter || aimlapi ? 'costChanges.openRouterModel' : cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
@@ -117,6 +123,9 @@
   }
   function aimlapiModelStatus(comparison: Comparison) {
     return ('aimlapiModelCoverage' in comparison ? comparison.aimlapiModelCoverage : undefined) ?? 'unavailable';
+  }
+  function moonshotProductStatus(comparison: Comparison) {
+    return ('moonshotProductCoverage' in comparison ? comparison.moonshotProductCoverage : undefined) ?? 'unavailable';
   }
 </script>
 
@@ -183,6 +192,7 @@
   {@const headingId = 'cost-change-' + currency + '-' + dimension}
   {@const [heading, name, remainder] = breakdownKeys[dimension]}
   {@const noTaggedZones = cloudflare && dimension === 'resources' && group.items.length === 0}
+  {@const moonshotProducts = moonshot && dimension === 'services'}
   <section class="comparison-breakdown" aria-labelledby={headingId}>
     <h3 id={headingId}>{t(locale, heading)}</h3>
     {#if noTaggedZones}
@@ -194,47 +204,56 @@
     {:else if dimension === 'vercelTeams'}
       <p class="panel-note">{t(locale, 'costChanges.vercelTeamHelp')}</p>
     {/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
-    <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
-      <table class="comparison-table" aria-labelledby={headingId}>
-        <thead>
-          <tr>
-            <th scope="col">{t(locale, name)}</th>
-            <th scope="col">{t(locale, 'costChanges.current')}</th>
-            <th scope="col">{t(locale, 'costChanges.previous')}</th>
-            <th scope="col">{t(locale, 'metric.delta')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each group.items as item (item.id)}
-            <tr data-vercel-cost-item={vercel ? item.id : undefined}>
-              <th scope="row">
-                {cloudflare && dimension === 'services'
-                  ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}
-                {#if vercel && (dimension === 'services' || dimension === 'vercelTeams')}
-                  <bdi class="table-secondary" data-vercel-billing-identity>
-                    {dimension === 'services' ? vercelProductSku(item.id) : item.id}
-                  </bdi>
-                {/if}
-              </th>
-              <td class="numeric-value">{amount(item.current, currency)}</td>
-              <td class="numeric-value">{amount(item.previous, currency)}</td>
-              <td class="numeric-value">{amount(item.delta, currency)}</td>
+    {#if moonshotProducts && group.items.length === 0}
+      <p class="panel-note" data-moonshot-product-zero>{t(locale, 'costChanges.moonshotProductZero')}</p>
+    {:else}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+      <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
+        <table class="comparison-table" aria-labelledby={headingId}>
+          <thead>
+            <tr>
+              <th scope="col">{t(locale, name)}</th>
+              <th scope="col">{t(locale, 'costChanges.current')}</th>
+              <th scope="col">{t(locale, 'costChanges.previous')}</th>
+              <th scope="col">{t(locale, 'metric.delta')}</th>
             </tr>
-          {/each}
-          {#if dimension === 'projects' || dimension === 'vercelTeams' || noTaggedZones ||
-            (openRouter || aimlapi || vercel) && !group.items.length ||
-            group.residual.current !== '0' || group.residual.previous !== '0'}
-            <tr data-vercel-cost-residual={vercel ? dimension : undefined}>
-              <th scope="row">{t(locale, remainder)}</th>
-              <td class="numeric-value">{amount(group.residual.current, currency)}</td>
-              <td class="numeric-value">{amount(group.residual.previous, currency)}</td>
-              <td class="numeric-value">{amount(group.residual.delta, currency)}</td>
-            </tr>
-          {/if}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {#each group.items as item (item.id)}
+              <tr data-vercel-cost-item={vercel ? item.id : undefined} data-moonshot-product-item={moonshotProducts ? item.id : undefined}>
+                <th scope="row">
+                  {cloudflare && dimension === 'services'
+                    ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}
+                  {#if vercel && (dimension === 'services' || dimension === 'vercelTeams')}
+                    <bdi class="table-secondary" data-vercel-billing-identity>
+                      {dimension === 'services' ? vercelProductSku(item.id) : item.id}
+                    </bdi>
+                  {/if}
+                </th>
+                <td class="numeric-value">{amount(item.current, currency)}</td>
+                <td class="numeric-value">{amount(item.previous, currency)}</td>
+                <td class="numeric-value">{amount(item.delta, currency)}</td>
+              </tr>
+            {/each}
+            {#if dimension === 'projects' || dimension === 'vercelTeams' || noTaggedZones ||
+              (openRouter || aimlapi || vercel) && !group.items.length ||
+              group.residual.current !== '0' || group.residual.previous !== '0'}
+              <tr data-vercel-cost-residual={vercel ? dimension : undefined}>
+                <th scope="row">{t(locale, remainder)}</th>
+                <td class="numeric-value">{amount(group.residual.current, currency)}</td>
+                <td class="numeric-value">{amount(group.residual.previous, currency)}</td>
+                <td class="numeric-value">{amount(group.residual.delta, currency)}</td>
+              </tr>
+            {/if}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+    {#if moonshotProducts && moonshotProductSource}
+      <p class="panel-note">
+        <a href={moonshotProductSource} data-moonshot-product-source>{t(locale, 'costChanges.moonshotProductSource')}</a>
+      </p>
+    {/if}
   </section>
 {/snippet}
 
@@ -317,6 +336,12 @@
       <a href={historyLink}>{t(locale, 'history.title')}</a>
     </p>
   {/if}
+  {#if missingMoonshotProducts && historyLink && report.windows}
+    <p class="panel-note">
+      {t(locale, 'costChanges.moonshotProductHistoryHint')}
+      <a href={historyLink} data-moonshot-comparison-history>{t(locale, 'history.title')}</a>
+    </p>
+  {/if}
 </section>
 
 {#if openai && selectedProvider === 'openai' && (data.archiveOptions || archiveComparison)}
@@ -370,11 +395,15 @@
   {@const aimlapiModelCoverage = aimlapi && !data.focus ? aimlapiModelStatus(comparison) : undefined}
   {@const aimlapiProjectCoverage = aimlapi && !data.focus
     ? ('aimlapiProjectCoverage' in comparison ? comparison.aimlapiProjectCoverage : undefined) ?? 'unavailable' : undefined}
+  {@const moonshotProductCoverage = moonshot && (!data.focus || moonshotProductsFocused)
+    ? moonshotProductStatus(comparison) : undefined}
   {@const vercelProductCoverage = vercel && (!data.focus || data.focus.dimension === 'services')
     ? ('vercelProductCoverage' in comparison ? comparison.vercelProductCoverage : undefined) ?? 'unavailable' : undefined}
   {@const vercelTeamCoverage = vercel && !data.focus
     ? ('vercelTeamCoverage' in comparison ? comparison.vercelTeamCoverage : undefined) ?? 'unavailable' : undefined}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}
+    data-cost-change-focus-state={moonshotProductsFocused ? data.focus?.state : undefined}
+    data-moonshot-product-coverage={moonshotProductCoverage}
     data-aimlapi-model-coverage={aimlapiModelCoverage} data-aimlapi-project-coverage={aimlapiProjectCoverage}
     data-vercel-product-coverage={vercelProductCoverage} data-vercel-team-coverage={vercelTeamCoverage}>
     <header class="panel-heading">
@@ -476,7 +505,14 @@
     {:else if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
-    {#if vercelProductCoverage && vercelTeamCoverage}
+    {#if moonshotProductCoverage}
+      {#if moonshotProductCoverage === 'complete'}
+        {@render breakdown(comparison.services, currency, 'services')}
+      {:else}
+        {@render unavailableBreakdown(currency, 'services', moonshotProductCoverage === 'too_many'
+          ? 'costChanges.tooMany' : 'costChanges.moonshotProductUnavailable')}
+      {/if}
+    {:else if vercelProductCoverage && vercelTeamCoverage}
       {#if vercelProductCoverage === 'complete'}
         {@render breakdown(comparison.services, currency, 'services')}
       {:else}
@@ -545,11 +581,12 @@
   </section>
 {/each}
 
-{#if data.focus && data.focus.state !== 'ready'}
+{#if data.focus && data.focus.state !== 'ready' && (!moonshotProductsFocused || !report.comparisons.length)}
   {@const headingId = 'cost-change-' + data.focus.currency + '-' + data.focus.dimension}
   {@const vercelProducts = vercel && data.focus.dimension === 'services'}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus.dimension}
-    data-cost-change-focus-state={data.focus.state}>
+    data-cost-change-focus-state={data.focus.state}
+    data-moonshot-product-coverage={moonshotProductsFocused ? data.focus.state : undefined}>
     <header class="panel-heading">
       <h2 id={headingId}>{t(locale, breakdownKeys[data.focus.dimension][0])} · {data.focus.currency}</h2>
     </header>
@@ -558,8 +595,9 @@
         ? 'costChanges.cloudflareProductsUnavailable' : github && data.focus.dimension === 'services'
           ? 'costChanges.githubProductsUnavailable' : openRouter && data.focus.dimension === 'services'
             ? 'costChanges.openRouterBreakdownsUnavailable' : aimlapi && data.focus.dimension === 'projects'
-              ? 'costChanges.aimlapiProjectUnavailable' : vercelProducts
-                ? 'costChanges.vercelProductUnavailable' : 'dashboard.breakdownUnavailable')}
+              ? 'costChanges.aimlapiProjectUnavailable' : moonshotProductsFocused
+                ? 'costChanges.moonshotProductUnavailable' : vercelProducts
+                  ? 'costChanges.vercelProductUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
     {#if vercelProducts && historyLink && data.focus.state === 'unavailable'}
       {@render vercelHistoryHint(historyLink)}

@@ -11,6 +11,7 @@ import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
 import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
 import { loadGitHubSpendDrivers, type GitHubSpendDrivers } from './github-spend-drivers.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
+import { loadMoonshotProductReceipts } from './moonshot-product-receipts.ts';
 import { loadOpenAiArchivedCostChanges, type OpenAiArchivedCostChanges } from './openai-archive-comparison.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
@@ -43,6 +44,7 @@ type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][num
   openRouterModelCoverage?:DetailCoverage;
   openRouterProjectCoverage?:DetailCoverage;
   openRouterSpendDrivers?:OpenRouterSpendDrivers;
+  moonshotProductCoverage?:DetailCoverage;
   vercelProductCoverage?:DetailCoverage;
   vercelTeamCoverage?:DetailCoverage;
   vercelTeams?:ReturnType<typeof compareCostChanges>['comparisons'][number]['services'];
@@ -266,6 +268,15 @@ function vercelDimension(windows:CostChangeWindows,receipts:DailyCostReading[],
   return comparison ? {state:'ready',dimension:comparison.services} : {state:'unavailable'};
 }
 
+async function moonshotProductDimension(db:D1Database,connectionId:string,windows:CostChangeWindows,
+  receipts:DailyCostReading[],observedThrough:string|undefined):Promise<LoadedDimension> {
+  if (!observedThrough) return {state:'unavailable'};
+  const evidence=await loadMoonshotProductReceipts(db,connectionId,receipts,observedThrough);
+  if (evidence.state!=='ready') return {state:evidence.state};
+  const [comparison]=compareCostChanges(windows,receipts.map((row,index)=>({...row,projects:[],services:evidence.products[index]}))).comparisons;
+  return comparison ? {state:'ready',dimension:comparison.services} : {state:'unavailable'};
+}
+
 async function loadServiceDimension(db: D1Database, provider: Provider, connectionId: string,
   windows: CostChangeWindows, receipts: DailyCostReading[], observedThrough?:string, payer?:string|null): Promise<LoadedDimension> {
   const unavailable = () => ({state:'unavailable' as const});
@@ -273,6 +284,7 @@ async function loadServiceDimension(db: D1Database, provider: Provider, connecti
     case 'oci': return serviceDimension(db,connectionId,windows,receipts).catch(unavailable);
     case 'github': return githubProductDimension(db,connectionId,windows,receipts,observedThrough).catch(unavailable);
     case 'cloudflare': return cloudflareServiceDimension(windows,receipts);
+    case 'moonshot': return moonshotProductDimension(db,connectionId,windows,receipts,observedThrough).catch(unavailable);
     case 'vercel': {
       const {products,productsLimited}=await vercelBreakdowns(db,connectionId,receipts,payer,observedThrough);
       return vercelDimension(windows,receipts,products,'products',productsLimited);
@@ -359,17 +371,18 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
   const detail = dimension === 'projects'
     ? (await projectDimensions(db,evidence.connection.id,windows,[receipts],provider === 'aimlapi'))[0]!
     : await loadServiceDimension(db,provider,evidence.connection.id,windows,receipts,now.toISOString(),evidence.billingAccountKey);
-  const vercelProducts=provider==='vercel' && dimension==='services';
+  const coverageKey=dimension==='services' && (provider==='moonshot' ? 'moonshotProductCoverage' :
+    provider==='vercel' ? 'vercelProductCoverage' : null);
   if (detail.state === 'ready') {
     const comparison:NativeComparison = {...comparisons[0]!,[dimension]:detail.dimension,
-      ...(vercelProducts ? {vercelProductCoverage:'complete' as const} : {})};
+      ...(coverageKey ? {[coverageKey]:'complete' as const} : {})};
     const detailed = {...report,detailState:'ready' as const,comparisons:[comparison]};
     if (reportFits(detailed)) return detailed;
     report.detailState = 'too_many';
   } else {
     report.detailState = detail.state === 'too_many' ? 'too_many' : 'unavailable';
   }
-  if (vercelProducts) report.comparisons=[{...comparisons[0]!,vercelProductCoverage:report.detailState}];
+  if (coverageKey) report.comparisons=[{...comparisons[0]!,[coverageKey]:report.detailState}];
   return report;
 }
 
@@ -435,6 +448,18 @@ export async function loadCostChanges(db: D1Database, options: {
           {now,refreshRates:provider !== 'moonshot' && provider !== 'vercel' && !aimlapi})
       }};
       report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+    }
+  }
+  if (provider === 'moonshot' && report.comparisons[0]) {
+    const detail=await loadServiceDimension(db,provider,connection.id,windows,rows,now.toISOString());
+    const base:NativeComparison={...report.comparisons[0],
+      moonshotProductCoverage:detail.state==='unavailable' ? 'unavailable' : 'too_many'};
+    if (reportFits({...report,comparisons:[base]})) {
+      report.comparisons=[base];
+      if (detail.state==='ready') {
+        const precise:NativeComparison={...base,services:detail.dimension,moonshotProductCoverage:'complete'};
+        if (reportFits({...report,comparisons:[precise]})) report.comparisons=[precise];
+      }
     }
   }
   if (provider === 'vercel' && report.comparisons[0]) {

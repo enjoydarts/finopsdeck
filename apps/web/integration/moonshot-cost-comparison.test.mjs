@@ -90,9 +90,15 @@ function workerFixture(entrypoint) {
           const recharge = total > 0 ? 5 : 0;
           return envelope([{date, total_fee:total, recharge_fee:recharge, voucher_fee:total-recharge, model_details:[]}]);
         }
-        case '/billings/product_bills':
+        case '/billings/product_bills': {
+          const total = date === '2026-03-02' ? state.latest_amount : date === '2026-03-04' ? state.fourth_amount : amount;
+          if (!total) return envelope([]);
+          const recharge = date === '2026-03-03' ? 4 : 5;
           return envelope([{product:'kimi-k2/standard', product_type:'model', business_type:'inference',
-            total_fee: 790005, recharge_fee:5, voucher_fee:790000}]);
+            total_fee:total-recharge, recharge_fee:0, voucher_fee:total-recharge},
+            {product:'web-search', product_type:'tool', business_type:'search',
+              total_fee:recharge, recharge_fee:recharge, voucher_fee:0}]);
+        }
         case '/usage/completions':
           return envelope([]);
         default:
@@ -405,6 +411,15 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
       items:[{id:projectId, label:'Team at charge cutoff', current:'6.25005', previous:'0', delta:'6.25005'}],
       residual:{current:'0', previous:'0', delta:'0'}
     });
+    assert.equal(ready.comparisons[0].moonshotProductCoverage,'complete');
+    const products = {
+      items:[
+        {id:'product/model/inference/kimi-k2%2Fstandard',label:'model · inference · kimi-k2/standard',current:'6.25',previous:'0',delta:'6.25'},
+        {id:'product/tool/search/web-search',label:'tool · search · web-search',current:'0.00005',previous:'0',delta:'0.00005'}
+      ],
+      residual:{current:'0',previous:'0',delta:'0'}
+    };
+    assert.deepEqual(ready.comparisons[0].services,products);
     assert.deepEqual(await mcp(), ready);
 
     const converted = {...args, displayCurrency:'USD'};
@@ -430,6 +445,7 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
       current:{start:'2026-03-01', end:'2026-03-03'},
       previous:{start:'2026-02-01', end:'2026-02-03'}
     });
+    assert.equal(month.comparisons[0].moonshotProductCoverage,'complete');
     assert.deepEqual(await mcp(monthly), month);
     const changes = await browser('/costs/changes?' + query);
     const periods = changes.match(/<section[^>]+aria-labelledby="cost-change-periods"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
@@ -440,6 +456,13 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     assert.doesNotMatch(periods, /<span>UTC<\/span>/);
     assert.match(changes, /id="cost-change-CNY"/);
     assert.match(changes, /6\.25005/);
+    assert.match(changes, /data-moonshot-product-coverage="complete"/);
+    assert.match(changes, /kimi-k2\/standard/);
+    const focusedProducts = await browser('/costs/changes?' + new URLSearchParams({...monthly,currency:'CNY',dimension:'services'}));
+    assert.match(focusedProducts, /data-moonshot-product-coverage="complete"/);
+    assert.match(focusedProducts, /web-search/);
+    const overviewProducts = await browser('/?breakdown=all');
+    assert.match(overviewProducts, /id="overview-breakdown-moonshot-CNY-services"/);
     const overview = await browser('/');
     const group = overview.match(/<div[^>]+data-comparison-provider="moonshot" data-comparison-state="ready"[\s\S]*?<\/ul>/)?.[0] ?? '';
     assert.match(group, /Asia\/Shanghai/);
@@ -483,6 +506,11 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     await importDay('2026-03-03');
 
     const threeDayState = await collectionState();
+    const splitMismatch = await rest();
+    assertTotals(splitMismatch,'CNY','2.74995','6.25005','-3.5001');
+    assert.equal(splitMismatch.comparisons[0].moonshotProductCoverage,'unavailable');
+    assert.deepEqual(splitMismatch.comparisons[0].services.items,[]);
+    assert.equal(splitMismatch.comparisons[0].services.residual.delta,'-3.5001');
     const estimate = await forecast();
     assert.deepEqual(estimate.meta.moonshotCoverage, {state:'ready',
       connection:{id:connectionId,label:'Synthetic Kimi billing account'}, expectedThrough:'2026-03-04',
@@ -550,6 +578,8 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     const inUsd = {...args, connectionId:otherId};
     const usd = await rest(inUsd);
     assertTotals(usd, 'USD', '6.25005', '0', '6.25005');
+    assert.equal(usd.comparisons[0].moonshotProductCoverage,'complete');
+    assert.deepEqual(usd.comparisons[0].services,products);
     assert.deepEqual(await mcp(inUsd), usd);
     assert.deepEqual(await rest(), ready);
     const usdAnomaly = await anomaly({...anomalyArgs,connectionId:otherId});

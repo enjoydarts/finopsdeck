@@ -716,7 +716,7 @@ const costChangeComparisonFields = {
   currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
   services: {
     ...ref('CostChangeBreakdown'),
-    description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete. Vercel lists billing products as sku/<encodeURIComponent(SkuId)> when matching product evidence is complete.'
+    description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete. Vercel lists billing products as sku/<encodeURIComponent(SkuId)> when matching product evidence is complete. Moonshot lists Kimi products by encoded product type, business type and product from reconciled Shanghai-day amounts.'
   }, resources: {
     ...ref('CostChangeBreakdown'),
     description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete. AI/ML API lists model charges as model/<encodeURIComponent(model name)> for complete saved model detail. Its signed residual then covers charges without a verified model.'
@@ -740,6 +740,10 @@ const githubSkuSpendDrivers = object({
 });
 const costChangeComparison = object({
   ...costChangeComparisonFields,
+  moonshotProductCoverage:{
+    ...choices('complete','unavailable','too_many'),
+    description:'Optional for Moonshot. Complete means the saved Kimi product charges and each funding split reconcile to every compared Shanghai daily bill in the original currency. A complete result can have no named products when all days explicitly reported zero. Unavailable means missing or inconsistent detail, and too many indicates a bounded query or response limit.'
+  },
   vercelProductCoverage: {
     ...choices('complete','unavailable','too_many'),
     description:'Optional for Vercel. Complete means exact billed product amounts in services reconcile to every compared Pacific day. Historical captures without product proof leave coverage unavailable.'

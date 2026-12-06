@@ -64,7 +64,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   }
   if (openAiArchiveId === undefined && period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&
     (dimension === 'projects' || dimension === 'services' &&
-      (provider === 'oci' || provider === 'cloudflare' || provider === 'github' || openRouter || vercel))) {
+      (provider === 'oci' || provider === 'cloudflare' || provider === 'github' || openRouter || vercel || moonshot))) {
     const [{ detailState, ...report },connections] = await Promise.all([
       loadFocusedCostChanges(locals.env.DB, { provider, period, currency, dimension, connectionId:connectionId ?? undefined, now }),accounts
     ]);
