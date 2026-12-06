@@ -7,6 +7,7 @@ import {
   openRouterActivityMetric, openRouterActivitySourceRef
 } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterForecastEvidence, openRouterForecastScopeKey } from './openrouter-forecast-samples.ts';
+import { withScopedUsageBreakdown, type ScopedUsageProjection } from './scoped-usage-projection.ts';
 
 export type OpenRouterForecastCoverage = ReportedForecastCoverage & {
   missingDates:string[];
@@ -37,25 +38,30 @@ async function loadOpenRouterAccuracy(db:D1Database,connection:{id:string;genera
   return {backtest,monthEnd};
 }
 
-export async function loadOpenRouterCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,
-  selectedConnectionId?:string|null):Promise<{coverage:OpenRouterForecastCoverage;rows:Projection[]}> {
+async function readOpenRouterCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,
+  selectedConnectionId?:string|null,scoped=false) {
   const coverage:OpenRouterForecastCoverage = {
     state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],missingDates:[],adjustmentDates:[]
   };
-  if (selectedConnectionId === null) return {coverage,rows:[]};
+  if (selectedConnectionId === null) return {coverage};
 
   const asOf = now.toISOString();
   const through = asOf.slice(0,10);
+  // OpenRouter keys are immutable within a connection. Replacing a key creates a new ID.
+  // Pause advances the collector lease generation while retaining the same key and its receipts.
   const evidence = await loadOpenRouterForecastEvidence(db,periodStart,through,asOf,selectedConnectionId);
   const scope = evidence.connection;
   if (!scope) {
     if (evidence.accountCount > 1) coverage.state = 'ambiguous_scope';
-    return {coverage,rows:[]};
+    return {coverage};
   }
   coverage.connection = {id:scope.id,label:scope.label};
   const accuracy = await loadOpenRouterAccuracy(db,scope,now,periodStart,evidence.days);
   if (accuracy.monthEnd) coverage.lastMonthBacktests = [accuracy.monthEnd];
-  if (through === periodStart) return {coverage:{...coverage,state:'waiting_for_period'},rows:[]};
+  if (through === periodStart) {
+    coverage.state = 'waiting_for_period';
+    return {coverage};
+  }
   coverage.expectedThrough = through;
 
   const currency = 'USD';
@@ -73,15 +79,33 @@ export async function loadOpenRouterCostForecast(db:D1Database,now:Date,periodSt
     if (observedAt > lastObservedAt) lastObservedAt = observedAt;
     observedThrough = chargeEnd.slice(0,10);
   }
-  if (!days.length) return {coverage:{...coverage,state:'unavailable',unavailableCurrencies:[currency]},rows:[]};
+  if (!days.length) {
+    coverage.state = 'unavailable';
+    coverage.unavailableCurrencies = [currency];
+    return {coverage};
+  }
 
   const model = coverage.adjustmentDates.length
     ? {quality:'unavailable' as const,reason:'adjustments_present' as const,observedDays:days.length,
       forecast:null,scenarioRange:null,backtest:null}
     : forecastCost({periodStart,periodEnd,observedThrough:through,days,fixed:{amount:'0',currency}});
-  const row:Projection = {...model,backtest:accuracy.backtest,
+  const row:Projection = {...model,backtest:scoped && (coverage.missingDates.length || coverage.adjustmentDates.length)
+    ? null : accuracy.backtest,
     connectionId:scope.id,connectionLabel:scope.label,providerId:'openrouter',metricId:openRouterActivityMetric,
     resourceId:'account',coverage:'account',currency,sourceRef:openRouterActivitySourceRef,
     method:'utc_daily_reported_cost_run_rate',observedThrough,lastObservedAt};
-  return {coverage:{...coverage,state:'ready'},rows:[row]};
+  coverage.state = 'ready';
+  return {coverage,row,days,through};
+}
+
+export async function loadOpenRouterCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,
+  selectedConnectionId?:string|null):Promise<{coverage:OpenRouterForecastCoverage;rows:Projection[]}> {
+  const {coverage,row} = await readOpenRouterCostForecast(db,now,periodStart,periodEnd,selectedConnectionId);
+  return {coverage,rows:row ? [row] : []};
+}
+
+export async function loadScopedOpenRouterCostForecast(db:D1Database,now:Date,periodStart:string,periodEnd:string,
+  connectionId:string):Promise<{coverage:OpenRouterForecastCoverage;rows:ScopedUsageProjection[]}> {
+  const {coverage,row,days,through} = await readOpenRouterCostForecast(db,now,periodStart,periodEnd,connectionId,true);
+  return {coverage,rows:row ? [withScopedUsageBreakdown(row,through,days.map(day=>day.variable))] : []};
 }

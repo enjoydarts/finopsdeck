@@ -2,11 +2,11 @@ import { forecastCost, type Forecast, type ForecastInput } from '../../../../../
 import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadDailyCostEvidence, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadAimlapiCostForecast, loadScopedAimlapiCostForecast, type AimlapiForecastCoverage } from './aimlapi-cost-forecast.ts';
-import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
+import { loadCloudflareCostForecast, loadScopedCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadCloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
-import { loadGitHubCostForecast } from './github-cost-forecast.ts';
+import { loadGitHubCostForecast, loadScopedGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, loadScopedMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
-import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
+import { loadOpenRouterCostForecast, loadScopedOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
 import { loadScopedVercelCostForecast, loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
 import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecast,
   type UtcForecastSource, type UtcMonthEndBacktest } from './utc-forecast-samples.ts';
@@ -16,7 +16,7 @@ import { withScopedUsageBreakdown, type ScopedUsageProjection } from './scoped-u
 import type { MonthEndForecastBacktest } from './forecast-sample-model.ts';
 
 export type { ScopedUsageProjection } from './scoped-usage-projection.ts';
-export const scopedUsageForecastProviders = ['aimlapi','anthropic','oci','openai','moonshot','vercel'] as const;
+export const scopedUsageForecastProviders = ['aimlapi','anthropic','cloudflare','github','moonshot','oci','openai','openrouter','vercel'] as const;
 export type ScopedUsageForecastProvider = typeof scopedUsageForecastProviders[number];
 export type ScopedForecastTimeZone = 'UTC' | 'Asia/Shanghai' | 'America/Los_Angeles';
 
@@ -233,6 +233,15 @@ export async function loadScopedUsageForecast(db: D1Database, {providerId,connec
   }
   if (providerId==='anthropic') {
     return {reportingPeriod,...await loadScopedAnthropicForecast(db,now,periodStart,periodEnd,connectionId)};
+  }
+  if (providerId==='cloudflare') {
+    return {reportingPeriod,...await loadScopedCloudflareCostForecast(db,now,periodStart,periodEnd,connectionId)};
+  }
+  if (providerId==='github') {
+    return {reportingPeriod,...await loadScopedGitHubCostForecast(db,now,periodStart,periodEnd,connectionId)};
+  }
+  if (providerId==='openrouter') {
+    return {reportingPeriod,...await loadScopedOpenRouterCostForecast(db,now,periodStart,periodEnd,connectionId)};
   }
   const {coverage,scopedRows} = await loadReportedForecast(db,providerId,now,periodStart,periodEnd,connectionId,true);
   return {reportingPeriod,coverage,rows:scopedRows ?? []};

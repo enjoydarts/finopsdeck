@@ -32,12 +32,18 @@
       estimate: 'forecast.aimlapiModelCostEstimate' },
     anthropic: { policy: 'forecast.anthropicPolicy', eligibleDay: 'forecast.anthropicExpectedDay',
       estimate: 'forecast.reportedCostEstimate' },
+    cloudflare: { policy: 'forecast.cloudflarePolicy', eligibleDay: 'forecast.cloudflareExpectedDay',
+      estimate: 'forecast.meteredCostEstimate' },
+    github: { policy: 'forecast.githubPolicy', eligibleDay: 'forecast.githubExpectedDay',
+      estimate: 'forecast.githubNetUsageEstimate' },
     moonshot: { policy: 'forecast.moonshotPolicy', eligibleDay: 'forecast.moonshotExpectedDay',
       estimate: 'forecast.reportedCostEstimate' },
     oci: { policy: 'forecast.ociWaiting', eligibleDay: 'forecast.ociExpectedDay',
       estimate: 'forecast.reportedCostEstimate' },
     openai: { policy: 'forecast.openaiPolicy', eligibleDay: 'forecast.openaiExpectedDay',
       estimate: 'forecast.reportedCostEstimate' },
+    openrouter: { policy: 'forecast.openrouterPolicy', eligibleDay: 'forecast.openrouterExpectedDay',
+      estimate: 'forecast.openrouterCreditUsageEstimate' },
     vercel: { policy: 'forecast.vercelPolicy', eligibleDay: 'forecast.vercelExpectedDay',
       estimate: 'forecast.vercelBilledCostEstimate' }
   } as const;
@@ -96,6 +102,7 @@
         {#each report.rows as row (row.currency)}
           {@const money = exactNumberFormatter(locale, row.currency)}
           {@const lastDay = row.observedDays ? inclusiveEnd(row.forecast ? row.modelObservedThrough : row.observedThrough) : null}
+          {@const eligibleDay = row.forecast ? null : inclusiveEnd(row.modelObservedThrough)}
           {@const fixed = row.fixedCosts}
           <li class="forecast-row" data-overview-forecast-currency={row.currency}
             data-overview-forecast-reason={row.reason}
@@ -108,6 +115,14 @@
                 <div>
                   <dt>{t(locale, 'forecast.observedThroughLocal')}</dt>
                   <dd><time datetime={lastDay}>{formatCalendarDate(locale, lastDay)}</time></dd>
+                </div>
+              {/if}
+              {#if source && eligibleDay && eligibleDay !== lastDay}
+                <div>
+                  <dt>{t(locale, source.eligibleDay)}</dt>
+                  <dd data-overview-forecast-eligible-through={eligibleDay}>
+                    <time datetime={eligibleDay}>{formatCalendarDate(locale, eligibleDay)}</time>
+                  </dd>
                 </div>
               {/if}
               <div>
@@ -125,7 +140,7 @@
               <dl class="forecast-facts forecast-amounts">
                 {#if row.observedSubtotal}
                   <div>
-                    <dt>{t(locale, 'overviewSpend.observedSubtotal')}</dt>
+                    <dt>{t(locale, provider === 'openrouter' ? 'costChanges.openRouterReportedSpend' : 'overviewSpend.observedSubtotal')}</dt>
                     <dd data-overview-forecast-actual={row.observedSubtotal.amount}>{money(row.observedSubtotal.amount)}</dd>
                   </div>
                 {/if}

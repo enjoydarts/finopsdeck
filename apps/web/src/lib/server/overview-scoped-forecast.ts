@@ -1,5 +1,6 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import type { DashboardFilterState } from '../dashboard-filters.ts';
+import { cloudflareDailyBillingDate } from './cloudflare-daily-billing.ts';
 import { loadScopedForecastFixedCosts, type CombinedFixedCosts } from './fixed-cost-forecast.ts';
 import { shiftForecastDate, type MonthEndForecastBacktest } from './forecast-sample-model.ts';
 import { loadScopedUsageForecast, scopedUsageForecastProviders, type ScopedForecastTimeZone, type ScopedUsageProjection } from './forecasts.ts';
@@ -46,12 +47,14 @@ Promise<OverviewScopedForecast|null> {
   // A cropped or historical filter would show a different financial period.
   const {from,to,currency}=filters;
   const {periodStart,periodEnd}=reportingPeriod;
+  // An early Cloudflare receipt can advance the expected prefix before scheduled collection.
+  const possibleLag=provider==='anthropic' || (provider==='cloudflare' && cloudflareDailyBillingDate(now.getTime())===null);
   const earliestThrough=source.readyEnd>periodStart
-    ? shiftForecastDate(source.readyEnd,provider==='anthropic' ? -2 : -1) : periodStart;
+    ? shiftForecastDate(source.readyEnd,possibleLag ? -2 : -1) : periodStart;
   const requiredThrough=earliestThrough<periodStart ? periodStart : earliestThrough;
   if ((from && from!==periodStart) || (to && (to<requiredThrough || to>=periodEnd))) return {...scoped,state:'unsupported_period'};
   if (currency) {
-    const supported=provider==='oci' || provider==='openai' ? nativeCurrencies.has(currency)
+    const supported=provider==='oci' || provider==='openai' || provider==='cloudflare' ? nativeCurrencies.has(currency)
       : currency==='USD' || (provider==='moonshot' && currency==='CNY');
     if (!supported) return {...scoped,state:'missing_currency'};
   }
@@ -66,7 +69,9 @@ Promise<OverviewScopedForecast|null> {
     if ((coverage.connection && coverage.connection.id!==selected.id) || forecast.rows.some(row=>
       row.connectionId!==selected.id || row.providerId!==provider)) return {...scoped,state:'ambiguous_scope'};
     const exactRows=forecast.rows.filter(row=>nativeCurrencies.has(row.currency) && (!currency || row.currency===currency));
-    if (to && exactRows.some(row=>shiftForecastDate(row.modelObservedThrough,-1)>to)) {
+    const cloudflareCutOff=provider==='cloudflare' ? coverage.expectedThrough : null;
+    if (to && ((cloudflareCutOff && shiftForecastDate(cloudflareCutOff,-1)>to) ||
+      exactRows.some(row=>shiftForecastDate(row.modelObservedThrough,-1)>to))) {
       return {...scoped,state:'unsupported_period'};
     }
     if (exactRows.length>maxCurrencies) return {...scoped,state:'too_many'};

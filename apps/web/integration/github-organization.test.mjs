@@ -605,6 +605,13 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.match(forecastHtml,/data-forecast-amount="81\.375"/);
     assert.ok(forecastHtml.includes('data-utc-month-backtest-provider="github"'));
     assert.ok(forecastHtml.includes('data-utc-month-backtest-actual="57.5"'));
+    const scopedNetForecast = await browser('/?'+new URLSearchParams({connection:primary,section:'billing',currency:'USD'}));
+    assert.match(scopedNetForecast,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="ready"/);
+    assert.match(scopedNetForecast,/data-overview-forecast-actual="10\.5"/);
+    assert.match(scopedNetForecast,/data-overview-forecast-remaining="70\.875"/);
+    assert.match(scopedNetForecast,/data-overview-forecast-estimate="81\.375"/);
+    assert.match(scopedNetForecast,/data-forecast-backtest-provider="github"/);
+    assert.doesNotMatch(scopedNetForecast,/data-overview-forecast-combined=/);
     const invalidForecast = await browser('/costs?githubForecastConnection=invalid&githubForecastConnection='+primary);
     assert.match(invalidForecast,/data-github-forecast-invalid-selection/);
     assert.doesNotMatch(invalidForecast,/data-utc-month-backtest-provider="github"/);

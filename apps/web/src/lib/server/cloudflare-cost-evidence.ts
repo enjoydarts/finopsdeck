@@ -352,7 +352,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     .all<Receipt & {connectionCount:number;id:string;label:string}>();
 
   const scope = results[0]!;
-  const empty = {connection:null,rows:[],currencies:[],products:[],misalignedCurrencies:[],subscriptionScopeUnavailableCurrencies:[],latestDate:null};
+  const empty = {connection:null,rows:[],currencies:[],products:[],misalignedCurrencies:[],subscriptionScopeUnavailableCurrencies:[],latestDate:null,latestSubscriptionScope:null};
   if (!scope.connectionCount) return {...empty,state:'no_connection' as const};
   if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope' as const};
   const connection = {id:scope.id,label:scope.label};
@@ -370,14 +370,21 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   const rows:CloudflareCostReading[] = [];
   const products:CloudflareProductReading[] = [];
   let latestDate:string|null = null;
+  let latestSubscriptionScope:string|null = null;
   for (const receipt of results) {
     if (!receipt.date || !receipt.charges || !storedInstant(midnight(receipt.date)) || !storedInstant(receipt.observedAt)) continue;
     if (dayAfter(receipt.date) > receipt.observedAt) continue;
-    if (!latestDate || receipt.date > latestDate) latestDate = receipt.date;
     const charges = JSON.parse(receipt.charges) as Charge[];
+    const hasChargeShape = charges.every(row => Array.isArray(row) && row.length >= 4 && row.length <= 6 && typeof row[0] === 'string');
+    if (!latestDate || receipt.date > latestDate) {
+      latestDate = receipt.date;
+      // Subscription coverage belongs to the entire account, even when the latest receipt lists other currencies.
+      latestSubscriptionScope = hasChargeShape && receipt.account && !receipt.subscriptionScopeConflict
+        ? receipt.subscriptionScope : null;
+    }
+    if (!hasChargeShape) continue;
     const conflicts = new Set<string>(JSON.parse(receipt.conflictedCurrencies));
     const zoneConflicts = new Set<string>(JSON.parse(receipt.conflictedZoneCurrencies));
-    if (!charges.every(row => Array.isArray(row) && row.length >= 4 && row.length <= 6 && typeof row[0] === 'string')) continue;
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
       currencies.add(currency);
@@ -411,5 +418,5 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     ? [[date,observedAt,charges] as [string,string,string]] : []) : undefined;
   return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,
     currencies:[...currencies].sort(),...evidenceWindowCurrencies(options.currentStart,witnessed),misalignedCurrencies:[...misaligned].sort(),subscriptionScopeUnavailableCurrencies:[...scopeUnavailable].sort(),
-    latestDate,receiptProof};
+    latestDate,latestSubscriptionScope,receiptProof};
 }

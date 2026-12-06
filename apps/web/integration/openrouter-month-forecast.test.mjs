@@ -157,6 +157,13 @@ test('OpenRouter month-end forecasts use the same saved credit evidence in brows
       assert.match(html,/data-openrouter-forecast-state="ready"/);
       assertForecastRow(html,primary.id,'projected','69.75');
     }
+    const creditForecastPath = '/?'+new URLSearchParams({connection:primary.id,section:'billing',currency:'USD'});
+    const scopedSpend = await browser(creditForecastPath);
+    assert.match(scopedSpend,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="ready"/);
+    assert.match(scopedSpend,/data-overview-forecast-actual="9"/);
+    assert.match(scopedSpend,/data-overview-forecast-remaining="60\.75"/);
+    assert.match(scopedSpend,/data-overview-forecast-estimate="69\.75"/);
+    assert.doesNotMatch(scopedSpend,/data-overview-forecast-combined=/);
 
     await DB.batch([seedConnection(secondary), ...[1,2,3,4].flatMap(day => seedDay(secondary.id,day,'1.5'))]);
     const ambiguous = await rest();
@@ -212,6 +219,10 @@ test('OpenRouter month-end forecasts use the same saved credit evidence in brows
     const adjustmentHtml = await browser(scopeUrl(primary.id));
     assert.match(adjustmentHtml, /data-openrouter-forecast-adjustment-dates="2026-12-03"/);
     assertForecastRow(adjustmentHtml,primary.id,'adjustments_present',null);
+    const scopedAdjustment = await browser(creditForecastPath);
+    assert.match(scopedAdjustment,/data-overview-forecast-reason="adjustments_present"/);
+    assert.match(scopedAdjustment,/data-overview-forecast-actual="-0\.25"/);
+    assert.doesNotMatch(scopedAdjustment,/data-overview-forecast-estimate=/);
     assert.deepEqual(await rest(secondary.id), selected);
     await DB.prepare('DELETE FROM connections WHERE id=?').bind(secondary.id).run();
     await assertPreviousMonthEvidence(DB,rest,browser,assertMcpParity);

@@ -6,7 +6,7 @@ import type { CollectionPage } from '../../../packages/plugin-sdk/src/index.ts';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
-import { loadOpenRouterCostForecast } from '../src/lib/server/openrouter-cost-forecast.ts';
+import { loadOpenRouterCostForecast, loadScopedOpenRouterCostForecast } from '../src/lib/server/openrouter-cost-forecast.ts';
 import { captureOpenRouterForecast } from '../src/lib/server/openrouter-forecast-samples.ts';
 
 const activity = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint';
@@ -51,11 +51,19 @@ function fixture() {
     sql.prepare(`INSERT OR REPLACE INTO openrouter_activity_receipts(connection_id,charge_date,observed_at,credit_amount)
       VALUES (?,?,?,?)`).run(id,date,observedAt,amount);
   }
-  function read(at:string,id?:string|null) {
+  function period(at:string) {
     const now = new Date(at);
     const start = now.toISOString().slice(0,7)+'-01';
     const end = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString().slice(0,10);
+    return {now,start,end};
+  }
+  function read(at:string,id?:string|null) {
+    const {now,start,end} = period(at);
     return loadOpenRouterCostForecast(db,now,start,end,id);
+  }
+  function readScoped(at:string,id='one') {
+    const {now,start,end} = period(at);
+    return loadScopedOpenRouterCostForecast(db,now,start,end,id);
   }
   async function collect(date:string,amount:string|null,at:string,
     {history=false,clock=()=>at,connectionId='one'}:{history?:boolean;clock?:()=>string;connectionId?:string} = {}) {
@@ -77,7 +85,7 @@ function fixture() {
     if (!history) sql.prepare('UPDATE connections SET last_collected_at=?,lease_token=NULL WHERE id=?').run(at,connectionId);
     await captureOpenRouterForecast(db,job,page,records,clock);
   }
-  return {sql,connect,receipt,read,collect,beforeCapture(fn:()=>void){beforeCapture=fn;},
+  return {sql,connect,receipt,read,readScoped,collect,beforeCapture(fn:()=>void){beforeCapture=fn;},
     get queries(){return queries;},[Symbol.dispose]:()=>sql.close()};
 }
 
@@ -108,6 +116,84 @@ test('OpenRouter forecasts exact USD Activity credits through the last closed UT
   f.receipt('2024-02-02','0');
   assert.deepEqual((await f.read('2024-02-04')).rows[0]?.forecast,money('0'));
   assert.equal((await f.read('2024-03-01')).coverage.state,'waiting_for_period');
+});
+
+test('scoped OpenRouter subtotal and remainder use only the selected USD Activity days',async () => {
+  using f = fixture();
+  f.connect('one'); f.connect('two');
+  f.receipt('2024-01-31','999');
+  f.receipt('2024-02-01','0');
+  f.receipt('2024-02-02','1.500000000000000003');
+  f.receipt('2024-02-03','1.5');
+  f.receipt('2024-02-04','999');
+  f.receipt('2024-02-03','75','two');
+  for (const [id,amount] of [
+    ['openrouter.daily_byok_inference_cost','31'],['openrouter.credit_balance','100'],
+    ['openrouter.credit_purchase','20'],['openrouter.credit_refund','-10'],['openrouter.invoice_payment','152']
+  ]) {
+    f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('one',?,'openrouter/2','provider_api',?,'USD','2024-02-03T00:00:00.000Z',
+        '2024-02-04T00:00:00.000Z',?,?,'daily','account','complete','2024-02-04T00:00:00.000Z')`)
+      .run(id,activity,amount,id);
+  }
+  const at='2024-02-04T03:00:00.000Z';
+  const report=await f.readScoped(at);
+  assert.equal(report.coverage.expectedThrough,'2024-02-04');
+  assert.deepEqual(report.rows.map(({modelObservedThrough,observedDays,observedSubtotal,estimatedRemainder,forecast,scenarioRange})=>
+    ({modelObservedThrough,observedDays,observedSubtotal,estimatedRemainder,forecast,scenarioRange})),[{
+    modelObservedThrough:'2024-02-04',observedDays:3,observedSubtotal:money('3.000000000000000003'),
+    estimatedRemainder:money('26.000000000000000026'),forecast:money('29.000000000000000029'),
+    scenarioRange:{low:money('3.000000000000000003'),high:money('42.000000000000000081')}
+  }]);
+  const selected=await f.readScoped(at,'two');
+  assert.deepEqual(selected.coverage.missingDates,['2024-02-01','2024-02-02']);
+  assert.deepEqual(selected.rows.map(({observedSubtotal,forecast})=>[observedSubtotal,forecast]),[[money('75'),null]]);
+});
+
+test('scoped OpenRouter keeps a signed subtotal and withholds the estimate and accuracy for current evidence gaps',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('2024-02-01','0');
+  f.receipt('2024-02-02','2');
+  await f.collect('2024-02-03','4','2024-02-04T06:00:00.000Z');
+  await f.collect('2024-02-04','2','2024-02-05T01:00:00.000Z');
+  const at='2024-02-05T10:00:00.000Z';
+  assert.deepEqual((await f.readScoped(at)).rows[0]?.backtest,{scoredDays:1,meanAbsoluteError:money('0')});
+
+  const assertBlocked=async (reason:string,amount:string,dateType:'missingDates'|'adjustmentDates')=>{
+    const report=await f.readScoped(at);
+    assert.deepEqual(report.coverage[dateType],['2024-02-01']);
+    assert.deepEqual(report.rows.map(({reason,observedSubtotal,estimatedRemainder,forecast,scenarioRange,backtest})=>
+      [reason,observedSubtotal,estimatedRemainder,forecast,scenarioRange,backtest]),[[reason,money(amount),null,null,null,null]]);
+  };
+  await f.collect('2024-02-01','-1','2024-02-05T02:00:00.000Z',{history:true});
+  await assertBlocked('adjustments_present','7','adjustmentDates');
+  await f.collect('2024-02-01',null,'2024-02-05T03:00:00.000Z',{history:true});
+  await assertBlocked('incomplete_history','8','missingDates');
+  f.receipt('2024-02-01','0','one','2024-02-05T04:00:00.000Z');
+  f.sql.exec("UPDATE openrouter_activity_receipts SET credit_amount='30' WHERE charge_date='2024-02-01'");
+  await assertBlocked('incomplete_history','8','missingDates');
+});
+
+test('scoped OpenRouter retains an unchanged credential after pause and withholds samples from the old lease generation',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('2024-02-01','2');
+  f.receipt('2024-02-02','2');
+  await f.collect('2024-02-03','2','2024-02-04T01:00:00.000Z');
+  f.receipt('2024-02-04','2');
+  const at='2024-02-05T06:00:00.000Z';
+  assert.deepEqual((await f.readScoped(at)).rows[0]?.backtest,{scoredDays:1,meanAbsoluteError:money('0')});
+  f.sql.exec("UPDATE connections SET generation=generation+1,status='paused' WHERE id='one'");
+  f.sql.exec("UPDATE connections SET status='pending' WHERE id='one'");
+  const report=await f.readScoped(at);
+  assert.deepEqual(report.rows.map(({observedDays,observedSubtotal,forecast,backtest})=>
+    [observedDays,observedSubtotal,forecast,backtest]),[[4,money('8'),money('58'),null]]);
+  f.connect('replacement');
+  const replacement=await f.readScoped(at,'replacement');
+  assert.equal(replacement.coverage.state,'unavailable');
+  assert.deepEqual(replacement.rows,[]);
 });
 
 test('signed Activity adjustments count as observed and withhold the forecast, range and backtest',async () => {
@@ -244,15 +330,18 @@ test('March accuracy uses all 31 closed UTC outcomes and requires the original s
     forecastDate:'2024-03-25',issuedAt:'2024-03-25T07:00:00.000Z',remainingDays:7,
     forecast:money('62'),actual:money('64'),absoluteError:money('2')
   }]);
+  assert.deepEqual((await f.readScoped(april)).coverage.lastMonthBacktests,report.coverage.lastMonthBacktests);
   f.connect('two');
   assert.equal((await f.read(april)).coverage.state,'ambiguous_scope');
   assert.equal((await f.read(april,'two')).coverage.lastMonthBacktests,undefined);
   await f.collect('2024-03-31',null,'2024-04-01T07:30:00.000Z',{history:true});
   assert.equal((await f.read(april,'one')).coverage.lastMonthBacktests,undefined);
+  assert.equal((await f.readScoped(april)).coverage.lastMonthBacktests,undefined);
   await f.collect('2024-03-31','4','2024-04-01T07:45:00.000Z',{history:true});
   assert.deepEqual((await f.read(april,'one')).coverage.lastMonthBacktests,report.coverage.lastMonthBacktests);
   f.sql.exec("UPDATE connections SET generation=generation+1 WHERE id='one'");
   assert.equal((await f.read(april,'one')).coverage.lastMonthBacktests,undefined);
+  assert.equal((await f.readScoped(april)).coverage.lastMonthBacktests,undefined);
 });
 
 test('forecast issuance rejects history, midnight rollover and concurrent changes to its training evidence',async () => {

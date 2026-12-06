@@ -179,6 +179,17 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
       assert.ok(html.includes('data-utc-month-backtest-actual="56.874999999999999999"'));
       assert.ok(html.includes('data-utc-month-backtest-absolute-error="3.125000000000000001"'));
     }
+    const cloudflareScopedPath = '/?'+new URLSearchParams({connection:primary.id,section:'billing',
+      currency:'USD',from:'2026-12-01',to:'2026-12-03'});
+    const cloudflareScoped = await forecastHtml(cloudflareScopedPath);
+    assert.match(cloudflareScoped,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="ready"/);
+    assert.match(cloudflareScoped,/data-overview-forecast-time-zone="UTC"/);
+    assert.match(cloudflareScoped,/data-overview-forecast-observed-through="2026-12-03"/);
+    assert.match(cloudflareScoped,/data-overview-forecast-actual="18\.750000000000000003"/);
+    assert.match(cloudflareScoped,/data-overview-forecast-remaining="175\.000000000000000028"/);
+    assert.match(cloudflareScoped,/data-overview-forecast-estimate="193\.750000000000000031"/);
+    assert.match(cloudflareScoped,/data-forecast-backtest-actual="56\.874999999999999999"/);
+    assert.doesNotMatch(cloudflareScoped,/data-overview-forecast-combined=|data-overview-forecast-currency="EUR"/);
 
     const contractUrl='/costs/contracts/'+contractId;
     const renewalQuery='renewalOn='+renewal;
@@ -284,6 +295,11 @@ test('Cloudflare calendar-month forecasts use saved metered evidence across Cost
     assert.deepEqual(gapMcp.cloudflareCoverage,gapReport.meta.cloudflareCoverage);
     assert.deepEqual(gapMcp.rows,gapReport.data);
     assertForecastRow(await forecastHtml(scopeUrl(primary.id)),primary.id,'USD',null);
+    const scopedGap = await forecastHtml(cloudflareScopedPath);
+    assert.match(scopedGap,/data-overview-forecast-reason="incomplete_history"/);
+    assert.match(scopedGap,/data-overview-forecast-observed-through="2026-12-02"/);
+    assert.match(scopedGap,/data-overview-forecast-eligible-through="2026-12-03"/);
+    assert.doesNotMatch(scopedGap,/data-overview-forecast-estimate=/);
     assert.deepEqual(forecasts(await readForecast(secondary.id)),forecasts(secondaryReport));
     assert.equal(await DB.prepare('SELECT COUNT(*) AS count FROM utc_forecast_samples').first('count'),1);
   } finally {

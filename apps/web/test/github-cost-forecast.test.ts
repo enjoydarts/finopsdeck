@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import type { CollectionPage, CostRecord } from '../../../packages/plugin-sdk/src/index.ts';
+import { loadScopedGitHubCostForecast } from '../src/lib/server/github-cost-forecast.ts';
 import { captureGitHubForecast } from '../src/lib/server/github-forecast-samples.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadDashboardForecast, loadMonthlyForecastWithContracts } from '../src/lib/server/fixed-cost-forecast.ts';
@@ -302,5 +303,77 @@ test('the seven-day checkpoint scores a complete prior UTC month on its own paye
     assert.equal((await read('2024-03-02T00:00:00.000Z')).githubCoverage.lastMonthBacktests,undefined);
     f.receipt('peer','2024-02-29',null,{...scope,at:'2024-03-01T00:01:00.000Z'});
     assert.equal((await read('2024-03-01T00:01:00.000Z')).githubCoverage.lastMonthBacktests,undefined);
+  }
+});
+
+const readScoped = (db:D1Database,id:string,instant:string,start='2024-02-01',end='2024-03-01') =>
+  loadScopedGitHubCostForecast(db,new Date(instant),start,end,id);
+
+test('scoped GitHub reconciles the signed net and explicit zero receipts from the same payer',async ()=>{
+  for (const scope of [personal,organization]) {
+    using f=fixture();
+    f.connect('selected');
+    f.receipt('selected','2024-02-01','-3',scope);
+    f.receipt('selected','2024-02-02','0',scope);
+    f.receipt('selected','2024-02-03','0',{...scope,at:'2024-02-04T05:59:00.000Z'});
+    f.receipt('selected','2024-02-04','99',scope);
+    const read=(at:string)=>readScoped(f.db,'selected','2024-02-04T'+at);
+    const early=(await read('05:58:59.999Z')).rows[0];
+    assert.equal(early?.forecast,null);
+    assert.equal(early?.observedDays,2);
+    assert.deepEqual(early?.observedSubtotal,money('-3'));
+    for (const at of ['05:59:00.000Z','06:00:00.000Z']) {
+      const row=(await read(at)).rows[0];
+      assert.equal(row?.modelObservedThrough,'2024-02-04');
+      assert.equal(row?.observedDays,3);
+      assert.deepEqual(row?.observedSubtotal,money('-3'));
+      assert.deepEqual(row?.estimatedRemainder,money('-26'));
+      assert.deepEqual(row?.forecast,money('-29'));
+      assert.equal(row?.sourceRef,scope.source);
+    }
+  }
+});
+
+test('scoped GitHub omits unconfirmed payers and removes withdrawn days from the subtotal',async ()=>{
+  using f=fixture();
+  for (const id of ['selected','peer','pat','forged']) f.connect(id);
+  for (const [date,amount] of [['2024-02-01','2'],['2024-02-02','0'],['2024-02-03','7']] as const) {
+    f.receipt('selected',date,amount,organization);
+    f.receipt('pat',date,amount,{...organization,payer:null});
+    f.receipt('forged',date,amount,{...organization,payer:'f'.repeat(64)});
+  }
+  f.receipt('peer','2024-02-03',null,{...organization,at:'2024-02-04T09:00:00.000Z'});
+  const read=(id:string)=>readScoped(f.db,id,'2024-02-04T09:00:00.000Z');
+  assert.equal((await read('pat')).coverage.state,'no_connection');
+  assert.equal((await read('forged')).coverage.state,'ambiguous_scope');
+  const row=(await read('selected')).rows[0];
+  assert.equal(row?.observedDays,2);
+  assert.deepEqual(row?.observedSubtotal,money('2'));
+  assert.equal(row?.forecast,null);
+  assert.equal(row?.estimatedRemainder,null);
+  assert.equal(row?.scenarioRange,null);
+});
+
+test('scoped GitHub scores a completed prior month for its verified payer',async ()=>{
+  for (const scope of [personal,organization]) {
+    using f=fixture();
+    f.connect('selected');
+    for (let i=1;i<=29;i++) f.receipt('selected','2024-02-'+String(i).padStart(2,'0'),i===29 ? '-2' : '1',scope);
+    await f.capture('selected','2024-02-23','1',scope);
+    const read=(date:string)=>readScoped(f.db,'selected',date+'T01:00:00.000Z','2024-03-01','2024-04-01');
+    const first=await read('2024-03-01');
+    assert.equal(first.coverage.state,'waiting_for_period');
+    assert.deepEqual(first.coverage.lastMonthBacktests?.[0]?.actual,money('26'));
+    assert.equal((await read('2024-03-02')).coverage.lastMonthBacktests,undefined);
+    f.receipt('selected','2024-03-01','1',scope);
+    assert.deepEqual((await read('2024-03-02')).coverage.lastMonthBacktests?.[0]?.absoluteError,money('3'));
+    f.sql.prepare("UPDATE cost_records SET source_record_key='malformed' WHERE charge_period_start=?")
+      .run('2024-03-01T00:00:00.000Z');
+    assert.equal((await read('2024-03-02')).coverage.lastMonthBacktests,undefined);
+    const resource=scope.resource+'4';
+    const payer=await accountKey('github',scope===personal ? resource : '1234');
+    f.sql.exec("DELETE FROM cost_records WHERE charge_period_start='2024-03-01T00:00:00.000Z'");
+    f.receipt('selected','2024-03-01','1',{...scope,resource,payer});
+    assert.equal((await read('2024-03-02')).coverage.lastMonthBacktests,undefined);
   }
 });

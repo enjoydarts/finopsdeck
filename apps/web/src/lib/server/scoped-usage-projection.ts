@@ -9,7 +9,7 @@ export type ScopedUsageProjection = Projection & {
 };
 
 export function withScopedUsageBreakdown(row: Projection, modelObservedThrough: string,
-  days: readonly {amount:string}[]): ScopedUsageProjection {
+  days: readonly {amount:string}[], {allowSignedAmounts = false} = {}): ScopedUsageProjection {
   let subtotal = '0';
   let hasAdjustment = false;
   for (const day of days) {
@@ -19,7 +19,7 @@ export function withScopedUsageBreakdown(row: Projection, modelObservedThrough: 
   }
   const money = (amount: string): Money => ({amount,currency:row.currency});
   const observedSubtotal = days.length ? money(subtotal) : null;
-  if (hasAdjustment && row.forecast) {
+  if (hasAdjustment && !allowSignedAmounts && row.forecast) {
     return {...row,modelObservedThrough,observedSubtotal,estimatedRemainder:null,
       forecast:null,quality:'unavailable',reason:'adjustments_present',scenarioRange:null};
   }
