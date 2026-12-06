@@ -14,6 +14,7 @@ import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/ser
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { businessUnitCountScope,loadBusinessUnitCost } from '$lib/server/business-unit-costs';
+import { loadNeonComputeEstimate, neonComputeQuoteScope } from '$lib/server/neon-compute-estimate';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
@@ -125,6 +126,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     const now = new Date();
     return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
       connectionId:connectionId?.toLowerCase(), openAiArchiveId:archiveId, openAiPreviousArchiveId:previousArchiveId }), now.toISOString());
+  });
+  server.registerTool('get_neon_compute_estimate',{
+    description:t(locals.locale,'neonCompute.savedDescription'),
+    inputSchema:neonComputeQuoteScope,annotations
+  },async ({connectionId}) => {
+    const estimate = await loadNeonComputeEstimate(db,connectionId.toLowerCase());
+    return toolResult(estimate?.quote ?? null);
   });
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {
     const now = new Date();

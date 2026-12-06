@@ -371,7 +371,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
 }
 
 async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
-  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer' | 'cloudflare-zone-billing', format?: ResponseFormat,
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer' | 'cloudflare-zone-billing' | 'neon-compute-evidence', format?: ResponseFormat,
   externalSignal?: AbortSignal) {
   if (externalSignal?.aborted) throw new ProviderError('timeout')
   const controller = new AbortController()
@@ -392,7 +392,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (controller.signal.aborted) throw new ProviderError('timeout')
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      if (auth === 'cloudflare-zone-billing') {
+      if (auth === 'cloudflare-zone-billing' || auth === 'neon-compute-evidence') {
         const {status} = response
         if (response.redirected || ((response.ok || status === 404) &&
           ((response.ok && status !== 200) || ['content-range','link','x-next-page','x-next-cursor','x-has-more',
@@ -401,11 +401,11 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         }
         if (status === 429) throw new ProviderError('rate_limited',retryTimestamp(response),429)
         if (status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-        if (status === 404 && requestUrl.pathname.startsWith('/client/v4/accounts/')) {
+        if (auth === 'cloudflare-zone-billing' && status === 404 && requestUrl.pathname.startsWith('/client/v4/accounts/')) {
           return {payload:null,headers:responseHeaders,status}
         }
         const payload = await readJson(response,controller.signal,undefined,{
-          rejectDuplicateKeys:true,readErrorBody:status === 404 && requestUrl.pathname.endsWith('/subscription')
+          rejectDuplicateKeys:true,readErrorBody:auth === 'cloudflare-zone-billing' && status === 404 && requestUrl.pathname.endsWith('/subscription')
         })
         return {payload,headers:responseHeaders,status}
       }
@@ -662,6 +662,29 @@ export async function fetchCloudflareZoneBilling(manifest:Manifest, credentials:
     method:'GET',headers:{accept:'application/json',authorization:'Bearer ' + credentials.apiKey}
   }),fetcher,timeoutMs,'cloudflare-zone-billing')
   return {payload,status}
+}
+
+// Neon's default is 10 projects per page. Each project can include up to 31 requested daily buckets.
+export const neonComputePageSize = 10
+
+export async function fetchNeonComputePage(manifest:Manifest,credentials:Record<string,string>,fetcher:typeof fetch,
+  range?:{start:string;end:string;cursor?:string}) {
+  const origin = 'https://console.neon.tech'
+  if (manifest.id !== 'neon' || manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== origin) {
+    throw new ProviderError('invalid_manifest')
+  }
+  validateCredentials(manifest,credentials)
+  const orgId = credentials.organizationId
+  if (!orgId || !/^[a-z0-9-]{1,60}$/.test(orgId) || !credentials.apiKey) throw new ProviderError('invalid_credentials')
+  const url = new URL(range ? '/api/v2/consumption_history/v2/projects' : '/api/v2/organizations/' + orgId,origin)
+  if (range) {
+    url.search = new URLSearchParams({org_id:orgId,granularity:'daily',metrics:'compute_unit_seconds',
+      from:range.start + 'T00:00:00.000Z',to:range.end + 'T00:00:00.000Z',limit:String(neonComputePageSize)}).toString()
+    if (range.cursor !== undefined) url.searchParams.set('cursor',range.cursor)
+  }
+  return (await fetchProviderJson(url,() => ({
+    method:'GET',headers:{accept:'application/json',authorization:'Bearer ' + credentials.apiKey}
+  }),fetcher,timeoutMs,'neon-compute-evidence')).payload
 }
 
 export async function fetchAwsCostExplorerPage(credentials: Record<string,string>, input: AwsCostExplorerInput, now: Date,

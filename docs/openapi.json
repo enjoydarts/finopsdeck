@@ -697,6 +697,72 @@
         }
       }
     },
+    "/api/v1/neon-compute-estimate": {
+      "get": {
+        "operationId": "getNeonComputeEstimate",
+        "summary": "Get a saved Neon compute estimate",
+        "description": "Reads a public USD list-price compute estimate for one connection and a closed UTC window with an exclusive end. Returns null when no active saved estimate is available. Does not call Neon or include amounts charged.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved compute estimate and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/NeonComputeQuote"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/openrouter-unit-costs": {
       "get": {
         "operationId": "getOpenRouterUnitCosts",
@@ -4463,6 +4529,212 @@
               "$ref": "#/components/schemas/AimlapiCostAnomalySeries"
             },
             "maxItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonComputeQuote": {
+        "type": "object",
+        "required": [
+          "method",
+          "start",
+          "end",
+          "periodStart",
+          "periodEnd",
+          "plan",
+          "observedAt",
+          "rate",
+          "total",
+          "projects",
+          "daily"
+        ],
+        "properties": {
+          "method": {
+            "const": "neon_compute_public_list_price"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEnd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "launch",
+              "scale"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rate": {
+            "type": "object",
+            "required": [
+              "amount",
+              "currency",
+              "effectiveDate",
+              "sourceUrl"
+            ],
+            "properties": {
+              "amount": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              "currency": {
+                "const": "USD"
+              },
+              "effectiveDate": {
+                "type": "string",
+                "format": "date"
+              },
+              "sourceUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "additionalProperties": false
+          },
+          "total": {
+            "type": "object",
+            "required": [
+              "projectCount",
+              "cuSeconds",
+              "estimatedCost"
+            ],
+            "properties": {
+              "projectCount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50
+              },
+              "cuSeconds": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              "estimatedCost": {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "currency"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "currency": {
+                    "const": "USD"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "cuSeconds",
+                "estimatedCost"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "cuSeconds": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "estimatedCost": {
+                  "type": "object",
+                  "required": [
+                    "amount",
+                    "currency"
+                  ],
+                  "properties": {
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                      "description": "Exact decimal string without exponent notation."
+                    },
+                    "currency": {
+                      "const": "USD"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "cuSeconds",
+                "estimatedCost"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "cuSeconds": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "estimatedCost": {
+                  "type": "object",
+                  "required": [
+                    "amount",
+                    "currency"
+                  ],
+                  "properties": {
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                      "description": "Exact decimal string without exponent notation."
+                    },
+                    "currency": {
+                      "const": "USD"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 31
           }
         },
         "additionalProperties": false

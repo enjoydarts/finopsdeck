@@ -2111,8 +2111,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       }
       return args;
     }
-    assert.equal((await request(awsComparePath,{body:comparisonEvidence(),authenticated:false,headers:{accept:'text/html'}})).status,303);
-    assert.equal((await request(awsComparePath,{body:comparisonEvidence(),headers:{origin:'https://unrelated.example',accept:'text/html'}})).status,403);
+    // Auth and origin rejection can end the connection before Undici finishes a multipart stream.
+    // Send those same multipart bytes together with the headers so the rejection is observable.
+    const rejectedBody = new Response(comparisonEvidence());
+    const rejectedUpload = {
+      body: await rejectedBody.arrayBuffer(),
+      headers: { 'content-type': rejectedBody.headers.get('content-type'), accept: 'text/html' }
+    };
+    assert.equal((await request(awsComparePath,{...rejectedUpload,authenticated:false})).status,303);
+    assert.equal((await request(awsComparePath,{
+      ...rejectedUpload,headers:{...rejectedUpload.headers,origin:'https://unrelated.example'}
+    })).status,403);
     const awsComparison = await request(awsComparePath,{body:comparisonEvidence(),headers:{accept:'text/html'}});
     assert.equal(awsComparison.status,200);
     assert.match(awsComparison.headers.get('cache-control'),/no-store/);

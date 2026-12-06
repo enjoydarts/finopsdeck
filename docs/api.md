@@ -196,6 +196,12 @@ Set `displayCurrency` to a supported uppercase currency code to add `data.fx` fo
 
 The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and counts are decimal strings. A missing quantity yields a null rate entry. Explicit zero quantities have a null rate value. A zero charge divided by a positive quantity yields zero. The calculation uses saved OpenRouter credits and excludes spending charged outside OpenRouter. [Provider scope and formulas](audits/openrouter.md#unit-costs)
 
+### Neon compute estimate
+
+`GET /api/v1/neon-compute-estimate?connectionId=<uuid>` reads the latest estimate saved for an active Neon connection. An authenticated request with a valid UUID returns `data: null` when no saved estimate is available. The endpoint uses local data and makes no provider request.
+
+The result uses the method `neon_compute_public_list_price` and includes the selected UTC dates (start inclusive, end exclusive), observed billing-period bounds and plan, and the published rate and source. The total, daily breakdown and project breakdown contain CU-seconds and USD estimates as exact decimal strings. An open billing period has a null `periodEnd`. The estimate covers compute on Launch and Scale. It excludes other products, adjustments, negotiated discounts and taxes. [Neon evidence requirements](audits/neon.md#compute-estimate)
+
 ### Business unit costs
 
 `GET /api/v1/business-unit-costs?countId=<uuid>` reads the saved manual count identified by the Costs screen URL. Authentication is required. A valid UUID without a saved count returns `404`. The report includes the connection, optional project, inclusive UTC dates, count unit, whole-number quantity, revision and update time. It uses Anthropic, OCI, OpenAI and OpenRouter daily cost evidence or AI/ML API verified posted model debits. Project costs apply the effective basis-point allocation at each day's cutoff.
@@ -203,6 +209,8 @@ The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and c
 Each original currency series includes `total`, `perUnit`, `missingCostDays`, `missingAllocationDays` and eligible daily `readings`. Total and ratio use decimal strings or null. Complete coverage is required for the total. A zero count withholds the ratio, and `belowPrecision` identifies a nonzero ratio rounded below the calculation precision. `state` is `ready` when a per-currency report can be returned, `unavailable` when no eligible series can be selected, or `too_many` at the report limit. Field availability can vary by currency. [Financial semantics](billing-coverage.md#business-unit-costs)
 
 ## MCP
+
+`get_neon_compute_estimate` accepts the same `connectionId` and returns the saved result in `data` with the read time in `asOf`. It makes no provider requests. [REST contract](#neon-compute-estimate)
 
 `get_openrouter_unit_costs` uses the same connection UUID, date range, coverage checks and precise output as the REST report. The tool is read-only and works with the same authenticated MCP access used by the other financial reports. [REST contract](#openrouter-unit-costs)
 

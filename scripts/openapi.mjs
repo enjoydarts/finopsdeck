@@ -44,6 +44,16 @@ const instantInput = {
 };
 const unitCostRate = nullable(object({quantity:{type:'string',pattern:'^(?:0|[1-9]\\d*)$'},value:nullable(decimal)}));
 
+const neonComputeUsd = {amount:decimal,currency:literal('USD')};
+const neonComputeQuote = object({
+  method:literal('neon_compute_public_list_price'),start:date,end:date,periodStart:utc,periodEnd:nullable(utc),
+  plan:choices('launch','scale'),observedAt:utc,
+  rate:object({...neonComputeUsd,effectiveDate:date,sourceUrl:{type:'string',format:'uri'}}),
+  total:object({projectCount:integers(1,50),cuSeconds:decimal,estimatedCost:object(neonComputeUsd)}),
+  projects:{...array(object({id:text,cuSeconds:decimal,estimatedCost:object(neonComputeUsd)})),maxItems:50},
+  daily:{...array(object({date,cuSeconds:decimal,estimatedCost:object(neonComputeUsd)})),maxItems:31}
+});
+
 function parse(path) {
   const url = new URL(path, root);
   return ts.createSourceFile(path, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -771,6 +781,7 @@ const schema = {
   AimlapiModelAnomalyFinding: aimlapiModelAnomalyFinding,
   AimlapiCostAnomalySeries: aimlapiCostAnomalySeries,
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
+  NeonComputeQuote: neonComputeQuote,
   BusinessUnitCount: businessUnitCount,
   BusinessUnitCostSeries: businessCostSeries,
   BusinessUnitCostReport: businessCostReport,
@@ -864,6 +875,11 @@ const document = {
         parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
+    '/api/v1/neon-compute-estimate': operation('getNeonComputeEstimate','Get a saved Neon compute estimate',
+      'Reads a public USD list-price compute estimate for one connection and a closed UTC window with an exclusive end. Returns null when no active saved estimate is available. Does not call Neon or include amounts charged.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+      jsonResponse('Saved compute estimate and read time.',
+        object({data:nullable(ref('NeonComputeQuote')),meta:object({asOf:utc})})),[400]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
       'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
       [
