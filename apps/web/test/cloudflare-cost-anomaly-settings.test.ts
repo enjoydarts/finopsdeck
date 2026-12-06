@@ -386,3 +386,65 @@ test('last attempt belongs to the selected connection and a stale running attemp
   assert.equal(await settings.setCloudflareCostAnomalyConnection(f.db, 'cf-b', true), true);
   assert.equal((await settings.getCloudflareDailyBillingSettings(f.db)).lastAttempt, null);
 });
+
+test('Kimi product consent belongs to a saved organization connection and clears only its pending product deliveries', async () => {
+  using f = fixture();
+  const payer = 'a'.repeat(64);
+  const other = 'b'.repeat(64);
+  const metric = 'moonshot.daily_billed_fee';
+  const product = 'product/Kimi/API/Input';
+  const select = (id:string|null,enabled?:boolean) => settings.setMoonshotCostAnomalyConnection(f.db,id,enabled);
+  const read = () => settings.getMoonshotCostAnomalySettings(f.db);
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('moon-a','moonshot','A','connected','2026-12-01',0),('moon-b','moonshot','B','connected','2026-12-01',0);
+    INSERT INTO admin VALUES (1,'hash','https://fixture.example','en','UTC','USD','2026-12-01');
+    INSERT INTO notification_channels (kind,revision,encrypted,enabled) VALUES ('slack','1','',1),('discord','1','',1);
+    UPDATE cost_anomaly_notification_settings SET enabled=1;`);
+  assert.equal(await select('moon-a'),true);
+  assert.equal((await read()).productEnabled,false);
+  assert.equal(await select('moon-a',true),false);
+  const identity = f.sqlite.prepare('INSERT INTO moonshot_forecast_payers VALUES (?,?,?,?)');
+  identity.run('moon-a',payer,'USD','2026-12-01T00:00:00.000Z');
+  identity.run('moon-b',other,'USD','2026-12-01T00:00:00.000Z');
+  assert.equal(await select('moon-a',true),true);
+  assert.equal(await select('moon-a'),true);
+  assert.equal((await read()).productEnabled,true);
+  const add = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,billing_account_key,opened_day,opened_at,opening_assessment,recovery_threshold,
+      last_anomaly_day,moonshot_product_id,moonshot_product_label,moonshot_product_last_day,
+      moonshot_product_last_receipt_at,moonshot_product_last_connection_id,moonshot_product_generation)
+    VALUES (?,? ,?,'USD',?,'2026-12-01','2026-12-02T00:00:00.000Z',
+      '{"kind":"spike","expected":"1","observed":"4"}','1','2026-12-01',?,'Kimi · API · Input',
+      '2026-12-01','2026-12-02T00:00:00.000Z',?,0)`);
+  const storedMetric = [metric,payer,product].join('/');
+  add.run('current','moon-a',storedMetric,payer,product,'moon-a');
+  assert.throws(() => add.run('duplicate','moon-b',storedMetric,payer,product,'moon-b'), /UNIQUE/);
+  assert.throws(() => add.run('malformed','moon-b',[metric,other,product].join('/'),payer,product,'moon-b'), /CHECK/);
+  assert.throws(() => f.sqlite.exec("UPDATE cost_anomaly_incidents SET moonshot_product_label='changed'"), /immutable/);
+  add.run('other','moon-b',[metric,other,product].join('/'),other,product,'moon-b');
+  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM notification_outbox').get()?.n,0,
+    'the lifecycle selects the product notification after all same-day openings');
+  assert.deepEqual(Object.values(f.sqlite.prepare(`SELECT metric_id,scope_kind,resource_id,resource_label
+    FROM account_cost_anomaly_incident_items WHERE id='current'`).get()!),[metric,'service',product,'Kimi · API · Input']);
+  f.sqlite.exec(`INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at,state) VALUES
+    ('slack','current','en','UTC',0,'pending'),('discord','current','en','UTC',0,'sent'),('slack','other','en','UTC',0,'pending')`);
+  assert.equal(await select('moon-b',true),false);
+  assert.equal((await read()).productEnabled,true);
+  assert.equal(await select('moon-b'),true);
+  assert.equal((await read()).productEnabled,false);
+  assert.deepEqual(f.sqlite.prepare('SELECT anomaly_incident_id,state FROM notification_outbox ORDER BY id').all()
+    .map(row => Object.values(row)),[['current','sent'],['other','pending']]);
+  assert.equal(await select('moon-b',true),true);
+  f.sqlite.exec(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,billing_account_key,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES ('account','moon-b','moonshot.daily_billed_fee','USD','another','2026-12-03','2026-12-04T01:00:00.000Z',
+      '{"kind":"spike","expected":"1","observed":"4"}','1','2026-12-03')`);
+  assert.equal(await select('moon-b',false),true);
+  assert.deepEqual(f.sqlite.prepare("SELECT state FROM notification_outbox WHERE anomaly_incident_id='account'").all()
+    .map(row=>row.state),['pending','pending'],'opting out of products preserves both organization deliveries');
+  assert.equal(await select('moon-b',true),true);
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='moon-a'");
+  assert.equal((await read()).productEnabled,false);
+  f.sqlite.exec("UPDATE connections SET status='paused' WHERE id='moon-a'");
+  assert.equal(await select('moon-a',true),false);
+});

@@ -71,52 +71,11 @@ async function loadProductDays(db:D1Database,connectionId:string,rows:readonly D
     r.currency===first.currency && r.date.length===10 && r.amount.length<=20 && r.observedAt.length===24 && r.observedAt<=observedThrough &&
     r.chargeStart.length===24 && r.chargeEnd.length===24 && r.sourceRecordKey===JSON.stringify([moonshotDailyCharge,payer,r.date]))) return unavailable;
 
-  // A confirmed organization change can land between the account and product reads.
-  // Without an issued identity, a legacy wallet only supersedes bills no newer than itself.
-  const currentPayer = mode==='review' ? `AND NOT EXISTS (
-    SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=?2 AND p.observed_at<=?3
-      AND (p.billing_account_key<>?4 OR p.currency<>?5)
-    UNION ALL
-    SELECT 1 FROM moonshot_wallet_receipts w WHERE w.connection_id=?2 AND w.observed_at<=?3
-      AND (w.billing_account_key<>?4 OR w.currency<>?5)
-      AND NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=?2 AND p.observed_at<=?3)
-      AND w.observed_at>=sized.latest_local
-  )` : '';
-
-  // Bound the indexed peer scan before validating even malformed candidate bills. Only verified local revisions
-  // can supply products. Every eligible bill must agree on the organization charge. The newest equivalent
-  // receipts must also agree on the products and their cash and voucher allocations.
-  // Window functions identify both revisions in one pass through the native validator at D1's expression depth.
+  const currentPayer = mode==='review' ? `AND ${moonshotProductPayerSql('?2','?3','?4','?5','sized.latest_local')}` : '';
   const {results} = await db.prepare(`WITH requested AS MATERIALIZED (
       SELECT CAST(key AS INTEGER) AS position,value->>0 AS source_key,value->>1 AS stamp,value->>2 AS day,
         value->>3 AS start,value->>4 AS end,value->>5 AS amount FROM json_each(?1)
-    ), peers AS MATERIALIZED (
-      SELECT q.position,m.rowid AS receipt FROM requested q CROSS JOIN cost_records m INDEXED BY moonshot_bill_peer_revision
-      WHERE m.source_record_key=q.source_key AND m.observed_at BETWEEN q.stamp AND ?3 AND m.connection_id<>?2
-        AND m.metric_id='${moonshotDailyCharge}' AND m.mapping_version IN ('moonshot/1','${moonshotEmptyDailyBillVersion}')
-      LIMIT ${maxPeers+1}
-    ), candidates AS MATERIALIZED (
-      SELECT q.position,m.rowid AS receipt FROM requested q CROSS JOIN cost_records m
-        ON m.connection_id=?2 AND m.source_record_key=q.source_key AND m.observed_at=q.stamp
-      UNION ALL SELECT position,receipt FROM peers
-    ), verified AS MATERIALIZED (
-      SELECT i.position,m.observed_at,m.reported_cost,q.amount,p.proof,
-        max(CASE WHEN m.connection_id=?2 THEN p.proof END) OVER (PARTITION BY i.position) AS local_proof,
-        max(m.observed_at) OVER (PARTITION BY i.position) AS newest,
-        max(CASE WHEN m.connection_id=?2 THEN m.observed_at END) OVER () AS latest_local
-      FROM candidates i CROSS JOIN cost_records m ON m.rowid=i.receipt
-      JOIN connections c ON c.id=m.connection_id AND c.provider_id='moonshot'
-      JOIN requested q ON q.position=i.position
-      LEFT JOIN moonshot_daily_product_receipts p ON p.connection_id=m.connection_id AND p.source_record_key=m.source_record_key
-        AND p.observed_at=m.observed_at AND p.billing_account_key=m.billing_account_key AND p.currency=m.billing_currency
-        AND p.reported_date=m.reported_date AND p.charge_period_start=m.charge_period_start AND p.charge_period_end=m.charge_period_end
-        AND p.reported_cost=m.reported_cost
-      WHERE (SELECT count(*) FROM peers)<=${maxPeers} AND m.billing_account_key=?4 AND m.billing_currency=?5
-        AND m.reported_date=q.day AND m.charge_period_start=q.start AND m.charge_period_end=q.end AND ${verifiedMoonshotBill('m')}
-    ), matched AS MATERIALIZED (
-      SELECT position,local_proof AS proof,latest_local FROM verified GROUP BY position,local_proof,latest_local
-      HAVING local_proof IS NOT NULL AND min(reported_cost IS amount) AND min(observed_at<>newest OR verified.proof IS local_proof)
-    ), sized AS (SELECT position,proof,latest_local,count(*) OVER () AS matched_days,
+    ), ${moonshotProductMatchesSql('?2','?3','?4','?5')}, sized AS (SELECT position,proof,latest_local,count(*) OVER () AS matched_days,
       sum(length(CAST(proof AS BLOB))) OVER ()>${maxWindowBytes} OR
       sum(CASE WHEN json_valid(proof) THEN json_array_length(proof,'$.products') END) OVER ()>${maxWindowProducts} AS limited
       FROM matched)
@@ -138,4 +97,53 @@ async function loadProductDays(db:D1Database,connectionId:string,rows:readonly D
     } else if (mode==='comparison') return unavailable;
   }
   return days.length ? {state:'ready',days} : unavailable;
+}
+
+export function moonshotProductPayerSql(connection:string,through:string,payer:string,currency:string,latestLocal:string) {
+  // A confirmed organization change can land between the account and product reads.
+  // Without an issued identity, a legacy wallet only supersedes bills no newer than itself.
+  return `NOT EXISTS (
+    SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=${connection} AND p.observed_at<=${through}
+      AND (p.billing_account_key<>${payer} OR p.currency<>${currency})
+    UNION ALL
+    SELECT 1 FROM moonshot_wallet_receipts w WHERE w.connection_id=${connection} AND w.observed_at<=${through}
+      AND (w.billing_account_key<>${payer} OR w.currency<>${currency})
+      AND NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=${connection} AND p.observed_at<=${through})
+      AND w.observed_at>=${latestLocal}
+  )`;
+}
+
+// The caller supplies requested(position,source_key,stamp,day,start,end,amount).
+export function moonshotProductMatchesSql(connection:string,through:string,payer:string,currency:string) {
+  // Bound the indexed peer scan before validating even malformed candidate bills. Only verified local revisions
+  // can supply products. Every eligible bill must agree on the organization charge. The newest equivalent
+  // receipts must also agree on the products and their cash and voucher allocations.
+  // Window functions identify both revisions in one pass through the native validator at D1's expression depth.
+  return `peers AS MATERIALIZED (
+      SELECT q.position,m.rowid AS receipt FROM requested q CROSS JOIN cost_records m INDEXED BY moonshot_bill_peer_revision
+      WHERE m.source_record_key=q.source_key AND m.observed_at BETWEEN q.stamp AND ${through} AND m.connection_id<>${connection}
+        AND m.metric_id='${moonshotDailyCharge}' AND m.mapping_version IN ('moonshot/1','${moonshotEmptyDailyBillVersion}')
+      LIMIT ${maxPeers+1}
+    ), candidates AS MATERIALIZED (
+      SELECT q.position,m.rowid AS receipt FROM requested q CROSS JOIN cost_records m
+        ON m.connection_id=${connection} AND m.source_record_key=q.source_key AND m.observed_at=q.stamp
+      UNION ALL SELECT position,receipt FROM peers
+    ), verified AS MATERIALIZED (
+      SELECT i.position,m.observed_at,m.reported_cost,q.amount,p.proof,
+        max(CASE WHEN m.connection_id=${connection} THEN p.proof END) OVER (PARTITION BY i.position) AS local_proof,
+        max(m.observed_at) OVER (PARTITION BY i.position) AS newest,
+        max(CASE WHEN m.connection_id=${connection} THEN m.observed_at END) OVER () AS latest_local
+      FROM candidates i CROSS JOIN cost_records m ON m.rowid=i.receipt
+      JOIN connections c ON c.id=m.connection_id AND c.provider_id='moonshot'
+      JOIN requested q ON q.position=i.position
+      LEFT JOIN moonshot_daily_product_receipts p ON p.connection_id=m.connection_id AND p.source_record_key=m.source_record_key
+        AND p.observed_at=m.observed_at AND p.billing_account_key=m.billing_account_key AND p.currency=m.billing_currency
+        AND p.reported_date=m.reported_date AND p.charge_period_start=m.charge_period_start AND p.charge_period_end=m.charge_period_end
+        AND p.reported_cost=m.reported_cost
+      WHERE (SELECT count(*) FROM peers)<=${maxPeers} AND m.billing_account_key=${payer} AND m.billing_currency=${currency}
+        AND m.reported_date=q.day AND m.charge_period_start=q.start AND m.charge_period_end=q.end AND ${verifiedMoonshotBill('m')}
+    ), matched AS MATERIALIZED (
+      SELECT position,local_proof AS proof,latest_local FROM verified GROUP BY position,local_proof,latest_local
+      HAVING local_proof IS NOT NULL AND min(reported_cost IS amount) AND min(observed_at<>newest OR verified.proof IS local_proof)
+    )`;
 }

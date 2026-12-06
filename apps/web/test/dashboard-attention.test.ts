@@ -672,3 +672,38 @@ test('Overview shows one actionable AI/ML model per selected, verified wallet an
   f.sqlite.prepare("UPDATE connections SET status='connected',generation=1 WHERE id=?").run(replacement);
   assert.deepEqual(await anomalies(),[]);
 });
+
+test('Kimi product attention follows the selected verified payer and links to the original dated evidence', async () => {
+  using f = fixture();
+  const payer = 'a'.repeat(64);
+  f.connect('original',{providerId:'moonshot'});
+  f.connect('selected',{providerId:'moonshot'});
+  const product = 'product/Kimi/API/Input';
+  const metric = 'moonshot.daily_billed_fee';
+  const identity = f.sqlite.prepare('INSERT INTO moonshot_forecast_payers VALUES (?,?,?,?)');
+  identity.run('selected',payer,'USD',observedAt);
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,billing_account_key,opened_day,opened_at,opening_assessment,recovery_threshold,
+      last_anomaly_day,moonshot_product_id,moonshot_product_label,moonshot_product_last_day,moonshot_product_last_receipt_at,
+      moonshot_product_last_connection_id,moonshot_product_generation)
+    VALUES ('opening','original',?,'USD',?,'2026-01-24',?,'{"kind":"spike","expected":"1","observed":"4"}','1','2026-01-24',
+      ?,'Kimi · API · Input','2026-01-26',?,'selected',0)`).run([metric,payer,product].join('/'),payer,observedAt,product,observedAt);
+  const attention = async () => (await f.load()).items.filter(item=>item.category==='anomaly');
+  assert.deepEqual(await attention(),[]);
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='selected',moonshot_product_connection_id='selected'");
+  const [item] = await attention();
+  assert.equal(item?.label,'selected');
+  assert.equal(item?.detailLabel,'Kimi · API · Input');
+  assert.equal(item?.incidentHref,'/costs?incident=opening#cost-anomaly-opening');
+  const link = new URL(item!.href,'https://dashboard.example');
+  assert.equal(link.searchParams.get('moonshotDate'),'2026-01-24');
+  assert.equal(link.searchParams.get('moonshotConnection'),'original');
+  assert.equal(link.searchParams.get('moonshotProduct'),product);
+  f.sqlite.prepare("UPDATE moonshot_forecast_payers SET billing_account_key=? WHERE connection_id='selected'").run('b'.repeat(64));
+  assert.deepEqual(await attention(),[]);
+  f.sqlite.prepare("UPDATE moonshot_forecast_payers SET billing_account_key=? WHERE connection_id='selected'").run(payer);
+  f.sqlite.exec("UPDATE connections SET generation=1 WHERE id='selected'");
+  assert.deepEqual(await attention(),[]);
+  f.sqlite.exec("UPDATE connections SET generation=0, status='paused' WHERE id='selected'");
+  assert.deepEqual(await attention(),[]);
+});

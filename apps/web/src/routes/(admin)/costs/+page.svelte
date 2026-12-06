@@ -87,7 +87,7 @@
     new URLSearchParams([['aimlapiAnomaly','1'],...aimlapiAnomalyScopeParams]) + '#aimlapi-cost-anomaly-title');
   let moonshotScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
-    for (const field of ['moonshotAnomaly','moonshotConnection','moonshotDate']) params.delete(field);
+    for (const field of ['moonshotAnomaly','moonshotConnection','moonshotDate','moonshotProduct']) params.delete(field);
     return [...params];
   });
   let moonshotAnomalyHref = $derived(data.moonshotPanel ? '#moonshot-cost-anomaly-title' : '/costs?' +

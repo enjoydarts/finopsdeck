@@ -16,6 +16,7 @@ import { aimlapiWalletBalanceSource } from './aimlapi-wallet-receipts.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
+import { moonshotOrganizationConnection } from './cost-anomaly-notification-settings.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
@@ -50,7 +51,7 @@ type Reading = { currency: string | null; unit: string | null; amount: string | 
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
 type BudgetCandidate = (AlertReading & {receiptProvider:null}) |
   {connectionId:string;receiptProvider:'cloudflare'|'vercel'|'moonshot'};
-type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string };
+type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string; productId?: string | null; evidenceConnectionId?: string | null };
 
 const dayMs = 86_400_000;
 const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
@@ -291,11 +292,12 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       WHERE c.provider_id = 'github' AND c.id = (SELECT github_connection_id FROM cost_anomaly_notification_settings
         WHERE id=1 AND github_product_connection_id=github_connection_id)
       )
-      SELECT * FROM existing_dimensions
+      SELECT *,NULL AS productId,NULL AS evidenceConnectionId FROM existing_dimensions
       UNION ALL
       SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         '${aimlapiWalletCharge}' AS metricId,a.aimlapi_model_label AS resourceLabel,
-        a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue
+        a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue,
+        NULL AS productId,NULL AS evidenceConnectionId
       FROM cost_anomaly_notification_settings s
       CROSS JOIN connections c ON c.id=s.aimlapi_model_connection_id
       CROSS JOIN aimlapi_wallet_forecast_receipts wallet ON wallet.connection_id=c.id AND wallet.generation=c.generation
@@ -308,6 +310,24 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE s.id=1 AND s.aimlapi_model_connection_id=s.aimlapi_connection_id AND ${publishedAimlapiWallet}
         AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'aimlapi'))
+      UNION ALL
+      SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        '${moonshotDailyCharge}' AS metricId,a.moonshot_product_label AS resourceLabel,a.currency,'money' AS unit,
+        a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue,
+        a.moonshot_product_id AS productId,a.connection_id AS evidenceConnectionId
+      FROM cost_anomaly_notification_settings s
+      CROSS JOIN connections c ON c.id=s.moonshot_product_connection_id
+      CROSS JOIN moonshot_forecast_payers payer ON payer.connection_id=c.id AND payer.observed_at<=c.last_collected_at
+      CROSS JOIN cost_anomaly_incidents a ON a.id=(
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_moonshot_product
+        WHERE i.moonshot_product_last_connection_id=c.id AND i.billing_account_key=payer.billing_account_key
+          AND i.currency=payer.currency AND i.moonshot_product_generation=c.generation
+          AND i.moonshot_product_last_receipt_at<=c.last_collected_at AND i.opened_at<=?2
+          AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.moonshot_product_id IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE s.id=1 AND s.moonshot_product_connection_id=s.moonshot_connection_id
+        AND ${moonshotOrganizationConnection} AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
+        AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'moonshot'))
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {
@@ -334,14 +354,16 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     const incidentHref = `/costs?incident=${linkedId}#cost-anomaly-${linkedId}`;
     let href = incidentHref;
     if (row.metricId === openRouterActivityMetric && !detailLabel) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
-    if (row.metricId === moonshotDailyCharge) href = moonshotAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (row.metricId === moonshotDailyCharge) {
+      href = moonshotAnomalyEvidenceHref(row.evidenceConnectionId ?? row.connectionId,row.openedDay,row.productId ?? undefined);
+    }
     if (row.metricId === githubPersonalMeteredMetric && !detailLabel) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (vercel) href = vercelAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (aimlapi && aimlapiCostAnomalyDate(row.openedDay,new Date(now))) href = aimlapiAnomalyEvidenceHref(row.connectionId,row.openedDay);
     return {...subject,id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
-      ...((vercel || aimlapi) && {incidentHref}),
+      ...((vercel || aimlapi || row.productId) && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
   const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart,closedShanghai?.periodStart);

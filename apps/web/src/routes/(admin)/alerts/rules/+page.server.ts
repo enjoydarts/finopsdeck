@@ -4,7 +4,7 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getAimlapiCostAnomalySettings, getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
-  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
+  getMoonshotCostAnomalySettings, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, getVercelCostAnomalyConnection,
   setAimlapiCostAnomalyConnection, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
   setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection, setVercelCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
@@ -19,13 +19,13 @@ function decimalMark(locale: string) {
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
-    openrouter, openrouterConnections, moonshotConnectionId, moonshotConnections,
+    openrouter, openrouterConnections, moonshot, moonshotConnections,
     github, openai, vercelConnectionId, vercelConnections, aimlapi, aimlapiConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalySettings(DB), providerConnections(DB, 'openrouter'),
-    getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
+    getMoonshotCostAnomalySettings(DB), providerConnections(DB, 'moonshot'),
     getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB),
     getVercelCostAnomalyConnection(DB), providerConnections(DB, 'vercel'),
     getAimlapiCostAnomalySettings(DB), providerConnections(DB, 'aimlapi')
@@ -39,7 +39,9 @@ export const load: PageServerLoad = async ({ locals }) => {
     openrouterConnectionId: openrouter.connectionId,
     openrouterGroupEnabled: openrouter.groupEnabled,
     openrouterChoices: openrouterConnections.map(({ id, label }) => ({ id, label })),
-    moonshotConnectionId,
+    moonshotConnectionId: moonshot.connectionId,
+    moonshotProductEligible: moonshot.productEligible,
+    moonshotProductEnabled: moonshot.productEnabled,
     moonshotChoices: moonshotConnections.map(({ id, label }) => ({ id, label })),
     githubConnectionId: github.connectionId,
     githubProductEnabled: github.productEnabled,
@@ -122,10 +124,26 @@ export const actions: Actions = {
   },
   saveMoonshotAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
+    if ([...form.keys()].some(key => key !== 'moonshotConnection' && key !== 'moonshotProductField' && key !== 'moonshotProductEnabled' && key !== 'moonshotProductConnection')) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
     const [submitted, ...duplicates] = form.getAll('moonshotConnection');
-    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    const [productField, ...duplicateProductFields] = form.getAll('moonshotProductField');
+    const [product, ...duplicateProducts] = form.getAll('moonshotProductEnabled');
+    const [productConnection, ...duplicateScopes] = form.getAll('moonshotProductConnection');
+    const connection = z.union([z.literal(''), z.uuid()]);
+    const scope = connection.optional().safeParse(productConnection);
+    if (!scope.success || duplicateScopes.length || (productConnection !== undefined && productField !== '1') ||
+      duplicateProductFields.length || duplicateProducts.length || (productField !== undefined && productField !== '1') ||
+      (product !== undefined && (productField !== '1' || product !== '1'))) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const selection = connection.safeParse(submitted);
+    // Before hydration the checked box still belongs to the connection shown when the page loaded.
+    const productEnabled = productField === '1' ? product === '1' &&
+      (scope.data === undefined || scope.data.toLowerCase() === selection.data?.toLowerCase()) : undefined;
     if (duplicates.length || !selection.success ||
-      !await setMoonshotCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setMoonshotCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, productEnabled)) {
       return fail(400, { error: 'alertRules.moonshotAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

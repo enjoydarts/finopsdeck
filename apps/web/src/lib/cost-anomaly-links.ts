@@ -5,10 +5,15 @@ export function openRouterAnomalyEvidenceHref(connectionId: string, openedDay: s
   return '/costs?' + query + '#openrouter-cost-anomaly-title';
 }
 
-export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: string): string {
+export function isMoonshotProductId(value:string):boolean {
+  return value.length<=1738 && /^product(?:\/(?:[A-Za-z0-9_!~*'().-]|%[A-F0-9]{2})+){3}$/.test(value);
+}
+
+export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: string, productId?:string): string {
   const query = new URLSearchParams({
     moonshotAnomaly: '1', moonshotConnection: connectionId, moonshotDate: openedDay
   });
+  if (productId && isMoonshotProductId(productId)) query.set('moonshotProduct',productId);
   return '/costs?' + query + '#moonshot-cost-anomaly-title';
 }
 

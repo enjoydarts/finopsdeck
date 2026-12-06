@@ -693,6 +693,127 @@ test('Moonshot anomaly delivery labels the Shanghai reporting day on Slack and D
   }
 });
 
+test('Kimi product notices require the selected payer, matching opening and current Shanghai evidence', async () => {
+  const day = '2026-12-08';
+  const received = moonshotReportingDay(day).readyAt;
+  const payer = await accountKey('moonshot','china/notice-payer');
+  const other = await accountKey('moonshot','china/other-payer');
+  const metric = 'moonshot.daily_billed_fee';
+  const source = 'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
+  const tags = ['valid','long-label','different-payer','inference-switch','no-confirmed-payer','missing-partition','correction','correction-at-cancel','changed-rule',
+    'late-peer','expired-lease','deselected'] as const;
+  for (const scenario of tags) {
+    const productParts=scenario==='long-label' ? ['推'.repeat(64),'論'.repeat(64),'製'.repeat(64)] : ['tool','search','web-search'];
+    const productId = 'product/'+productParts.map(encodeURIComponent).join('/');
+    const label = productParts.join(' · ');
+    const {env,sqlite}=fixture('moonshot');
+    using close={[Symbol.dispose]:()=>sqlite.close()};
+    sqlite.limits.exprDepth=100;
+    await saveNotificationChannel(env,'slack','',slack,true);
+    await saveNotificationChannel(env,'discord','',discord,true);
+    sqlite.exec(`UPDATE cost_anomaly_notification_settings
+      SET enabled=1,moonshot_connection_id='c',moonshot_product_connection_id='c' WHERE id=1`);
+    const bill = sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+      source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,
+      metric_id,grain,scope,completeness,observed_at)
+      VALUES ('c',?,'moonshot/1','provider_api',?,?,'CNY',?,?,?,?,?,'daily','account','complete',?)`);
+    const partition = sqlite.prepare(`INSERT INTO moonshot_daily_product_receipts
+      (connection_id,source_record_key,observed_at,billing_account_key,currency,reported_date,charge_period_start,charge_period_end,reported_cost,proof)
+      VALUES ('c',?,?,?,'CNY',?,?,?,?,?)`);
+    const days = Array.from({length:8},(_,i)=>'2026-12-0'+String(i+1));
+    for (const date of days) {
+      const key=JSON.stringify([metric,payer,date]);
+      const amount = date!==day ? '0' : scenario==='correction' || scenario==='correction-at-cancel' ? '9.12505' : '8.12505';
+      const {periodStart,periodEnd,readyAt}=moonshotReportingDay(date);
+      bill.run(key,source,payer,periodStart,periodEnd,date,amount,metric,readyAt);
+      if (scenario!=='missing-partition' || date!==day) {
+        const products=date!==day ? [] : [{id:productId,label,amount,cash:amount,voucher:'0'}];
+        partition.run(key,readyAt,payer,date,periodStart,periodEnd,amount,JSON.stringify({cash:amount,voucher:'0',products}));
+      }
+    }
+    sqlite.prepare('INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at) VALUES (\'c\',?,\'CNY\',?)')
+      .run(scenario==='different-payer' ? other : payer,received);
+    sqlite.prepare('INSERT INTO cost_anomaly_thresholds VALUES (?,?,?,?)')
+      .run('CNY',scenario==='changed-rule' ? '12' : '2',7500,'fixture');
+    const assessment = evaluateDailyCostAnomaly({date:day,currency:'CNY',minimumAbsoluteIncrease:'2',minimumRelativeIncreaseBps:7500,
+      samples:days.map(date=>({date,amount:date===day ? '8.12505' : '0'}))});
+    assert.equal(assessment.kind,'new_spend');
+    sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+      opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key,moonshot_product_id,moonshot_product_label,
+      moonshot_product_last_day,moonshot_product_last_receipt_at,moonshot_product_last_connection_id,moonshot_product_generation)
+      VALUES ('product-notice','c',?,'CNY',?,?,?,'0',?,?,?,?,?,?,'c',0)`)
+      .run(metric+'/'+payer+'/'+productId,day,received,JSON.stringify(assessment),day,payer,productId,label,day,received);
+    assert.equal(sqlite.prepare('SELECT count(*) AS count FROM notification_outbox').get()?.count,0,'product inserts use the explicit ranked enqueue');
+    sqlite.prepare(`INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at)
+      SELECT kind,'product-notice','ja','UTC',? FROM notification_channels`).run(Date.parse(received));
+    if (scenario==='deselected') sqlite.exec('UPDATE cost_anomaly_notification_settings SET moonshot_product_connection_id=NULL WHERE id=1');
+    if (scenario==='inference-switch') sqlite.prepare("UPDATE connections SET collection_sources=? WHERE id='c'")
+      .run(JSON.stringify([{id:'moonshot-inference-balance',status:'available'}]));
+    if (scenario==='no-confirmed-payer') sqlite.exec("DELETE FROM moonshot_forecast_payers WHERE connection_id='c'");
+    let checkedAt=Date.parse(received)+30_000;
+    if (scenario==='correction-at-cancel') {
+      const prepare=env.DB.prepare.bind(env.DB);
+      env.DB.prepare=sql=>{
+        if (sql.includes('DELETE FROM notification_outbox')) {
+          const amount='8.12505';
+          const stamp='2026-12-08T23:01:00.000Z';
+          sqlite.prepare('UPDATE cost_records SET reported_cost=?,observed_at=? WHERE reported_date=?').run(amount,stamp,day);
+          sqlite.prepare('UPDATE moonshot_daily_product_receipts SET reported_cost=?,observed_at=?,proof=? WHERE reported_date=?')
+            .run(amount,stamp,JSON.stringify({cash:amount,voucher:'0',products:[{id:productId,label,amount,cash:amount,voucher:'0'}]}),day);
+        }
+        return prepare(sql);
+      };
+    }
+    if (scenario==='late-peer' || scenario==='expired-lease') {
+      const prepare=env.DB.prepare.bind(env.DB);
+      let changed=false;
+      env.DB.prepare=sql=>{
+        if (!changed && sql.includes('AS evidenceCurrent') && sql.includes('moonshot_product_id')) {
+          changed=true;
+          if (scenario==='expired-lease') checkedAt+=60_000;
+          else {
+            sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+              VALUES ('peer','moonshot','Synthetic peer','connected','2026-01-01',0);
+              INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+                billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,
+                metric_id,grain,scope,completeness,observed_at)
+              SELECT 'peer',source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+                charge_period_start,charge_period_end,reported_date,'10',metric_id,grain,scope,completeness,
+                '2026-12-08T23:01:00.000Z' FROM cost_records WHERE connection_id='c' AND reported_date='2026-12-08'`);
+          }
+        }
+        return prepare(sql);
+      };
+    }
+    const messages=new Map<string,string>();
+    const delivered=scenario==='valid' || scenario==='long-label';
+    await drainNotificationOutbox(env,delivered ? 3 : 1,async (url,init)=>{
+      const payload=JSON.parse(String(init?.body));
+      messages.set(String(url),payload.text ?? payload.content);
+      return new Response(null,{status:204});
+    },()=>checkedAt);
+    assert.equal(messages.size,delivered ? 2 : 0,scenario);
+    for (const [endpoint,message] of messages) {
+      assert.ok(message.includes(label));
+      assert.ok(message.includes(formatAlertValue('ja','8.12505','CNY','money')));
+      assert.ok(message.includes(formatCalendarDate('ja',day)+' (Asia/Shanghai)'));
+      if (scenario==='long-label' && endpoint.startsWith(discord)) {
+        assert.ok(message.length<=2000);
+        assert.match(message,/incident=product-notice#cost-anomaly-product-notice/);
+        assert.doesNotMatch(message,/moonshotProduct=/);
+      } else {
+        assert.match(message,/moonshotDate=2026-12-08/);
+        assert.ok(message.includes('moonshotProduct='+encodeURIComponent(productId)));
+      }
+      assert.ok(!message.includes(payer));
+    }
+    if (scenario==='late-peer' || scenario==='expired-lease' || scenario==='missing-partition' ||
+      scenario==='correction-at-cancel') {
+      assert.ok(sqlite.prepare("SELECT 1 FROM notification_outbox WHERE state='pending' AND attempts=1 AND lease_token IS NULL").get(),scenario);
+    }
+  }
+});
+
 test('Cloudflare zone anomaly delivery identifies the named zone and links to its incident', async () => {
   const {env,sqlite} = fixture('cloudflare');
   using close = {[Symbol.dispose]:() => sqlite.close()};

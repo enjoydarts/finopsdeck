@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
-import { isGitHubProductFocusId } from '$lib/cost-anomaly-links';
+import { isGitHubProductFocusId, isMoonshotProductId } from '$lib/cost-anomaly-links';
 import type { Actions, PageServerLoad } from './$types';
 import { loadMeasurements } from '$lib/server/measurements';
 import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
@@ -132,13 +132,16 @@ async function loadMoonshotPanel(db: D1Database, params: URLSearchParams, now: D
   const {selected,invalid: invalidConnection} = readForecastScope(params,'moonshotConnection');
   const dateValues = params.getAll('moonshotDate');
   const date = dateValues.length <= 1 ? moonshotCostAnomalyDate(dateValues[0],now) : null;
+  const products = params.getAll('moonshotProduct');
+  const focusedProduct = products.length===1 && isMoonshotProductId(products[0]!) ? products[0] : undefined;
   const latestDate = moonshotCostAnomalyDate(undefined,now)!;
-  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const invalid = intent.length !== 1 || invalidConnection || (products.length>0 && !focusedProduct) ? 'scope' as const
+    : date === null ? 'date' as const : null;
   const [accounts,report] = await Promise.all([
     db.prepare(`SELECT id,label,status FROM connections WHERE provider_id='moonshot'
       ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit)
       .all<{id:string;label:string;status:string}>().then(result => result.results),
-    !invalid && date !== null ? loadMoonshotCostAnomalies(db,now,{connectionId:selected,date}) : null
+    !invalid && date !== null ? loadMoonshotCostAnomalies(db,now,{connectionId:selected,date,focusedProduct}) : null
   ]);
   const choices = accounts.map(({id,label}) => ({id,label}));
   const account = accounts.find(({id}) => id === report?.connection?.id);

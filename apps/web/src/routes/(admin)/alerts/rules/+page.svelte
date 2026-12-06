@@ -9,6 +9,9 @@
   let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
   let openrouterConnection = $derived(data.openrouterConnectionId ?? '');
   let openrouterGroupEnabled = $derived(data.openrouterGroupEnabled);
+  let moonshotConnectionId = $derived(data.moonshotConnectionId ?? '');
+  let moonshotProductEnabled = $derived(data.moonshotProductEnabled);
+  let canMonitorMoonshotProducts = $derived(data.moonshotProductEligible && moonshotConnectionId === data.moonshotConnectionId);
   let savedGitHubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
   let githubConnectionId = $derived(savedGitHubConnection?.id ?? '');
   let githubConnection = $derived(data.githubChoices.find(({ id }) => id === githubConnectionId));
@@ -197,17 +200,33 @@
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
   <form method="POST" action="?/saveMoonshotAnomaly" class="stack-form mt-6"
-    aria-label={t(locale, 'alertRules.moonshotAnomalyConnection')}>
+    aria-label={t(locale, 'alertRules.moonshotAnomalyConnection')}
+    data-moonshot-product-monitoring={data.moonshotProductEnabled && data.moonshotProductEligible ? 'active' : 'off'}>
     <label class="field">
       <span>{t(locale, 'alertRules.moonshotAnomalyConnection')}</span>
-      <select name="moonshotConnection" aria-describedby="moonshot-anomaly-explanation">
-        <option value="" selected={data.moonshotConnectionId === null}>{t(locale, 'alertRules.moonshotAnomalyNone')}</option>
+      <select name="moonshotConnection" bind:value={moonshotConnectionId} aria-describedby="moonshot-anomaly-explanation">
+        <option value="">{t(locale, 'alertRules.moonshotAnomalyNone')}</option>
         {#each data.moonshotChoices as connection (connection.id)}
-          <option value={connection.id} selected={data.moonshotConnectionId === connection.id}>{connection.label}</option>
+          <option value={connection.id}>{connection.label}</option>
         {/each}
       </select>
     </label>
     <p class="page-description" id="moonshot-anomaly-explanation">{t(locale, 'alertRules.moonshotAnomalyDescription')}</p>
+    <input type="hidden" name="moonshotProductField" value="1" />
+    <input type="hidden" name="moonshotProductConnection" value={data.moonshotConnectionId ?? ''} />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="moonshotProductEnabled" value="1"
+          checked={canMonitorMoonshotProducts && moonshotProductEnabled} disabled={!canMonitorMoonshotProducts}
+          onchange={({ currentTarget }) => { moonshotProductEnabled = currentTarget.checked; }}
+          aria-describedby={canMonitorMoonshotProducts ? 'moonshot-product-description' : 'moonshot-product-description moonshot-product-requires-connection'} />
+        <span>{t(locale, 'alertRules.moonshotProductMonitoring')}</span>
+      </label>
+      <p class="page-description" id="moonshot-product-description">{t(locale, 'alertRules.moonshotProductMonitoringDescription')}</p>
+      {#if !canMonitorMoonshotProducts}
+        <p class="panel-note" id="moonshot-product-requires-connection">{t(locale, 'alertRules.moonshotProductRequiresConnection')}</p>
+      {/if}
+    </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
   <form method="POST" action="?/saveVercelAnomaly" class="stack-form mt-6"

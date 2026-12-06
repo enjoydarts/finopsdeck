@@ -90,12 +90,37 @@ export async function getMoonshotCostAnomalyConnection(db: D1Database): Promise<
   return row?.connectionId ?? null;
 }
 
-export async function setMoonshotCostAnomalyConnection(db: D1Database, id: string | null): Promise<boolean> {
+// A successful regular organization lookup establishes the payer even without a wallet balance.
+export const moonshotOrganizationConnection = `c.provider_id='moonshot' AND c.status<>'paused'
+  AND CASE WHEN c.collection_sources IS NULL THEN 1
+    WHEN NOT json_valid(c.collection_sources) OR octet_length(c.collection_sources)>65536 THEN 0
+    ELSE NOT EXISTS (SELECT 1 FROM json_each(c.collection_sources) s
+      WHERE s.type='object' AND s.value->>'$.id'='moonshot-inference-balance') END`;
+
+const moonshotProductEligible = `${moonshotOrganizationConnection}
+  AND EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=c.id)`;
+
+export async function getMoonshotCostAnomalySettings(db: D1Database) {
+  const row = await db.prepare(`
+    SELECT s.moonshot_connection_id AS connectionId, c.id=s.moonshot_product_connection_id AS productEnabled,
+      ${moonshotProductEligible} AS productEligible
+    FROM cost_anomaly_notification_settings s LEFT JOIN connections c ON c.id=s.moonshot_connection_id WHERE s.id=1
+  `).first<{connectionId:string|null; productEnabled:number|null; productEligible:number|null}>();
+  return {connectionId:row?.connectionId ?? null, productEnabled:row?.productEnabled===1, productEligible:row?.productEligible===1};
+}
+
+export async function setMoonshotCostAnomalyConnection(db: D1Database, id: string | null, productEnabled?: boolean): Promise<boolean> {
   const saved = await db.prepare(`
-    UPDATE cost_anomaly_notification_settings SET moonshot_connection_id = ?1
-    WHERE id = 1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'moonshot'))
+    UPDATE cost_anomaly_notification_settings SET moonshot_connection_id=?1,
+      moonshot_product_connection_id=CASE
+        WHEN ?1 IS NULL OR moonshot_connection_id IS NOT ?1 OR ?2=0 THEN NULL
+        WHEN ?2=1 OR moonshot_product_connection_id=?1 THEN ?1
+      END
+    WHERE id=1 AND (?2 IS NOT 1 OR (?1 IS NOT NULL AND moonshot_connection_id=?1))
+      AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections c WHERE c.id=?1 AND c.provider_id='moonshot'
+        AND (?2 IS NOT 1 OR (${moonshotProductEligible}))))
     RETURNING id
-  `).bind(id).first<{ id: number }>();
+  `).bind(id,productEnabled===undefined ? null : Number(productEnabled)).first<{ id: number }>();
   return saved !== null;
 }
 

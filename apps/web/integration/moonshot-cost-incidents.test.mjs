@@ -39,10 +39,14 @@ function workerFixture(entrypoint) {
     function useFixtureClock(db) {
       if (databasesWithClock.has(db)) return;
       const prepare = db.prepare.bind(db);
-      db.prepare = sql => prepare(/INSERT INTO issued_forecast_samples|moonshot_budget_/.test(sql) ? sql.replaceAll(
-        "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
-      ) : sql);
+      db.prepare = sql => {
+        if (/INSERT INTO issued_forecast_samples|moonshot_budget_/.test(sql)) sql = sql.replaceAll(
+          "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+          "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)");
+        sql = sql.replaceAll("date('now','-23 hours')",
+          "(SELECT date(at_ms/1000.0,'unixepoch','-23 hours') FROM fixture_clock)");
+        return prepare(sql);
+      };
       databasesWithClock.add(db);
     }
     const clocked = name => async (event,env,ctx) => {
@@ -99,7 +103,19 @@ function workerFixture(entrypoint) {
         url.searchParams.size !== (usage ? 4 : 3) || (usage && url.searchParams.get('granularity') !== '1d')) {
         throw new Error('Unexpected Moonshot reporting window');
       }
-      if (usage || url.pathname === admin + '/billings/product_bills') return envelope([]);
+      if (usage) return envelope([]);
+      if (url.pathname === admin + '/billings/product_bills') {
+        const split = await db.prepare('SELECT search_units FROM fixture_products WHERE region=? AND date=?')
+          .bind(credential.region,date).first();
+        if (!split) return envelope([]);
+        const search = split.search_units;
+        const model = search === null ? 1500000 : 2000000-search;
+        const products = [{product:'kimi-k2',product_type:'model',business_type:'inference',
+          total_fee:model,recharge_fee:0,voucher_fee:model}];
+        if (search) products.push({product:'web-search',product_type:'tool',business_type:'search',
+          total_fee:search,recharge_fee:0,voucher_fee:search});
+        return envelope(products);
+      }
       if (!daily) throw new Error('Unexpected Moonshot Admin API route');
       const bill = await db.prepare('SELECT minor_units FROM fixture_bills WHERE region=? AND date=?').bind(credential.region,date).first();
       if (!bill || bill.minor_units === null) return envelope([]);
@@ -111,7 +127,7 @@ function workerFixture(entrypoint) {
   `;
 }
 
-test('Moonshot Cron evaluates organization incidents and monthly budgets from verified billing days', {timeout:90_000}, async () => {
+test('Moonshot Cron evaluates organization and product incidents and monthly budgets from verified billing days', {timeout:90_000}, async () => {
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-moonshot-incidents-'));
   const bundle = join(root,'worker');
@@ -141,6 +157,7 @@ test('Moonshot Cron evaluates organization incidents and monthly budgets from ve
       DB.prepare('CREATE TABLE fixture_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL,history_date TEXT)'),
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_bills (region TEXT NOT NULL,date TEXT NOT NULL,minor_units TEXT,PRIMARY KEY (region,date))'),
+      DB.prepare('CREATE TABLE fixture_products (region TEXT NOT NULL,date TEXT NOT NULL,search_units INTEGER,PRIMARY KEY (region,date))'),
       DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(setupAt)),
       DB.prepare('INSERT INTO fx_ecb_refresh (id,next_at) VALUES (1,?)').bind(future)
     ]);
@@ -427,6 +444,78 @@ test('Moonshot Cron evaluates organization incidents and monthly budgets from ve
     assert.ok((await browser('/')).includes(budgetAttention));
     await setClock('2026-04-03T23:00:00.000Z');
     assert.ok(!(await browser('/')).includes(budgetAttention),'Overview hides the crossing once a newly published date is missing');
+
+    const productDates=Array.from({length:12},(_,i)=>'2026-04-'+String(i+10));
+    const productDay=productDates[7];
+    const productId='product/tool/search/web-search';
+    const setProduct=DB.prepare('INSERT INTO fixture_products VALUES (?,?,?)');
+    await DB.batch(productDates.flatMap(date=>[
+      setBill.bind('china',date,'2000000'),
+      setProduct.bind('china',date,date===productDay ? 812505 : date===productDates[9] ? null : 0)
+    ]));
+    const productOptions={moonshotConnection:china.id,moonshotProductField:'1',moonshotProductEnabled:'1'};
+    await action('/alerts/rules?/saveMoonshotAnomaly',productOptions,400);
+    await selectConnection(china.id);
+    assert.deepEqual(await DB.prepare(`SELECT moonshot_connection_id,moonshot_product_connection_id
+      FROM cost_anomaly_notification_settings WHERE id=1`).first(),
+      {moonshot_connection_id:china.id,moonshot_product_connection_id:null},
+      'switching the reviewed connection clears existing product consent');
+    await action('/alerts/rules?/saveMoonshotAnomaly',{...productOptions,moonshotProductField:'invalid'},400);
+    await action('/alerts/rules?/saveMoonshotAnomaly',productOptions);
+    assert.equal(await DB.prepare(`SELECT moonshot_product_connection_id FROM cost_anomaly_notification_settings WHERE id=1`)
+      .first('moonshot_product_connection_id'),china.id);
+    await action('/alerts/rules?/saveAnomaly',{notify:'on'});
+    for (const date of productDates.slice(0,7)) {
+      await importDay(china.id,productDay+'T22:30:00.000Z',date);
+    }
+    const productEpisodes = () => rows(`SELECT id,connection_id,currency,opened_day,last_anomaly_day,opening_assessment,
+      moonshot_product_id,moonshot_product_label,moonshot_product_last_day,healthy_days,resolved_day
+      FROM cost_anomaly_incidents WHERE moonshot_product_id IS NOT NULL ORDER BY opened_day`);
+    assert.deepEqual(await productEpisodes(),[],'history alone opens no product episodes');
+    const messagesBeforeProduct=(await deliveries()).length;
+    await collect(productDay+'T23:00:00.000Z',china.id);
+    const readsAfterProduct=await readCount();
+    await runCron(productDay+'T23:05:00.000Z');
+    const [productEpisode]=await productEpisodes();
+    assert.ok(productEpisode,'a product can open while the organization total stays flat');
+    assert.deepEqual([productEpisode.connection_id,productEpisode.currency,productEpisode.opened_day,productEpisode.moonshot_product_id,
+      productEpisode.moonshot_product_label,productEpisode.healthy_days],
+      [china.id,'CNY',productDay,productId,'tool · search · web-search',0]);
+    const productAssessment=JSON.parse(productEpisode.opening_assessment);
+    assert.deepEqual([productAssessment.kind,productAssessment.observed,productAssessment.expected,productAssessment.delta],
+      ['new_spend','8.12505','0','8.12505']);
+    assert.equal((await incidents()).filter(row=>row.opened_day===productDay).length,0,'twenty CNY is normal at account scope');
+    const productHistory='/costs?incident='+productEpisode.id+'#cost-anomaly-'+productEpisode.id;
+    const productEvidence='/costs?moonshotAnomaly=1&moonshotConnection='+china.id+'&moonshotDate='+productDay+
+      '&moonshotProduct='+encodeURIComponent(productId)+'#moonshot-cost-anomaly-title';
+    const productAttention='data-attention-id="anomaly:'+productEpisode.id+'"';
+    const dashboard=await browser('/');
+    assert.ok(dashboard.includes(productAttention));
+    assert.ok(dashboard.includes(productEvidence.replaceAll('&','&amp;')));
+    assert.ok((await browser(productHistory)).includes(productEvidence.replaceAll('&','&amp;')));
+    assert.match(await browser(productEvidence),/data-moonshot-anomaly-product="product\/tool\/search\/web-search"/);
+    await runCron(productDay+'T23:10:00.000Z');
+    assert.equal(await readCount(),readsAfterProduct,'product assessment, evidence UI and delivery make no Kimi calls');
+    const sent=await deliveries();
+    assert.equal(sent.length,messagesBeforeProduct+1);
+    assert.match(sent.at(-1),/tool · search · web-search/);
+    assert.match(sent.at(-1),/8\.12505/);
+    assert.match(sent.at(-1),/\(Asia\/Shanghai\)/);
+    assert.ok(sent.at(-1).includes(base+productEvidence));
+    assert.deepEqual(await rows('SELECT state FROM notification_outbox WHERE anomaly_incident_id=?',productEpisode.id),[{state:'sent'}]);
+    await action('/costs?/acknowledgeAnomaly&incident='+productEpisode.id,{id:productEpisode.id});
+    assert.ok(!(await browser('/')).includes(productAttention));
+
+    for (const [index,date] of productDates.slice(8).entries()) {
+      await collect(date+'T23:00:00.000Z',china.id);
+      await runCron(date+'T23:05:00.000Z');
+      const [current,...extra]=await productEpisodes();
+      assert.equal(extra.length,0);
+      if (index===1) assert.equal(current.moonshot_product_last_day,productDates[8],'an unreconciled partition leaves the episode untouched');
+      else assert.equal(current.moonshot_product_last_day,date);
+      assert.deepEqual([current.healthy_days,current.resolved_day],index===3 ? [2,date] : [1,null],date);
+    }
+    assert.equal((await deliveries()).length,messagesBeforeProduct+1);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

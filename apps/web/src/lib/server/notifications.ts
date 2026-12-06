@@ -2,18 +2,24 @@ import { decryptCredentials, encryptCredentials } from '../../../../../packages/
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { aimlapiWalletCharge, moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
+import { evaluateDailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
-import { aimlapiAnomalyEvidenceHref, openAIAnomalyEvidenceHref, vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { aimlapiAnomalyEvidenceHref, isMoonshotProductId, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref,
+  vercelAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { aimlapiCostAnomalyDate } from './aimlapi-cost-anomalies.ts';
 import { aimlapiOpeningSnapshotCtes, loadAimlapiOpeningEvidence } from './aimlapi-cost-anomaly-tracking.ts';
 import { loadAimlapiModelOpeningEvidence } from './aimlapi-model-opening-notification.ts';
 import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMetric,
   loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
-import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import { moonshotOrganizationConnection } from './cost-anomaly-notification-settings.ts';
 import { loadMoonshotBudgetEvidence, moonshotBudgetMonth,
   moonshotBudgetProofCtes, moonshotBudgetProofCurrent } from './moonshot-budget-evidence.ts';
+import { moonshotCostAnomalyDate } from './moonshot-cost-anomalies.ts';
+import { loadMoonshotProductIncidentEvidence, moonshotProductIncidentProofCtes,
+  moonshotProductIncidentProofCurrent } from './moonshot-product-incident-evidence.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth,
   vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
@@ -145,6 +151,9 @@ interface ClaimedDelivery {
   openrouterGroupKind: 'provider' | 'model' | null;
   openrouterGroupLabel: string | null;
   githubProductLabel: string | null;
+  moonshotProductId: string | null;
+  moonshotProductLabel: string | null;
+  moonshotIncidentPayer: string | null;
   aimlapiModelId: string | null;
   aimlapiModelLabel: string | null;
   contractReminderId: number | null;
@@ -321,6 +330,62 @@ function webhookLabel(kind: ChannelKind, label: string) {
   return kind === 'slack' ? label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : label;
 }
 
+async function prepareMoonshotProductDelivery(db:D1Database,job:ClaimedDelivery,id:number,token:string,clock:()=>number) {
+  const {connectionId,currency,anomalyDay,anomalyId,moonshotIncidentPayer:payer,moonshotProductId:product} = job;
+  const discard = async () => {
+    await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'").bind(id,token).run();
+    return false;
+  };
+  const now = new Date(clock());
+  if (job.providerId!=='moonshot' || !connectionId || !payer || !/^[a-f0-9]{64}$/.test(payer) ||
+      (currency!=='USD' && currency!=='CNY') || !product || !isMoonshotProductId(product) ||
+      !anomalyDay || !moonshotCostAnomalyDate(anomalyDay,now) || !anomalyId) return discard();
+  const [evidence,rules] = await Promise.all([
+    loadMoonshotProductIncidentEvidence(db,connectionId,payer,currency,anomalyDay,now.toISOString()),
+    loadCostAnomalyThresholds(db,[currency])
+  ]);
+  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps}=rules[0] ?? defaultCostAnomalyThresholds;
+  const assessment = evidence && evaluateDailyCostAnomaly({date:anomalyDay,currency,minimumAbsoluteIncrease,minimumRelativeIncreaseBps,
+    samples:evidence.days.map(({date,products})=>({date,amount:products.find(({id})=>id===product)?.amount ?? '0'}))});
+  const current=await db.prepare(`WITH ${moonshotProductIncidentProofCtes('?4','?5','?6','?7','?8')}
+    SELECT o.due_at AS leaseExpiresAt,${moonshotProductIncidentProofCurrent('?8')} AS evidenceCurrent,
+      i.opening_assessment=?11 AND (i.opening_assessment ->> '$.observed')=?16
+        AND (i.opening_assessment ->> '$.expected')=?17 AS openingCurrent,
+      COALESCE(r.minimum_absolute_increase,?12)=?13 AND COALESCE(r.minimum_relative_increase_bps,?14)=?15 AS ruleCurrent
+    FROM notification_outbox o JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.id=?9 AND i.connection_id=?4
+      AND i.billing_account_key=?5 AND i.currency=?6 AND i.opened_day=?7 AND i.resolved_at IS NULL
+      AND i.moonshot_product_id=?10 AND i.metric_id='${moonshotDailyCharge}/'||?5||'/'||?10
+    JOIN connections c ON c.id=i.connection_id AND ${moonshotOrganizationConnection}
+    JOIN moonshot_forecast_payers p ON p.connection_id=c.id AND p.billing_account_key=i.billing_account_key
+      AND p.currency=i.currency
+    JOIN cost_anomaly_notification_settings s ON s.id=1 AND s.enabled=1 AND s.moonshot_connection_id=c.id
+      AND s.moonshot_product_connection_id=c.id
+    LEFT JOIN cost_anomaly_thresholds r ON r.currency=i.currency
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending'
+      AND NOT EXISTS (SELECT 1 FROM cost_anomaly_incidents account WHERE account.billing_account_key=i.billing_account_key
+        AND account.currency=i.currency AND account.metric_id='${moonshotDailyCharge}' AND account.opened_day=i.opened_day)
+  `).bind(id,token,job.revision,connectionId,payer,currency,anomalyDay,evidence?.proof ?? null,anomalyId,product,
+    assessment ? JSON.stringify(assessment) : null,defaultCostAnomalyThresholds.minimumAbsoluteIncrease,minimumAbsoluteIncrease,
+    defaultCostAnomalyThresholds.minimumRelativeIncreaseBps,minimumRelativeIncreaseBps,job.amount,job.threshold)
+    .first<{leaseExpiresAt:number;evidenceCurrent:number;openingCurrent:number;ruleCurrent:number}>();
+  if (!current) return discard();
+  if (!evidence || current.evidenceCurrent!==1 || current.ruleCurrent!==1 || current.leaseExpiresAt<=clock())
+    throw new Error('moonshot_product_notification_evidence_changed');
+  if (current.openingCurrent===1 && assessment?.kind===job.anomalyKind) return true;
+
+  // A correction can restore the originally reported opening after the read. Preserve that delivery for retry.
+  const {meta} = await db.prepare(`WITH ${moonshotProductIncidentProofCtes('?3','?4','?5','?6','?7')}
+    DELETE FROM notification_outbox WHERE id=?1 AND lease_token=?2 AND state='pending' AND due_at>?12
+      AND ${moonshotProductIncidentProofCurrent('?7')}
+      AND COALESCE((SELECT minimum_absolute_increase FROM cost_anomaly_thresholds WHERE currency=?5),?8)=?9
+      AND COALESCE((SELECT minimum_relative_increase_bps FROM cost_anomaly_thresholds WHERE currency=?5),?10)=?11`)
+    .bind(id,token,connectionId,payer,currency,anomalyDay,evidence.proof,defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
+      minimumAbsoluteIncrease,defaultCostAnomalyThresholds.minimumRelativeIncreaseBps,minimumRelativeIncreaseBps,clock()).run();
+  if (!meta.changes) throw new Error('moonshot_product_notification_evidence_changed');
+  return false;
+}
+
 function deliveryMessage(job: ClaimedDelivery): string {
   if (!job.observedAt) return t(job.locale, 'notifications.testMessage');
   const provider = job.providerId ? findProvider(job.providerId) : undefined;
@@ -346,13 +411,14 @@ function deliveryMessage(job: ClaimedDelivery): string {
     if (job.aimlapiModelLabel) {
       details.push(t(job.locale,'costChanges.openRouterModel') + ' · ' + webhookLabel(job.kind,job.aimlapiModelLabel));
     }
-    if (job.githubProductLabel) {
-      details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,job.githubProductLabel));
+    const productLabel=job.githubProductLabel ?? job.moonshotProductLabel;
+    if (productLabel) {
+      details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,productLabel));
     }
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
     const reportingTimeZone = job.providerId === 'moonshot' ? 'Asia/Shanghai'
       : job.providerId === 'vercel' ? 'America/Los_Angeles' : 'UTC';
-    return [
+    const lines = [
       t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
       service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
@@ -363,9 +429,17 @@ function deliveryMessage(job: ClaimedDelivery): string {
       ...(job.metricId===vercelBilledMetric && job.connectionId
         ? [job.origin+vercelAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       ...(job.providerId==='aimlapi' && (job.metricId===aimlapiWalletCharge || job.aimlapiModelId) && job.connectionId
-        ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.aimlapiModelId ? job.anomalyId : undefined)] : []),
-      ...(job.aimlapiModelId ? [] : [anomalyLink(job.origin, job.anomalyId)])
-    ].join('\n');
+        ? [job.origin+aimlapiAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.aimlapiModelId ? job.anomalyId : undefined)] : [])
+    ];
+    const incident = anomalyLink(job.origin,job.anomalyId);
+    if (job.moonshotProductId && job.connectionId) {
+      const evidence = job.origin+moonshotAnomalyEvidenceHref(job.connectionId,job.anomalyDay,job.moonshotProductId);
+      const direct = [...lines,evidence,incident].join('\n');
+      // Percent-encoded product names can exceed Discord's content limit. Incident history links to the dated evidence.
+      if (job.kind!=='discord' || direct.length<=2_000) return direct;
+    }
+    if (!job.aimlapiModelId) lines.push(incident);
+    return lines.join('\n');
   }
   if (low && currency && amount !== null && threshold !== null) {
     // Keep sub-cent differences visible without converting either decimal string to Number.
@@ -452,6 +526,8 @@ export async function drainNotificationOutbox(
           CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
           i.openrouter_group_kind AS openrouterGroupKind,i.openrouter_group_label AS openrouterGroupLabel,
           i.github_product_label AS githubProductLabel,i.aimlapi_model_id AS aimlapiModelId,i.aimlapi_model_label AS aimlapiModelLabel,
+          i.moonshot_product_id AS moonshotProductId,i.moonshot_product_label AS moonshotProductLabel,
+          CASE WHEN i.moonshot_product_id IS NOT NULL THEN i.billing_account_key END AS moonshotIncidentPayer,
           COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
         FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
         JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
@@ -528,7 +604,7 @@ export async function drainNotificationOutbox(
           await db.prepare(`DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'`).bind(id,token).run();
           continue;
         }
-      } else if (job.anomalyId !== null && !aimlapiOpening) {
+      } else if (job.anomalyId !== null && !aimlapiOpening && !job.moonshotProductId) {
         const deliverable = await db.prepare(`SELECT CASE WHEN i.github_product_id IS NOT NULL THEN EXISTS (
           SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.github_connection_id
           WHERE s.id=1 AND s.enabled=1 AND s.github_product_connection_id=c.id AND c.id=i.connection_id
@@ -552,6 +628,7 @@ export async function drainNotificationOutbox(
         }
       }
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
+      if (job.moonshotProductId && !await prepareMoonshotProductDelivery(db,job,id,token,clock)) continue;
       if (aimlapiOpening && !await canDeliverAimlapiOpening(db,job,id,token,clock)) {
         await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'").bind(id,token).run();
         continue;

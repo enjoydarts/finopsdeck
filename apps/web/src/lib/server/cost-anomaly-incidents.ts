@@ -21,6 +21,7 @@ import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { OpenRouterScheduledGroups } from './openrouter-cost-anomalies.ts';
 import { openRouterGroupIncidentWrites } from './openrouter-group-incidents.ts';
 import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
+import { moonshotProductIncidentWrites, moonshotProductPendingEligible, type MoonshotScheduledProducts } from './moonshot-product-incidents.ts';
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
 import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIAnomalyProofCtes } from './openai-cost-anomaly-tracking.ts';
@@ -449,7 +450,7 @@ export async function applyCostAnomalyAssessment(
   {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence,vercelEvidence,aimlapiEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
-    openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;
+    openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof & {products:MoonshotScheduledProducts|null;productProof:string|null;monitorProducts:boolean};
     githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
     openAIEvidence?:AccountReceiptProof;vercelEvidence?:AccountReceiptProof;aimlapiEvidence?:AccountReceiptProof & Pick<AimlapiCostIncidentEvidence,'models'>}
 ): Promise<ApplyResult> {
@@ -477,7 +478,7 @@ export async function applyCostAnomalyAssessment(
     return 'stale';
   }
   const scheduledModels=aimlapi ? aimlapiEvidence?.models : undefined;
-  const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
+  let binding:readonly (string|number|null)[] = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
     pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
     assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
     recheckPrevious ? (scheduledModels && accountEvidence ? claimProof(accountEvidence.proof) : accountEvidence?.proof ?? null)
@@ -486,13 +487,15 @@ export async function applyCostAnomalyAssessment(
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
+  const moonshotScope = !moonshotEvidence ? '' :
+    ` AND ${moonshotEvidence.monitorProducts ? '' : 'NOT '}${moonshotProductPendingEligible}`;
   let guardedPending = aimlapi ? guardPending(`${aimlapiPendingEvidence} AND ${aimlapiAnomalyProof}`,aimlapiAnomalyProofCtes+', ')
     : vercel ? guardPending(vercelPendingEvidence,vercelAnomalyProofCtes+', ')
     : github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
     (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
     : openai ? guardPending(openAIPendingEvidence,openAIAnomalyProofCtes+', ')
-      : guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
+      : guardPending(moonshot ? moonshotPendingEvidence+moonshotScope : accountPendingEvidence);
   const state = await db.prepare(`
     ${guardedPending}
     SELECT p.last_assessed_day AS lastAssessedDay, p.last_assessed_generation AS lastAssessedGeneration,
@@ -505,6 +508,23 @@ export async function applyCostAnomalyAssessment(
 
   let result: ApplyResult = 'assessed';
   const writes: D1PreparedStatement[] = [];
+  // A selected product scope also claims a missing snapshot. A newly confirmed split keeps the token available for retry.
+  const productBatch=moonshot && moonshotEvidence?.monitorProducts ? await moonshotProductIncidentWrites(db,pending,
+    moonshotEvidence.products,moonshotEvidence.productProof,assessment.thresholds,guardedPending,binding,state) : null;
+  if (productBatch) {
+    writes.push(productBatch.claim);
+    binding=[...binding.slice(0,5),productBatch.token,...binding.slice(6)];
+    // The unique replacement token is visible only inside the batch that proved all receipts and active state.
+    guardedPending=guardPending('p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10 AND p.pending_reported_cost=?11 AND ?14 IS NOT NULL');
+  }
+  if (moonshot && assessment.kind==='unavailable') {
+    if (!productBatch) return 'stale';
+    const discard=db.prepare(`${guardedPending}
+      UPDATE cost_anomaly_progress SET ${clearPending} WHERE connection_id=?1 AND metric_id=?2 AND currency=?3
+        AND EXISTS (SELECT 1 FROM pending)`).bind(...binding);
+    const applied=(await db.batch([...writes,...productBatch.writes,discard])).at(-1);
+    return applied?.meta.changes ? 'assessed' : 'stale';
+  }
   const modelGuards=scheduledModels ? aimlapiModelGuards() : null;
   const models=modelGuards && scheduledModels ? await aimlapiModelIncidentWrites(db,pending,scheduledModels,assessment.thresholds,
     modelGuards.proof,modelGuards.claimed,binding,state.incidentId) : null;
@@ -579,10 +599,11 @@ export async function applyCostAnomalyAssessment(
     writes.push(...await openRouterGroupIncidentWrites(db,pending,openRouterEvidence.groups,guardedPending,binding));
   }
   if (models) writes.push(...models.writes);
+  if (productBatch) writes.push(...productBatch.writes);
 
   // An incident can belong to an earlier credential for this payer. If that
   // connection was deleted after the state read, leave the date available to retry.
-  const previousPayerIncident = github || vercel || aimlapi ? state.incidentId : null;
+  const previousPayerIncident = github || vercel || aimlapi || moonshot ? state.incidentId : null;
   const progress = db.prepare(`
     ${guardedPending}
     UPDATE cost_anomaly_progress SET last_assessed_day = ?4, last_assessed_generation = ?5, pending_day = NULL, pending_generation = NULL,
