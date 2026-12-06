@@ -162,3 +162,18 @@ test('Overview reads receipts once for eligible Cloudflare rules and skips the q
   assert.deepEqual(await f.preview(observedAt), ['paused', null, null, null]);
   assert.equal(f.reads.length, 1);
 });
+
+test('scoped Cloudflare includes early actuals only when the requested end covers the advanced report', async () => {
+  using f = fixture();
+  f.legacyRule();
+  f.receipt('2026-12-01',observedAt,'0');
+  const early = '2026-12-03T05:59:00.000Z';
+  const scope = {connectionId:'cf',metricId:target.metricId,from:'2026-12-01',to:'2026-12-01'};
+  const first = await loadDashboardBudget(f.db,{now:new Date(early),scope});
+  assert.deepEqual(first.rows.map(row=>[row.amount,row.actualThrough]),[['0','2026-12-02T00:00:00.000Z']]);
+  f.receipt('2026-12-02',early,'2');
+  const advanced = await loadDashboardBudget(f.db,{now:new Date(early),scope});
+  assert.equal(advanced.scopedEmptyReason,'period_mismatch');
+  const covered = await loadDashboardBudget(f.db,{now:new Date(early),scope:{...scope,to:'2026-12-02'}});
+  assert.deepEqual(covered.rows.map(row=>[row.amount,row.actualThrough]),[['2','2026-12-03T00:00:00.000Z']]);
+});

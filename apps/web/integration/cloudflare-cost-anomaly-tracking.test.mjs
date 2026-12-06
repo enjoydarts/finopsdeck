@@ -849,10 +849,15 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       const billed = '12.000000000000000001';
       const budgetPayer = await accountKey('cloudflare',budgetOnly.accountId);
       const accountTarget = JSON.stringify([budgetOnly.id,'account',accountMetric,'USD']);
-      const overviewBudget = async () => {
-        const response = await browser('/');
+      const scoped = {connection:budgetOnly.id,currency:'USD'};
+      const overview = async (filters = {}) => {
+        const query = new URLSearchParams(filters);
+        const response = await browser(query.size ? '/?'+query : '/');
         assert.equal(response.status,200);
-        const row = (await response.text()).match(new RegExp(
+        return response.text();
+      };
+      const overviewBudget = async filters => {
+        const row = (await overview(filters)).match(new RegExp(
           '<li[^>]*data-budget-connection="' + budgetOnly.id + '"[^>]*>[\\s\\S]*?<\\/li>'))?.[0];
         assert.ok(row,'the saved billing rule renders in Overview');
         return row;
@@ -871,7 +876,7 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
         DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(started)),
         ...Array.from({length:15},(_,index)=>seedReceipt.bind(budgetOnly.id,
           '2026-12-'+String(index+1).padStart(2,'0'),'2026-12-16T14:00:00.000Z',budgetPayer,
-          JSON.stringify([['USD',accountMetric,'0',trackedZoneCycle,false]])))
+          JSON.stringify([['USD',workers,'0',trackedZoneCycle,false]])))
       ]);
 
       const rulePage = await browser('/alerts/rules');
@@ -884,6 +889,14 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
 
       await importHistoryDay(budgetOnly.id,budgetDay);
       assert.ok((await overviewBudget()).includes('data-budget-amount="'+billed+'"'));
+      await action('/alerts/rules?/saveBudget',{
+        target:JSON.stringify([budgetOnly.id,'account',workers,'USD']),revision:'',threshold:'20'
+      });
+      const workersScope = {...scoped,section:'workers',from:'2026-12-01',to:budgetDay};
+      const workersOnly = await overview(workersScope);
+      assert.deepEqual([...workersOnly.matchAll(/data-budget-threshold="([^"]+)"/g)].map(match=>match[1]),['20']);
+      assert.match(workersOnly,/data-budget-actual-through="2026-12-16"/);
+      assert.match(workersOnly,/data-budget-difference="7\.999999999999999999"/);
       const opened = await alert();
       assert.equal(opened.amount,billed);
       assert.equal(opened.resolvedAt,null);
@@ -901,6 +914,9 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       const contradicted = await overviewBudget();
       assert.match(contradicted,/data-budget-state="waiting"/);
       assert.doesNotMatch(contradicted,/data-budget-amount=/);
+      const scopedContradiction = await overviewBudget({...scoped,section:'workers'});
+      assert.match(scopedContradiction,/data-budget-state="waiting"/);
+      assert.doesNotMatch(scopedContradiction,/data-budget-(?:amount|difference|actual-through)=/);
       assert.ok(!(await (await browser('/')).text()).includes(attentionAlert));
       assert.equal((await alert()).id,opened.id);
 
@@ -926,6 +942,13 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
 
       await revise('-1.25','2026-12-17T17:00:00.000Z');
       assert.match(await overviewBudget(),/data-budget-amount="-1.25"/);
+      await DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse('2026-12-18T05:00:00.000Z')).run();
+      assert.match(await overviewBudget(workersScope),/data-budget-actual-through="2026-12-16"/);
+      await seedReceipt.bind(budgetOnly.id,'2026-12-17','2026-12-18T04:45:00.000Z',budgetPayer,
+        JSON.stringify([['USD',workers,'2',trackedZoneCycle,false]])).run();
+      const early = await overviewBudget({...workersScope,to:'2026-12-17'});
+      assert.match(early,/data-budget-actual-through="2026-12-17"/);
+      assert.match(early,/data-budget-amount="0\.75"/);
       assert.equal(await pendingBudgetDelivery(),0);
       assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_requests WHERE account_id=? AND kind=?')
         .bind(budgetOnly.accountId,'dated-billing').first('count'),4);

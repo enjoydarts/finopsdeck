@@ -9,6 +9,7 @@ import { loadVercelBudgetEvidence, vercelBudgetMonth } from './vercel-budget-evi
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
+import { measurementWindow } from './measurement-window.ts';
 
 export type DashboardBudgetRow = {
   connectionId: string;
@@ -25,11 +26,25 @@ export type DashboardBudgetRow = {
   periodEnd: string;
   reportingTimeZone?: 'America/Los_Angeles' | 'Asia/Shanghai';
   observedAt: string | null;
+  /** Exclusive end of the actual represented by amount. */
+  actualThrough?: string;
 };
 
-export type DashboardBudgetReport = {rows: DashboardBudgetRow[]; more: boolean};
+export type DashboardBudgetScope = {
+  connectionId: string;
+  currency?: string;
+  metricId?: string;
+  /** Inclusive civil dates in the connection's reporting time zone. */
+  from?: string;
+  to?: string;
+};
+
+type ScopedBudgetEmptyReason = 'no_rules' | 'currency_mismatch' | 'metric_mismatch' | 'period_mismatch';
+export type DashboardBudgetReport = {rows: DashboardBudgetRow[]; more: boolean; scopedEmptyReason?: ScopedBudgetEmptyReason};
 
 const previewLimit = 8;
+const partialMonthPageLimit = 4;
+const dayMs = 86_400_000;
 const graceMs = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
   provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id,2_000 * job.intervalSeconds] as const)));
 const providers = JSON.stringify([...graceMs.keys()]);
@@ -37,7 +52,7 @@ const numericSku = `(r.metric_id='github.daily_net_cost' AND r.coverage='resourc
   AND r.resource_id GLOB 'organization-id/*/*')`;
 const ledgerMetric = `(r.measurement='daily' AND (orgProof.billing_account_key IS NOT NULL OR ${numericSku}
   OR (r.coverage='account' AND r.resource_id='account' AND r.metric_id IN (${budgetDailyLedgerMetrics.map(metric => `'${metric}'`).join(',')}))))`;
-type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'periodStart'|'periodEnd'|'observedAt'> & {
+type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'periodStart'|'periodEnd'|'observedAt'|'actualThrough'> & {
   coverage: string;
   measurement: string;
   status: string;
@@ -46,6 +61,7 @@ type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'peri
   currentCostAt: string | null;
   cachedAmount: string | null;
   cachedAt: string | null;
+  dayEnd: string | null;
   verifiedLedger: number;
   snapshotAt: string | null;
   dailyAmounts: string | null;
@@ -80,9 +96,14 @@ function usesMoonshotBudgetReceipts(row: BudgetReading) {
     row.coverage === 'account' && row.measurement === 'daily' && row.metricId === moonshotDailyCharge && !!row.sourceAccountKey;
 }
 
-export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
-  const asOf = now.toISOString();
-  const month = utcCalendarMonth(asOf);
+async function loadBudgetCandidates(db: D1Database, month: ReturnType<typeof utcCalendarMonth>, asOf: string,
+  scope: DashboardBudgetScope | undefined, partialMonth: boolean, cursor: BudgetReading | undefined) {
+  const selector = scope ? `AND r.connection_id = ?6 AND (?7 IS NULL OR r.currency = ?7) AND (?8 IS NULL OR r.metric_id = ?8)
+    ${partialMonth ? "AND r.measurement = 'daily'" : ''}
+    ${cursor ? 'AND (r.resource_id,r.metric_id,r.currency) > (?9,?10,?11)' : ''}` : '';
+  const args: (string | number | null)[] = [month.periodStart,month.periodEnd,asOf,providers,previewLimit + (partialMonth ? 2 : 1)];
+  if (scope) args.push(scope.connectionId,scope.currency ?? null,scope.metricId ?? null);
+  if (cursor) args.push(cursor.resourceId,cursor.metricId,cursor.currency);
   const day = {metricId:'p.metricId',connectionId:'p.connectionId',currency:'p.currency',start:'d.start',end:'d.end',asOf:'?3'};
   const dailyAmount = budgetDailyLedgerAmount(day);
   const organizationAmount = githubOrganizationBudgetDailyAmount(day,'p.organizationPayer');
@@ -146,7 +167,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
                     AND day.period_start = absent.charge_period_start AND day.period_end = absent.charge_period_end
                     AND day.kind = 'cost' AND day.unit = 'money' AND day.source = 'api' AND day.quality = 'actual'
                     AND day.completeness = 'complete' AND day.observed_at > absent.observed_at AND day.observed_at < a.observed_at)))))))
-      WHERE c.provider_id IN (SELECT value FROM json_each(?4))
+      WHERE c.provider_id IN (SELECT value FROM json_each(?4)) ${selector}
       ORDER BY r.connection_id, r.resource_id, r.metric_id, r.currency LIMIT ?5
     ), organization_budgets AS MATERIALIZED (
       SELECT p.connectionId,p.resourceId,d.start,CASE WHEN p.metricId='github.daily_net_cost'
@@ -156,6 +177,9 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
     )
     SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold, p.coverage, p.measurement,
       p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,p.organizationPayer,p.sourceAccountKey,
+      CASE WHEN p.measurement = 'daily' AND p.pointStart >= ?1 AND p.pointEnd <= ?2
+        AND p.pointStart = strftime('%Y-%m-%dT00:00:00.000Z',p.pointStart,'+0 days')
+        AND p.pointEnd = strftime('%Y-%m-%dT%H:%M:%fZ',p.pointStart,'+1 day') THEN p.pointEnd END AS dayEnd,
       CASE WHEN p.pointEnd = substr(p.snapshotAt,1,10) || 'T00:00:00.000Z'
         AND p.snapshotAt = strftime('%Y-%m-%dT%H:%M:%fZ',p.snapshotAt,'+0 seconds')
         THEN CASE WHEN p.organizationPayer IS NOT NULL THEN (
@@ -163,56 +187,145 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
           WHERE o.connectionId=p.connectionId AND o.resourceId=p.resourceId
         ) ELSE (SELECT json_group_array(${dailyAmount}) FROM days d WHERE d.start<=p.pointStart) END END AS dailyAmounts
     FROM candidates p ORDER BY p.connectionId, p.resourceId, p.metricId, p.currency
-  `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
-  const cloudflareConnections = [...new Set(results.filter(usesCloudflareBudgetReceipts).map(row => row.connectionId))];
-  const vercelConnections = [...new Set(results.filter(usesVercelBudgetReceipts).map(row => row.connectionId))];
-  const moonshotConnections = [...new Set(results.filter(usesMoonshotBudgetReceipts).map(row => row.connectionId))];
-  const [cloudflare, vercel, moonshot] = await Promise.all([
-    cloudflareConnections.length ? loadCloudflareBudgetEvidence(db, now, cloudflareConnections) : null,
-    vercelConnections.length ? loadVercelBudgetEvidence(db, now, vercelConnections) : null,
-    moonshotConnections.length ? loadMoonshotBudgetEvidence(db, now, moonshotConnections) : null
-  ]);
-  const pacificMonth = results.some(row => row.providerId === 'vercel') ? vercelBudgetMonth(now) : null;
-  const shanghaiMonth = results.some(row => row.providerId === 'moonshot') ? moonshotBudgetMonth(now) : null;
-  const rows = results.map((row): DashboardBudgetRow => {
-    const {status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
-      organizationPayer:_organizationPayer,sourceAccountKey,coverage:_coverage,measurement:_measurement,...rule} = row;
-    const receiptBased = rule.providerId === 'cloudflare' || rule.providerId === 'vercel' || rule.providerId === 'moonshot';
-    const cloudflareScope = usesCloudflareBudgetReceipts(row) ? cloudflare?.get(rule.connectionId) : undefined;
-    const vercelScope = usesVercelBudgetReceipts(row) ? vercel?.get(rule.connectionId) : undefined;
-    const moonshotScope = usesMoonshotBudgetReceipts(row) ? moonshot?.get(rule.connectionId) : undefined;
-    const sameMoonshotAccount = !!moonshotScope && moonshotScope.payer === sourceAccountKey && moonshotScope.currency === rule.currency;
-    const assessment = cloudflareScope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency)) ??
-      (vercelScope?.paused ? undefined : vercelScope?.assessment) ??
-      (sameMoonshotAccount && !moonshotScope.paused ? moonshotScope.assessment : null);
-    const live = verifiedLedger === 1;
-    const amount = receiptBased ? assessment?.amount ?? null : live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
-    const observedAt = receiptBased ? assessment?.observedAt ?? null : live ? amount === null ? null : snapshotAt : cachedAt;
-    const currentReceipt = receiptBased
-      ? cloudflareScope?.latestReceiptAt ?? vercelScope?.latestReceiptAt ?? (sameMoonshotAccount ? moonshotScope.latestReceiptAt : null)
-      : snapshotAt ?? currentCostAt;
-    const period = rule.providerId === 'vercel' && pacificMonth
-      ? {periodStart: pacificMonth.periodStart, periodEnd: pacificMonth.periodEnd, reportingTimeZone: 'America/Los_Angeles' as const}
-      : rule.providerId === 'moonshot' && shanghaiMonth
-        ? {periodStart:shanghaiMonth.periodStart,periodEnd:shanghaiMonth.periodEnd,reportingTimeZone:'Asia/Shanghai' as const}
-        : month;
-    let state: DashboardBudgetRow['state'] = 'waiting';
-    if (status === 'paused' || vercelScope?.paused || moonshotScope?.paused) state = 'paused';
-    // A partial snapshot can successfully measure this cost while an unrelated API fails.
-    else if ((status === 'partial' || status === 'pending') && lastError &&
-      (lastAttemptAt === null || (lastAttemptAt <= now.getTime() &&
-        (currentReceipt === null || Date.parse(currentReceipt) < lastAttemptAt)))) {
-      state = 'collection_error';
+  `).bind(...args).all<BudgetReading>();
+  return results;
+}
+
+async function scopedBudgetEmptyReason(db: D1Database, scope: DashboardBudgetScope): Promise<ScopedBudgetEmptyReason> {
+  const {results:[row]} = await db.prepare(`SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM budget_rules r JOIN connections c ON c.id = r.connection_id
+      WHERE r.connection_id = ?1 AND c.provider_id IN (SELECT value FROM json_each(?4))) THEN 'no_rules'
+    WHEN ?2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM budget_rules WHERE connection_id = ?1 AND metric_id = ?2)
+      THEN 'metric_mismatch'
+    WHEN ?3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM budget_rules
+      WHERE connection_id = ?1 AND (?2 IS NULL OR metric_id = ?2) AND currency = ?3) THEN 'currency_mismatch'
+    ELSE 'period_mismatch' END AS reason`)
+    .bind(scope.connectionId,scope.metricId ?? null,scope.currency ?? null,providers).all<{reason:ScopedBudgetEmptyReason}>();
+  return row!.reason;
+}
+
+type Receipts = {
+  cloudflare: Awaited<ReturnType<typeof loadCloudflareBudgetEvidence>> | null;
+  vercel: Awaited<ReturnType<typeof loadVercelBudgetEvidence>> | null;
+  moonshot: Awaited<ReturnType<typeof loadMoonshotBudgetEvidence>> | null;
+};
+
+function budgetPeriod(providerId: string, now: Date, month: ReturnType<typeof utcCalendarMonth>):
+  Pick<DashboardBudgetRow,'periodStart'|'periodEnd'|'reportingTimeZone'> {
+  if (providerId === 'vercel') {
+    const {periodStart,periodEnd} = vercelBudgetMonth(now);
+    return {periodStart,periodEnd,reportingTimeZone:'America/Los_Angeles'};
+  }
+  if (providerId === 'moonshot') {
+    const {periodStart,periodEnd} = moonshotBudgetMonth(now);
+    return {periodStart,periodEnd,reportingTimeZone:'Asia/Shanghai'};
+  }
+  return month;
+}
+
+function assessBudget(row: BudgetReading, now: Date, period: ReturnType<typeof budgetPeriod>, receipts: Receipts) {
+  const {status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,dayEnd,
+    organizationPayer:_organizationPayer,sourceAccountKey,coverage:_coverage,measurement:_measurement,...rule} = row;
+  const receiptBased = rule.providerId === 'cloudflare' || rule.providerId === 'vercel' || rule.providerId === 'moonshot';
+  const cloudflareScope = usesCloudflareBudgetReceipts(row) ? receipts.cloudflare?.get(rule.connectionId) : undefined;
+  const vercelScope = usesVercelBudgetReceipts(row) ? receipts.vercel?.get(rule.connectionId) : undefined;
+  const moonshotScope = usesMoonshotBudgetReceipts(row) ? receipts.moonshot?.get(rule.connectionId) : undefined;
+  const sameMoonshotAccount = !!moonshotScope && moonshotScope.payer === sourceAccountKey && moonshotScope.currency === rule.currency;
+  const cloudflareAssessment = cloudflareScope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency));
+  const vercelAssessment = vercelScope?.paused ? undefined : vercelScope?.assessment;
+  const moonshotAssessment = sameMoonshotAccount && !moonshotScope.paused ? moonshotScope.assessment : null;
+  const assessment = cloudflareAssessment ?? vercelAssessment ?? moonshotAssessment;
+  const live = verifiedLedger === 1;
+  const amount = receiptBased ? assessment?.amount ?? null : live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
+  const observedAt = receiptBased ? assessment?.observedAt ?? null : live ? amount === null ? null : snapshotAt : cachedAt;
+  const currentReceipt = receiptBased
+    ? cloudflareScope?.latestReceiptAt ?? vercelScope?.latestReceiptAt ?? (sameMoonshotAccount ? moonshotScope.latestReceiptAt : null)
+    : snapshotAt ?? currentCostAt;
+  // A cached daily assessment is anchored to its exact collected daily point. A monthly
+  // assessment has a reporting bucket but carries no independent last covered day.
+  const cacheDayEnd = cachedAt !== null && dayEnd === cachedAt.slice(0,10) + 'T00:00:00.000Z' ? dayEnd : null;
+  const receiptDayEnd = cloudflareAssessment ? cloudflareScope!.through
+    : vercelAssessment?.lastDay.periodEnd ?? moonshotAssessment?.lastDay.periodEnd ?? null;
+  const through = amount === null ? null : receiptBased ? receiptDayEnd : live ? dayEnd : cacheDayEnd;
+  let state: DashboardBudgetRow['state'] = 'waiting';
+  if (status === 'paused' || vercelScope?.paused || moonshotScope?.paused) state = 'paused';
+  // A partial snapshot can successfully measure this cost while an unrelated API fails.
+  else if ((status === 'partial' || status === 'pending') && lastError &&
+    (lastAttemptAt === null || (lastAttemptAt <= now.getTime() &&
+      (currentReceipt === null || Date.parse(currentReceipt) < lastAttemptAt)))) {
+    state = 'collection_error';
+  }
+  else if (observedAt !== null && amount !== null) {
+    // Receipt-based coverage follows each provider's closed-day cutoff.
+    state = !receiptBased && now.getTime() - Date.parse(observedAt) >= graceMs.get(rule.providerId)! ? 'stale' : 'ready';
+  }
+  const result: DashboardBudgetRow = {...rule,...period,state,observedAt,amount:state === 'ready' ? amount : null,
+    difference:state === 'ready' && amount !== null ? subtractDecimal(rule.threshold,amount) : null};
+  return {result,through};
+}
+
+function containsBudgetActuals(window: ReturnType<typeof measurementWindow>, period: ReturnType<typeof budgetPeriod>,
+  through: string | null) {
+  if (window === null || window.from !== undefined && window.from !== period.periodStart) return false;
+  const end = window.to ?? period.periodEnd;
+  return end === period.periodEnd || through !== null && through <= end && end < period.periodEnd;
+}
+
+export async function loadDashboardBudget(db: D1Database, {now,scope}: {now: Date; scope?: DashboardBudgetScope}): Promise<DashboardBudgetReport> {
+  const asOf = now.toISOString();
+  const month = utcCalendarMonth(asOf);
+  // The native civil date is partial if its successor is still in the same calendar month.
+  const partialMonth = !!scope?.to && new Date(Date.parse(scope.to) + dayMs).getUTCDate() !== 1;
+  const maxPages = partialMonth ? partialMonthPageLimit : 1;
+  const rows: DashboardBudgetRow[] = [];
+  let cursor: BudgetReading | undefined;
+  let considered = false;
+  let overflow = false;
+  const periods = new Map<string,ReturnType<typeof budgetPeriod>>();
+  let window: ReturnType<typeof measurementWindow> | undefined;
+  let cloudflare: ReturnType<typeof loadCloudflareBudgetEvidence> | undefined;
+  let vercel: ReturnType<typeof loadVercelBudgetEvidence> | undefined;
+  let moonshot: ReturnType<typeof loadMoonshotBudgetEvidence> | undefined;
+
+  for (let page = 0; page < maxPages; page++) {
+    const candidates = await loadBudgetCandidates(db,month,asOf,scope,partialMonth,cursor);
+    const batch = candidates.slice(0,previewLimit+1);
+    if (batch.length === 0) break;
+    considered = true;
+    const cloudflareConnections = [...new Set(batch.filter(usesCloudflareBudgetReceipts).map(row => row.connectionId))];
+    const vercelConnections = [...new Set(batch.filter(usesVercelBudgetReceipts).map(row => row.connectionId))];
+    const moonshotConnections = [...new Set(batch.filter(usesMoonshotBudgetReceipts).map(row => row.connectionId))];
+    const [cloudflareReceipts,vercelReceipts,moonshotReceipts] = await Promise.all([
+      cloudflareConnections.length ? cloudflare ??= loadCloudflareBudgetEvidence(db,now,cloudflareConnections) : null,
+      vercelConnections.length ? vercel ??= loadVercelBudgetEvidence(db,now,vercelConnections) : null,
+      moonshotConnections.length ? moonshot ??= loadMoonshotBudgetEvidence(db,now,moonshotConnections) : null
+    ]);
+    const receipts = {cloudflare:cloudflareReceipts,vercel:vercelReceipts,moonshot:moonshotReceipts};
+    for (const row of batch) {
+      let period = periods.get(row.providerId);
+      if (period === undefined) {
+        period = budgetPeriod(row.providerId,now,month);
+        periods.set(row.providerId,period);
+      }
+      if (scope && window === undefined) {
+        window = measurementWindow(scope.from ?? null,scope.to ?? null,period.reportingTimeZone ?? 'UTC');
+      }
+      const {result,through} = assessBudget(row,now,period,receipts);
+      if (window !== undefined && !containsBudgetActuals(window,period,through)) continue;
+      rows.push(scope && result.state === 'ready' && through !== null ? {...result,actualThrough:through} : result);
+      if (rows.length > previewLimit) break;
     }
-    else if (observedAt !== null && amount !== null) {
-      // Receipt-based coverage follows each provider's closed-day cutoff.
-      state = !receiptBased && now.getTime() - Date.parse(observedAt) >= graceMs.get(rule.providerId)! ? 'stale' : 'ready';
-    }
-    return {...rule,...period,state,observedAt,amount:state === 'ready' ? amount : null,
-      difference:state === 'ready' && amount !== null ? subtractDecimal(rule.threshold,amount) : null};
-  });
+    if (rows.length > previewLimit || candidates.length === batch.length) break;
+    // A rejected date candidate cannot consume a display slot. Walk a bounded number of
+    // keyset pages, using one lookahead at the bound to signal unexplored rules.
+    cursor = batch.at(-1);
+    overflow = page+1 === maxPages;
+  }
   // Stable sort keeps rule order within each group and never compares monetary values across currencies.
   const exceeded = (row: DashboardBudgetRow) => Number(row.difference?.startsWith('-') === true);
   rows.sort((a,b) => exceeded(b) - exceeded(a));
-  return {rows:rows.slice(0,previewLimit),more:results.length > previewLimit};
+  const more = rows.length > previewLimit || overflow;
+  const scopedEmptyReason = scope && rows.length === 0 && !more
+    ? considered ? 'period_mismatch' : await scopedBudgetEmptyReason(db,scope) : undefined;
+  return {rows:rows.slice(0,previewLimit),more,...(scopedEmptyReason && {scopedEmptyReason})};
 }

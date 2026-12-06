@@ -405,18 +405,28 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
     assert.match(target[4],/^[A-Za-z0-9_-]{43}$/);
     const readsBeforeBudget=await readCount();
     await action('/alerts/rules?/saveBudget',{target:JSON.stringify(target),revision:'',threshold:'4',notify:'on'});
-    const aprilBudget = async () => {
-      const page=await browser('/');
+    const aprilBudget = async (path = '/') => {
+      const page=await browser(path);
       return page.match(new RegExp('<li\\b[^>]*data-budget-connection="'+china.id+'"[^>]*>[\\s\\S]*?</li>'))?.[0];
     };
+    const budgetScope = { connection:china.id, section:'billing', currency:'CNY' };
+    const monthPrefix = to => '/?'+new URLSearchParams({...budgetScope,from:'2026-04-01',to});
     const initialBudget=await aprilBudget();
     assert.match(initialBudget,/data-budget-time-zone="Asia\/Shanghai"/);
     assert.match(initialBudget,/data-budget-amount="0"/);
     assert.match(initialBudget,/data-budget-difference="4"/);
+    const scopedZero = await aprilBudget(monthPrefix('2026-04-01'));
+    assert.match(scopedZero,/data-budget-time-zone="Asia\/Shanghai"/);
+    assert.match(scopedZero,/data-budget-actual-through="2026-04-01"/);
+    assert.match(scopedZero,/data-budget-amount="0"/);
+    assert.match(scopedZero,/data-budget-difference="4"/);
     await setClock('2026-04-02T23:00:00.000Z');
     const waitingBudget=await aprilBudget();
     assert.match(waitingBudget,/data-budget-state="waiting"/);
     assert.doesNotMatch(waitingBudget,/data-budget-amount=/);
+    const scopedWaiting = await aprilBudget('/?'+new URLSearchParams(budgetScope));
+    assert.match(scopedWaiting,/data-budget-state="waiting"/);
+    assert.doesNotMatch(scopedWaiting,/data-budget-(?:amount|difference|actual-through)=/);
     assert.equal(await readCount(),readsBeforeBudget,'budget configuration and rendering only read stored bills');
 
     await setBill.bind('china','2026-04-02','625005').run();
@@ -425,6 +435,9 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
     assert.match(costBudget,/data-budget-state="ready"/);
     assert.match(costBudget,/data-budget-amount="6\.25005"/);
     assert.match(costBudget,/data-budget-difference="-2\.25005"/);
+    const scopedCost = await aprilBudget(monthPrefix('2026-04-02'));
+    assert.match(scopedCost,/data-budget-actual-through="2026-04-02"/);
+    assert.match(scopedCost,/data-budget-difference="-2\.25005"/);
     const [budgetAlert] = await rows(`SELECT id,amount,threshold,currency,period_start,period_end,source_account_key
       FROM threshold_alerts WHERE connection_id=? AND kind='budget_threshold'`,china.id);
     assert.deepEqual([budgetAlert.amount,budgetAlert.threshold,budgetAlert.currency,budgetAlert.period_start,budgetAlert.period_end],

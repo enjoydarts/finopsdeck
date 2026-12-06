@@ -337,6 +337,17 @@ async function exerciseVercelIncidents(productOnly) {
     assert.ok(over.includes('data-budget-amount="72.125000000000000001"'));
     assert.ok(over.includes('data-budget-difference="-2.125000000000000001"'));
     assert.ok(over.includes('data-attention-id="budget:'+budgetEvent.id+'"'));
+    const budgetScope = { connection:primary.id, section:'billing', currency:'USD', from:'2026-03-01', to:'2026-03-12' };
+    const scopedOver = await page('/?'+new URLSearchParams(budgetScope));
+    assert.match(scopedOver,/data-overview-budget-state="ready"/);
+    assert.match(scopedOver,/data-overview-budget-period-start="2026-03-01T08:00:00\.000Z"/);
+    assert.match(scopedOver,/data-budget-time-zone="America\/Los_Angeles"/);
+    assert.match(scopedOver,/data-budget-actual-through="2026-03-12"/);
+    assert.match(scopedOver,/data-budget-amount="72\.125000000000000001"/);
+    assert.match(scopedOver,/data-budget-difference="-2\.125000000000000001"/);
+    const cropped = await page('/?'+new URLSearchParams({...budgetScope,to:'2026-03-11'}));
+    assert.match(cropped,/data-overview-budget-state="unsupported_period"/);
+    assert.doesNotMatch(cropped,/data-budget-(?:amount|difference)=/);
     await runCron('2026-03-13T08:20:00.000Z');
     const thresholdMessages=(await deliveries()).results;
     assert.equal(thresholdMessages.length,2);

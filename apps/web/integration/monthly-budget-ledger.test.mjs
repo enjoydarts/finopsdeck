@@ -17,6 +17,7 @@ const firstDay = '2026-12-01';
 const latestDay = '2026-12-02';
 const apiKey = 'synthetic-budget-integration-key';
 const connectionId = 'b0000000-0000-4000-8000-000000000001';
+const pageBudget = /<section\b(?=[^>]*id="dashboard-budget-progress")[^>]*>[\s\S]*?<\/section>/;
 
 function workerFixture(entrypoint) {
   return `
@@ -161,17 +162,63 @@ async function withBudgetFixture(provider, metricId, verify) {
         .bind(connectionId), row => row.status !== 'pending');
       assert.deepEqual(result, { status: 'completed', last_error: null });
     };
-    const assertBudget = async (state, amount, difference) => {
-      const response = await request('/', { headers: { cookie, accept: 'text/html' } });
+    const overview = async (filters = {}) => {
+      const query = new URLSearchParams(filters);
+      const response = await request(query.size ? '/?' + query : '/', { headers: { cookie, accept: 'text/html' } });
       assert.equal(response.status, 200);
-      const html = await response.text();
-      const row = html.match(new RegExp(`<li\\b(?=[^>]*data-budget-connection="${connectionId}")[^>]*>[\\s\\S]*?</li>`))?.[0];
-      assert.ok(row, 'Overview renders the saved budget');
+      return response.text();
+    };
+    const assertBudget = async (state, amount, difference, filters, actualThrough) => {
+      const html = await overview(filters);
+      const panel = html.match(pageBudget)?.[0] ?? '';
+      const row = panel.match(new RegExp(`<li\\b(?=[^>]*data-budget-connection="${connectionId}")[^>]*>[\\s\\S]*?</li>`))?.[0];
+      assert.ok(row, 'Overview renders the saved budget for ' + new URLSearchParams(filters));
       assert.ok(row.includes('data-budget-state="' + state + '"'), row);
       assert.match(row, /data-budget-currency="USD"/);
       assert.match(row, /data-budget-threshold="10"/);
       assert.equal(row.match(/data-budget-amount="([^"]+)"/)?.[1], amount);
       assert.equal(row.match(/data-budget-difference="([^"]+)"/)?.[1], difference);
+      if (filters) {
+        assert.deepEqual([...panel.matchAll(/data-budget-connection="([^"]+)"/g)].map(match => match[1]), [connectionId]);
+        assert.equal(row.match(/data-budget-actual-through="([^"]+)"/)?.[1], actualThrough);
+      }
+    };
+    const assertScopedState = async (filters, state) => {
+      const panel = (await overview(filters)).match(pageBudget)?.[0];
+      assert.ok(panel, 'Overview shows the budget status for ' + new URLSearchParams(filters));
+      assert.equal(panel.match(/data-overview-budget-state="([^"]+)"/)?.[1], state);
+      assert.doesNotMatch(panel, /data-budget-(?:amount|difference)=/);
+    };
+    const addBudgetDistractors = async () => {
+      const otherConnections = Array.from({ length: 9 }, (_, index) => 'a0000000-0000-4000-8000-00000000000' + index);
+      const insertConnection = DB.prepare(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
+        VALUES (?, ?, 'Other monthly budget', 'paused', ?, ?)`);
+      const insertRule = DB.prepare(`INSERT INTO budget_rules
+        (connection_id, resource_id, metric_id, currency, coverage, measurement, threshold, notify, revision)
+        VALUES (?, 'account', ?, ?, 'account', 'daily', '99', 0, 'distractor')`);
+      await DB.batch([
+        ...otherConnections.flatMap(id => [insertConnection.bind(id, provider, fixtureNow, Date.parse(fixtureNow)),
+          insertRule.bind(id, metricId, 'USD')]),
+        ...['AUD', 'CAD', 'CHF', 'CNY', 'EUR', 'GBP', 'JPY', 'MXN', 'NZD']
+          .map(currency => insertRule.bind(connectionId, metricId, currency))
+      ]);
+      return async () => DB.batch([
+        ...otherConnections.map(id => DB.prepare('DELETE FROM connections WHERE id = ?').bind(id)),
+        DB.prepare("DELETE FROM budget_rules WHERE connection_id = ? AND revision = 'distractor'").bind(connectionId)
+      ]);
+    };
+    const hideBudget = async filters => {
+      const widgetIds = Array.from((await overview()).matchAll(/data-dashboard-widget="([a-zA-Z]+)"/g), match => match[1]);
+      assert.ok(widgetIds.includes('budgets'));
+      const form = new URLSearchParams({ revision: '0', intent: 'save' });
+      for (const id of widgetIds) {
+        form.append('widget', id);
+        if (id !== 'budgets') form.append('visible', id);
+      }
+      const saved = await request('/?/saveLayout', { method: 'POST',
+        headers: { origin: base, cookie, accept: 'text/html' }, body: form });
+      assert.equal(saved.status, 303);
+      assert.doesNotMatch(await overview(filters), pageBudget);
     };
     const assertAlerts = async expected => {
       const { results } = await DB.prepare(`SELECT amount, currency, threshold, resolved_at FROM threshold_alerts
@@ -186,6 +233,7 @@ async function withBudgetFixture(provider, metricId, verify) {
 
     await importFirstDay('3.25');
     await collect('3.25', '4');
+    if (provider === 'openai') await assertScopedState({ connection: connectionId }, 'no_rules');
     await action('/alerts/rules?/saveBudget', {
       target: JSON.stringify([connectionId, 'account', metricId, 'USD']), revision: '', threshold: '10', notify: 'on'
     });
@@ -193,7 +241,7 @@ async function withBudgetFixture(provider, metricId, verify) {
     await collect('3.25', '4');
     await assertBudget('ready', '7.25', '2.75');
     await assertAssessment('7.25');
-    await verify({ collect, importFirstDay, assertBudget, assertAlerts, assertAssessment });
+    await verify({ DB, collect, importFirstDay, assertBudget, assertScopedState, addBudgetDistractors, hideBudget, assertAlerts, assertAssessment });
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });
@@ -201,13 +249,29 @@ async function withBudgetFixture(provider, metricId, verify) {
 }
 
 test('OpenAI monthly budgets follow daily Costs corrections and assess historical days in the same snapshot', { timeout: 90_000 }, async () => {
-  await withBudgetFixture('openai', 'openai.daily_cost', async ({ collect, importFirstDay, assertBudget, assertAlerts, assertAssessment }) => {
+  await withBudgetFixture('openai', 'openai.daily_cost', async ({ DB, collect, importFirstDay, assertBudget, assertScopedState,
+    addBudgetDistractors, assertAlerts, assertAssessment }) => {
+    const billing = { connection: connectionId, section: 'billing', currency: 'USD' };
+    const scoped = { ...billing, from: firstDay, to: latestDay };
+    await assertBudget('ready', '7.25', '2.75', { provider: 'openai' }, latestDay);
+    await assertScopedState({ ...billing, currency: 'EUR' }, 'missing_currency');
+    await assertScopedState({ ...scoped, from: latestDay }, 'unsupported_period');
+    await assertScopedState({ ...scoped, to: firstDay }, 'unsupported_period');
+    await DB.prepare("INSERT INTO projects (id, name) VALUES ('budget-project', 'Synthetic budget project')").run();
+    await assertScopedState({ ...billing, project: 'budget-project' }, 'unsupported_scope');
+
+    const removeBudgetDistractors = await addBudgetDistractors();
+    await assertScopedState({ provider: 'openai' }, 'choose_connection');
+    await assertBudget('ready', '7.25', '2.75', scoped, latestDay);
+    await removeBudgetDistractors();
     await importFirstDay('6.250000000000000001');
     await assertBudget('ready', '10.250000000000000001', '-0.250000000000000001');
+    await assertBudget('ready', '10.250000000000000001', '-0.250000000000000001', scoped, latestDay);
     await assertAlerts([]);
 
     await collect(null, '6');
     await assertBudget('waiting');
+    await assertBudget('waiting', undefined, undefined, billing);
     await assertAssessment('7.25');
     await assertAlerts([]);
 
@@ -225,13 +289,16 @@ test('OpenAI monthly budgets follow daily Costs corrections and assess historica
 });
 
 test('OpenRouter monthly budgets withhold withdrawn Activity and accept a restored zero', { timeout: 90_000 }, async () => {
-  await withBudgetFixture('openrouter', 'openrouter.daily_inference_cost', async ({ collect, importFirstDay, assertBudget, assertAlerts, assertAssessment }) => {
+  await withBudgetFixture('openrouter', 'openrouter.daily_inference_cost', async ({ DB, collect, importFirstDay, assertBudget,
+    hideBudget, assertAlerts, assertAssessment }) => {
+    const scoped = { connection: connectionId, currency: 'USD' };
     await importFirstDay('6.250000000000000001');
     await assertBudget('ready', '10.250000000000000001', '-0.250000000000000001');
     await assertAlerts([]);
 
     await importFirstDay(null);
     await assertBudget('waiting');
+    await assertBudget('waiting', undefined, undefined, scoped);
     await collect(null, '6');
     await assertBudget('waiting');
     await assertAssessment('7.25');
@@ -243,5 +310,15 @@ test('OpenRouter monthly budgets withhold withdrawn Activity and accept a restor
     await assertBudget('ready', '12.000000000000000001', '-2.000000000000000001');
     await assertAssessment('12.000000000000000001');
     await assertAlerts(['12.000000000000000001']);
+
+    await collect('0', '0');
+    await assertBudget('ready', '0', '10', scoped, latestDay);
+    await DB.batch([
+      DB.prepare('UPDATE fixture_state SET at_ms = at_ms + 1'),
+      DB.prepare(`UPDATE connections SET status = 'partial', last_error = 'Synthetic failed collection',
+        last_attempt_at = (SELECT at_ms FROM fixture_state) WHERE id = ?`).bind(connectionId)
+    ]);
+    await assertBudget('collection_error', undefined, undefined, scoped);
+    await hideBudget(scoped);
   });
 });

@@ -159,3 +159,14 @@ test('Vercel budget edits cannot commit after the Pacific month rolls over durin
   assert.deepEqual({...f.sql.prepare('SELECT threshold, revision FROM budget_rules').get()},
     {threshold: '10', revision: 'initial'});
 });
+
+test('scoped Vercel uses the actual exclusive Pacific boundary after a DST change',async () => {
+  using f = fixture();
+  f.storedRule();
+  await f.charge('2026-11-01','3');
+  const now = new Date('2026-11-02T08:00:00.000Z');
+  const scope = {connectionId:'vercel',currency:'USD',from:'2026-11-01',to:'2026-11-01'};
+  const report = await loadDashboardBudget(f.db,{now,scope});
+  assert.deepEqual(report.rows.map(row => [row.periodStart,row.periodEnd,row.amount,row.actualThrough]),
+    [['2026-11-01T07:00:00.000Z','2026-12-01T08:00:00.000Z','3','2026-11-02T08:00:00.000Z']]);
+});

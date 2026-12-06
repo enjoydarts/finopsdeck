@@ -142,3 +142,94 @@ test('a current daily budget requires every completed UTC day and ignores days o
   assert.deepEqual(await f.preview(receivedAt),['waiting',null,null,null]);
   assert.deepEqual(await f.preview('2027-01-01T01:00:00.000Z'),['waiting',null,null,null]);
 });
+
+test('scoped budget applies connection, currency and metric before the preview limit', async () => {
+  using f = fixture('openai');
+  const rule = f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision)
+    VALUES (?,?,?,?,'resource','monthly','4',0,'initial')`);
+  for (let index = 0; index < 9; index++) {
+    const id = 'another-'+index;
+    f.connect(id);
+    rule.run(id,'account',f.metricId,'USD');
+    rule.run('one','a-'+index,f.metricId,'EUR');
+    rule.run('one','a-'+index,'another.metric','USD');
+  }
+  const now = new Date(snapshotReceipt);
+  const scope = {connectionId:'one',currency:'USD',metricId:f.metricId};
+  let report = await loadDashboardBudget(f.db,{now,scope});
+  assert.deepEqual(report.rows.map(row => [row.connectionId,row.resourceId,row.metricId,row.currency]),[['one','account',f.metricId,'USD']]);
+  assert.equal(report.more,false);
+
+  for (let index = 0; index < 8; index++) rule.run('one','z-'+index,f.metricId,'USD');
+  report = await loadDashboardBudget(f.db,{now,scope});
+  assert.equal(report.rows.length,8);
+  assert.equal(report.more,true);
+});
+
+test('scoped budget distinguishes no rules, currency mismatch and metric mismatch', async () => {
+  using f = fixture('openai');
+  f.connect('empty');
+  const now = new Date(snapshotReceipt);
+  assert.equal((await loadDashboardBudget(f.db,{now,scope:{connectionId:'empty'}})).scopedEmptyReason,'no_rules');
+  assert.equal((await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',currency:'EUR'}})).scopedEmptyReason,'currency_mismatch');
+  assert.equal((await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',metricId:'other'}})).scopedEmptyReason,'metric_mismatch');
+});
+
+test('scoped budget requires the month start and includes the adopted daily actual through the inclusive end', async () => {
+  using f = fixture('openai');
+  f.record(1,'0',firstReceipt);
+  f.record(2,'5',snapshotReceipt);
+  f.snapshot(2,snapshotReceipt,'5');
+  f.cache(2,snapshotReceipt,'5');
+  const now = new Date(snapshotReceipt);
+  const progress = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',from:'2026-12-01',to:'2026-12-02'}});
+  assert.deepEqual(progress.rows.map(row => [row.amount,row.difference,row.actualThrough]),[['5','-1','2026-12-03T00:00:00.000Z']]);
+  for (const [from,to] of [['2026-12-01','2026-12-01'],['2026-12-02','2026-12-31'],['2026-11-01','2026-12-31']]) {
+    const excluded = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',from,to}});
+    assert.deepEqual(excluded.rows,[]);
+    assert.equal(excluded.scopedEmptyReason,'period_mismatch');
+  }
+  f.sql.exec(`DELETE FROM cost_records WHERE charge_period_start = '${monthStart}'`);
+  const gap = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',to:'2026-12-31'}});
+  assert.deepEqual(gap.rows.map(row=>[row.state,row.amount,row.actualThrough]),[['waiting',null,undefined]]);
+  const partialGap = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',to:'2026-12-02'}});
+  assert.equal(partialGap.scopedEmptyReason,'period_mismatch');
+});
+
+test('a full-month snapshot does not supply an actual-through date or occupy a partial month preview slot', async () => {
+  using f = fixture('openai');
+  f.record(1,'2',firstReceipt);
+  f.snapshot(1,firstReceipt,'2');
+  f.cache(1,firstReceipt,'2');
+  for (let index = 0; index < 9; index++) {
+    const id = 'a-'+index;
+    f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision)
+      VALUES ('one',?,'monthly.metric','USD','resource','monthly','4',0,'initial')`).run(id);
+    f.sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+      quality,coverage,completeness,observed_at,period_start,period_end,provider_updated_at)
+      VALUES ('one',?,'monthly.metric','cost','2','money','USD','api','actual','resource','complete',?,?,?,?)`)
+      .run(id,firstReceipt,monthStart,monthEnd,firstReceipt);
+    f.sql.prepare(`INSERT INTO budget_observations VALUES ('one',?,'monthly.metric','USD',0,'resource','monthly',
+      ?,?,'2',?,'2',?,?,?)`).run(id,monthStart,monthEnd,firstReceipt,monthStart,monthEnd,firstReceipt);
+  }
+  const now = new Date(firstReceipt);
+  const full = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',to:'2026-12-31'}});
+  assert.equal(full.rows.length,8);
+  assert.ok(full.rows.every(row => row.amount==='2' && row.observedAt===firstReceipt && row.actualThrough===undefined));
+  const partial = await loadDashboardBudget(f.db,{now,scope:{connectionId:'one',to:'2026-12-01'}});
+  assert.deepEqual(partial.rows.map(row => [row.metricId,row.amount,row.actualThrough]),[[f.metricId,'2','2026-12-02T00:00:00.000Z']]);
+  assert.equal(partial.more,false);
+});
+
+test('earlier daily rules with unproved dates do not consume the scoped preview', async () => {
+  using f = fixture('openai');
+  const rule = f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision)
+    VALUES ('one',?,?,'USD','resource','daily','4',0,'initial')`);
+  for (let index = 0; index < 9; index++) rule.run('a-'+index,f.metricId);
+  f.record(1,'2',firstReceipt);
+  f.snapshot(1,firstReceipt,'2');
+  f.cache(1,firstReceipt,'2');
+  const progress = await loadDashboardBudget(f.db,{now:new Date(firstReceipt),scope:{connectionId:'one',to:'2026-12-01'}});
+  assert.deepEqual(progress.rows.map(row => [row.resourceId,row.actualThrough]),[['account','2026-12-02T00:00:00.000Z']]);
+  assert.equal(progress.more,false);
+});

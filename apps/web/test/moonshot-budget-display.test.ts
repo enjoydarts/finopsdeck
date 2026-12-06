@@ -192,3 +192,24 @@ test('Kimi keeps a single native-currency rule per connection and validates paye
   assert.equal(await f.save(fresh),'saved');
   assert.deepEqual([(await f.overview())?.amount,(await f.overview())?.currency],['7','CNY']);
 });
+
+test('scoped Kimi budget anchors the released Shanghai day to the saved payer', async () => {
+  using f = fixture();
+  f.bill(dayOne,'0');
+  const [target] = await f.settings();
+  assert.ok(target);
+  assert.equal(await f.save(target),'saved');
+  const scope = {connectionId:'kimi',currency:'USD',from:dayOne,to:dayOne};
+  const beforeRelease = await loadDashboardBudget(f.db,{now:new Date(Date.parse(ready)-1),scope});
+  assert.equal(beforeRelease.scopedEmptyReason,'period_mismatch');
+  const released = await loadDashboardBudget(f.db,{now:new Date(ready),scope});
+  assert.deepEqual(released.rows.map(row => [row.amount,row.actualThrough,row.reportingTimeZone]),
+    [['0','2026-12-01T16:00:00.000Z','Asia/Shanghai']]);
+
+  f.sql.exec('DELETE FROM cost_records');
+  f.bill(dayOne,'4','USD',other);
+  const replacement = await loadDashboardBudget(f.db,{now:new Date(ready),scope});
+  assert.equal(replacement.scopedEmptyReason,'period_mismatch');
+  const full = await loadDashboardBudget(f.db,{now:new Date(ready),scope:{...scope,to:'2026-12-31'}});
+  assert.deepEqual(full.rows.map(row => [row.state,row.amount,row.actualThrough]),[['waiting',null,undefined]]);
+});
