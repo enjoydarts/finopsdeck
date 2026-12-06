@@ -958,6 +958,25 @@ const resourceForecast = (id, summary, description, item) => operation(id,summar
     data:object({rows:{...array(ref(item)),maxItems:100},truncated:binary}),meta:object({asOf:utc})
   })),[400]);
 
+const awsCostExplorerUsageAssessment = object({
+  date,from:{...date,description:'First captured UTC day, inclusive.'},
+  to:{...date,description:'Last captured UTC day, inclusive.'},observedAt:utc,
+  candidateState:choices('ready','estimated','estimate_unknown','missing','amounts_missing','adjustment'),
+  series:array(object({
+    account:ref('DailyCostAnomaly'),
+    services:object({
+      present:integers(0),comparable:integers(0),anomalous:integers(0),
+      findings:{...array(object({service:text,assessment:ref('DailyCostAnomaly')})),maxItems:5}
+    })
+  }))
+});
+const awsCostExplorerAnomalies = operation('getAwsCostExplorerAnomalies','Review a saved AWS usage charge anomaly',
+  'Reads the latest approved AWS primary billing-view report scoped to the Usage charge type in its original currencies. Optional date defaults to the last saved UTC day, whose estimate or missing status is reported explicitly. A workspace administrator or owner session is required. A paused connection, missing or differently scoped capture, or date outside the report returns null. Makes no AWS requests.',
+  [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},
+    {name:'date',in:'query',schema:date,description:'Select an inclusive date from the captured UTC interval.'}],
+  jsonResponse('Saved usage anomaly assessment and read time.',
+    object({data:nullable(awsCostExplorerUsageAssessment),meta:object({asOf:utc})})),[400,403]);
+
 const document = {
   openapi: '3.1.0',
   info: {
@@ -1000,6 +1019,9 @@ const document = {
         {name:'page',in:'query',schema:{...integers(1,200),default:1}}],
       jsonResponse('Page of local Free project storage, applicable organization total, and read time.',
         object({data:ref('NeonFreeStorage'),meta:object({asOf:utc})})),[400]),
+    '/api/v1/aws-cost-explorer-anomalies': {
+      get: {...awsCostExplorerAnomalies.get,security:[{AdministratorSession:[]}]}
+    },
     '/api/v1/neon-free-compute': operation('getNeonFreeCompute','Get Neon Free compute allowances',
       'Reads saved per-project approximate compute usage, the published Free allowance, and eligible limit forecasts for a verified native Free organization. Missing inventory or measurements stay unavailable. Makes no provider requests.',
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},

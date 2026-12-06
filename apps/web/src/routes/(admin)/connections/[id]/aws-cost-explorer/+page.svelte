@@ -4,6 +4,7 @@
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import { lookup } from '$lib/ui/measurements';
   import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
+  import UsageAnomalies from './UsageAnomalies.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -13,7 +14,8 @@
   const report = $derived(data.report);
   const comparison = $derived(data.comparison);
   const comparisonPeriod = $derived(data.comparisonSelection ?? 'day');
-  const actionQuery = $derived(data.comparisonSelection ? '&comparison=' + data.comparisonSelection : '');
+  const selectedAnomalyQuery = $derived(data.anomalyDate ? '&anomalyDate=' + encodeURIComponent(data.anomalyDate) : '');
+  const actionQuery = $derived((data.comparisonSelection ? '&comparison=' + data.comparisonSelection : '') + selectedAnomalyQuery);
   const comparisonSides = [
     ['current', 'costChanges.current'],
     ['previous', 'costChanges.previous']
@@ -24,7 +26,9 @@
     ['missing', 'awsCostExplorer.comparisonMissing'],
     ['amountsMissing', 'awsCostExplorer.comparisonAmountsMissing']
   ] as const;
-  const groupingLabels = { total: 'awsCostExplorer.dailyTotal', service: 'awsCostExplorer.byService' } as const;
+  const groupingLabels = {
+    total: 'awsCostExplorer.dailyTotal', service: 'awsCostExplorer.byService', 'usage-service': 'awsCostExplorer.usageByService'
+  } as const;
   const errorLabels = {
     invalidInput: 'awsCostExplorer.invalidInput',
     confirmationRequired: 'awsCostExplorer.confirmationRequired',
@@ -118,6 +122,9 @@
         {t(locale, 'awsCostExplorer.prepare')}
       </button>
     </form>
+    {#if !data.anomaly && quote?.grouping !== 'usage-service'}
+      <p class="anomaly-request-hint">{t(locale, 'awsCostExplorer.anomalyRequestHint')}</p>
+    {/if}
   {/if}
 
   {#if form?.error}
@@ -156,6 +163,9 @@
   <section class="panel form-panel query-panel" aria-labelledby="aws-cost-explorer-confirmation">
     <h2 id="aws-cost-explorer-confirmation">{t(locale, 'awsCostExplorer.confirmation')}</h2>
     <p>{@render dateRange(quote.from, quote.to)} · {t(locale, groupingLabels[quote.grouping])}</p>
+    {#if quote.grouping === 'usage-service'}
+      <p>{t(locale, 'awsCostExplorer.usageQuoteScope')}</p>
+    {/if}
     <p id="aws-cost-explorer-expiry">
       {t(locale, 'awsCostExplorer.expiresAt', { when: formatDateTime(locale, 'UTC', quote.expiresAt) })}
     </p>
@@ -190,20 +200,25 @@
 {/snippet}
 
 {#if report}
+  {#if data.anomaly}
+    <UsageAnomalies {locale} {report} anomaly={data.anomaly} comparisonSelection={data.comparisonSelection} />
+  {/if}
   <section id="aws-cost-explorer-comparison" class="panel" aria-labelledby="aws-cost-explorer-comparison-title"
     data-aws-cost-explorer-comparison data-aws-cost-explorer-comparison-period={comparisonPeriod}>
     <header class="panel-heading">
       <div>
         <h2 id="aws-cost-explorer-comparison-title">{t(locale, 'awsCostExplorer.comparisonTitle')}</h2>
         <p>{t(locale, 'awsCostExplorer.comparisonMethod')}</p>
-        {#if report.grouping === 'service'}
+        {#if report.grouping === 'usage-service'}
+          <p>{t(locale, 'awsCostExplorer.comparisonUsageSource')}</p>
+        {:else if report.grouping === 'service'}
           <p>{t(locale, 'awsCostExplorer.comparisonServiceSource')}</p>
         {/if}
       </div>
     </header>
     <nav class="comparison-periods" aria-label={t(locale, 'common.period')}>
       {#each costChangePeriods as period (period)}
-        <a href={'?comparison=' + period + '#aws-cost-explorer-comparison'}
+        <a href={'?comparison=' + period + selectedAnomalyQuery + '#aws-cost-explorer-comparison'}
           aria-current={period === comparisonPeriod ? 'page' : undefined}>
           {t(locale, `costChanges.${period}`)}
         </a>
@@ -276,7 +291,7 @@
       {:else}
         <p class="panel-empty">{t(locale, 'costChanges.unavailable')}</p>
       {/if}
-      {#if report.grouping === 'service'}
+      {#if report.grouping !== 'total'}
         {#each comparison.comparisons as row (row.currency)}
           {#if row.items.length}
             <details class="disclosure service-comparison">
@@ -353,7 +368,7 @@
           <thead>
             <tr>
               <th scope="col">{t(locale, 'awsCostExplorer.date')}</th>
-              {#if report.grouping === 'service'}<th scope="col">{t(locale, 'costChanges.service')}</th>{/if}
+              {#if report.grouping !== 'total'}<th scope="col">{t(locale, 'costChanges.service')}</th>{/if}
               <th scope="col" class="numeric-value">{t(locale, 'awsCostExplorer.amount')}</th>
               <th scope="col">{t(locale, 'awsCostExplorer.estimateStatus')}</th>
             </tr>
@@ -366,7 +381,7 @@
                   {#if rowIndex === 0}
                     <th scope="rowgroup" rowspan={rows.length}><time datetime={day.date}>{formatCalendarDate(locale, day.date)}</time></th>
                   {/if}
-                  {#if report.grouping === 'service'}<th scope="row"><bdi>{row.service ?? t(locale, 'common.unknown')}</bdi></th>{/if}
+                  {#if report.grouping !== 'total'}<th scope="row"><bdi>{row.service ?? t(locale, 'common.unknown')}</bdi></th>{/if}
                   <td class="numeric-value"><bdi>{row.amount !== null && row.currency !== null
                     ? formatAlertValue(locale, row.amount, row.currency, 'money') : t(locale, 'common.unavailable')}</bdi></td>
                   {#if rowIndex === 0}<td rowspan={rows.length}>{estimateLabel(day.estimated)}</td>{/if}
@@ -374,7 +389,7 @@
               {:else}
                 <tr>
                   <th scope="row"><time datetime={day.date}>{formatCalendarDate(locale, day.date)}</time></th>
-                  <td colspan={report.grouping === 'service' ? 2 : 1}>{t(locale, 'history.noData')}</td>
+                  <td colspan={report.grouping !== 'total' ? 2 : 1}>{t(locale, 'history.noData')}</td>
                   <td>{estimateLabel(day.estimated)}</td>
                 </tr>
               {/each}
@@ -400,6 +415,12 @@
   .query-form {
     padding: 0;
     margin-block-start: 1rem;
+  }
+
+  .anomaly-request-hint {
+    color: var(--muted);
+    margin-block-start: 0.6rem;
+    font-size: 0.85rem;
   }
 
   .request-error {

@@ -4,6 +4,8 @@ import { sessionCookie } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
 import { confirmAwsCostExplorer, loadAwsCostExplorer, prepareAwsCostExplorer } from '$lib/server/aws-cost-explorer';
 import { compareAwsCostExplorerReport } from '$lib/server/aws-cost-explorer-comparison';
+import { reviewSavedAwsCostExplorerUsage } from '$lib/server/aws-cost-explorer-usage-review';
+import { awsCostExplorerDay } from '../../../../../../../../packages/plugin-sdk/src/aws-cost-explorer.ts';
 import { costChangePeriods } from '../../../../../../../../packages/pricing/src/cost-changes.ts';
 import { subtractDecimal } from '../../../../../../../../packages/pricing/src/decimal.ts';
 import {
@@ -24,6 +26,11 @@ function field(form: FormData, name: string) {
 function selectedComparison(url: URL) {
   const value = url.searchParams.get('comparison');
   return costChangePeriods.find(period => period === value);
+}
+
+function selectedAnomalyDate(url: URL) {
+  const [value,...extras] = url.searchParams.getAll('anomalyDate');
+  return extras.length === 0 && awsCostExplorerDay(value) ? value : undefined;
 }
 
 function comparisonPreview(comparison: ReturnType<typeof compareAwsCostExplorerReport>) {
@@ -56,7 +63,12 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const day = (offset:number) => new Date(now - offset * dayMilliseconds).toISOString().slice(0,10);
   const comparisonSelection = selectedComparison(url);
   const comparison = saved.report ? comparisonPreview(compareAwsCostExplorerReport(saved.report, comparisonSelection ?? 'day')) : null;
-  return {...saved,comparisonSelection,comparison,defaults:{from:day(7),to:day(1),grouping:'total' as const},maxDays:awsCostExplorerMaxDays,
+  const requested = selectedAnomalyDate(url);
+  const anomalyDate = requested && saved.report?.grouping === 'usage-service' &&
+    requested >= saved.report.from && requested <= saved.report.to ? requested : null;
+  const anomaly = await reviewSavedAwsCostExplorerUsage(locals.env.DB,saved,anomalyDate ?? undefined);
+  return {...saved,comparisonSelection,comparison,anomalyDate,anomaly,
+    defaults:{from:day(7),to:day(1),grouping:'total' as const},maxDays:awsCostExplorerMaxDays,
     maxRequests:awsCostExplorerMaxRequests,costPerRequestUsd:awsCostExplorerCostPerRequestUsd,maxCostUsd:awsCostExplorerMaxCostUsd};
 };
 
@@ -81,6 +93,10 @@ export const actions: Actions = {
       {now:new Date(),signal:request.signal});
     if ('error' in result) return fail(result.status,{error:result.error,retryAt:result.retryAt});
     const selection = selectedComparison(url);
-    redirect(303, selection ? url.pathname + '?comparison=' + selection : url.pathname);
+    const date = selectedAnomalyDate(url);
+    const query = new URLSearchParams();
+    if (selection) query.set('comparison',selection);
+    if (date) query.set('anomalyDate',date);
+    redirect(303, query.size ? url.pathname + '?' + query : url.pathname);
   }
 };

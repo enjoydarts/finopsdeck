@@ -6,6 +6,7 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connection, connections, queryMetrics } from '$lib/server/data';
 import { parseWindow } from '$lib/server/api-format';
+import { awsCostExplorerUsageScope, readAwsCostExplorerUsage } from '$lib/server/aws-cost-explorer-usage-review';
 import { readBoundedBody } from '$lib/server/request-body';
 import { costAnomalyProviders, loadSelectedCostAnomalies } from '$lib/server/cost-anomaly-providers';
 import { costChangeConnectionProviders, costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
@@ -99,6 +100,16 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     const now = new Date();
     const data = await loadSelectedCostAnomalies(db, now, selection);
     return data ? toolResult(data, now.toISOString()) : invalidToolInput(locals.locale);
+  });
+  server.registerTool('get_aws_cost_explorer_anomalies',{
+    description:t(locals.locale,'awsCostExplorer.anomalyScope'),
+    inputSchema:awsCostExplorerUsageScope,annotations
+  },async (selection) => {
+    if (!hasWorkspacePermission(locals.member?.role,'admin')) {
+      return { isError: true, content: [{ type: 'text', text: t(locals.locale,'error.forbidden') }] };
+    }
+    const asOf = new Date().toISOString();
+    return toolResult(await readAwsCostExplorerUsage(db,selection),asOf);
   });
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({

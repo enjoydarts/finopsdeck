@@ -7,7 +7,7 @@ export const awsCostExplorerCostPerRequestUsd = (usdCentsPerRequest / 100).toFix
 export const awsCostExplorerMaxCostUsd = (usdCentsPerRequest * awsCostExplorerMaxRequests / 100).toFixed(2);
 export const awsCostExplorerMaxDays = 62;
 
-export type AwsCostExplorerInput = {from:string;to:string;grouping:'total' | 'service'};
+export type AwsCostExplorerInput = {from:string;to:string;grouping:'total' | 'service' | 'usage-service'};
 
 const dayMs = 86_400_000;
 
@@ -30,7 +30,7 @@ export function awsCostExplorerInput(from: unknown, to: unknown, grouping: unkno
       Date.parse(to) - Date.parse(from) >= awsCostExplorerMaxDays * dayMs) {
     throw new ProviderError('invalid_timestamp');
   }
-  if (grouping !== 'total' && grouping !== 'service') throw new ProviderError('invalid_manifest');
+  if (grouping !== 'total' && grouping !== 'service' && grouping !== 'usage-service') throw new ProviderError('invalid_manifest');
   return {from,to,grouping};
 }
 
@@ -43,7 +43,8 @@ export function awsCostExplorerBody(input: AwsCostExplorerInput, now: Date, toke
   if (token !== undefined && !validAwsCostExplorerToken(token)) throw new ProviderError('unsupported_cursor');
   return JSON.stringify({
     TimePeriod:{Start:from,End:nextUtcDay(to)}, Granularity:'DAILY', Metrics:['UnblendedCost'],
-    ...(grouping === 'service' ? {GroupBy:[{Type:'DIMENSION',Key:'SERVICE'}]} : {}),
+    ...(grouping !== 'total' ? {GroupBy:[{Type:'DIMENSION',Key:'SERVICE'}]} : {}),
+    ...(grouping === 'usage-service' ? {Filter:{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}} : {}),
     NextPageToken:token
   });
 }

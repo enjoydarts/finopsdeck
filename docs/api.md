@@ -196,6 +196,10 @@ Set `displayCurrency` to a supported uppercase currency code to add `data.fx` fo
 
 The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and counts are decimal strings. A missing quantity yields a null rate entry. Explicit zero quantities have a null rate value. A zero charge divided by a positive quantity yields zero. The calculation uses saved OpenRouter credits and excludes spending charged outside OpenRouter. [Provider scope and formulas](audits/openrouter.md#unit-costs)
 
+### AWS Cost Explorer usage anomalies
+
+`GET /api/v1/aws-cost-explorer-anomalies?connectionId=<uuid>&date=2026-11-29` assesses a UTC date in one saved AWS report of Usage charges. Omit `date` to select the last captured day. A workspace admin or owner session cookie is required. The response contains `data: null` for an unavailable report or a valid date outside its range. Otherwise `data` contains the inclusive capture range, capture time, candidate status, and native-currency account and service findings. Monetary values are exact decimal strings. This query reads only saved data and makes no AWS calls. [Cost Explorer usage review](aws-cost-explorer.md#review-daily-usage-charge-anomalies)
+
 ### Neon compute estimate
 
 `GET /api/v1/neon-compute-estimate?connectionId=<uuid>` reads the latest estimate with confirmed organization access for an active Neon connection. An authenticated request with a valid UUID returns `data: null` when no qualifying estimate is available. Migration 0144 withholds estimates saved before organization scope was verified. A workspace administrator or owner can run a new manual check with an eligible Neon API key. The endpoint reads local data. [Eligible Neon API keys](audits/neon.md#compute-estimate)
@@ -263,6 +267,8 @@ Each original currency series includes `total`, `perUnit`, `missingCostDays`, `m
 `get_neon_transfer_estimate` accepts one `connectionId` and returns the same locally saved transfer estimate in `data` with the read time in `asOf`. [REST contract](#neon-paid-network-transfer-estimate)
 
 `get_neon_transfer_forecast` accepts one `connectionId` and returns the same `forecast` and `backtest` in `data` with the read time in `asOf`. [REST contract](#neon-paid-public-transfer-forecast)
+
+`get_aws_cost_explorer_anomalies` accepts `connectionId` and optional `date` and returns the same saved assessment in `data`, with the read time in `asOf`. This tool requires an administrator or owner session cookie and the instance origin in the `Origin` header. Other authenticated callers receive a tool error. [REST contract](#aws-cost-explorer-usage-anomalies)
 
 `get_neon_compute_estimate` accepts the same `connectionId` and returns the saved result in `data` with the read time in `asOf`. It makes no provider requests. [REST contract](#neon-compute-estimate)
 

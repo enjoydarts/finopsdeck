@@ -12,6 +12,10 @@ const runLifetime = 2 * 60_000;
 const maxReportBytes = 512 * 1024;
 const quoteBudget = ['primary','USD',awsCostExplorerCostPerRequestUsd,awsCostExplorerMaxRequests].join(':');
 
+// Older workers recognize only unprefixed quote budgets and saved-report credential digests.
+const usageScopePrefix = 'usage-service-v1:';
+const usageQuoteBudget = usageScopePrefix + quoteBudget;
+
 type ReadError = 'quoteUnavailable' | 'unavailable' | 'running'
   | 'credentialsChanged' | 'providerFailure' | 'unauthorized' | 'rateLimited' | 'tooLarge' | 'timeout';
 type Failure = {error:ReadError;status:number;retryAt?:string};
@@ -51,7 +55,17 @@ export async function loadAwsCostExplorer(db: D1Database, id: string) {
     .first<{id:string;label:string;status:string;encrypted:string|null;report:string|null;fingerprint:string|null}>();
   if (!row) return null;
   const {id:connectionId,label,status,encrypted,report,fingerprint} = row;
-  const saved = report && encrypted && fingerprint === await digestToken(encrypted) ? JSON.parse(report) as SavedReport : null;
+  let saved: SavedReport | null = null;
+  if (report && encrypted && fingerprint) {
+    const digest = await digestToken(encrypted);
+    const usageOnly = fingerprint === usageScopePrefix + digest;
+    if (usageOnly || fingerprint === digest) {
+      const candidate = JSON.parse(report) as SavedReport | null;
+      if (usageOnly ? candidate?.grouping === 'usage-service' : candidate?.grouping === 'service' || candidate?.grouping === 'total') {
+        saved = candidate;
+      }
+    }
+  }
   return {connection:{id:connectionId,label,status},available:!!encrypted && status !== 'paused',report:saved};
 }
 
@@ -61,20 +75,22 @@ export async function prepareAwsCostExplorer(db: D1Database, id: string, token: 
   const [actor,grant] = await Promise.all([authorized(db,token),activeGrant(db,id)]);
   if (!actor) return failure('unauthorized',403);
   if (!grant) return failure('unavailable',409);
+  const usageOnly = input.grouping === 'usage-service';
   const quoteId = createToken();
   const expires = now.getTime() + quoteLifetime;
   const [sessionHash,fingerprint] = await Promise.all([digestToken(token),digestToken(grant.encrypted)]);
   const saved = await db.prepare(`INSERT INTO aws_cost_explorer_reports
-      (connection_id,quote_id,quote_budget,actor_id,actor_session_hash,generation,credential_fingerprint,start_date,end_date,grouping,expires_at,state)
-    SELECT c.id,?,?,?,?,?,?,?,?,?,?,'prepared' FROM connections c JOIN credentials k ON k.connection_id=c.id
+      (connection_id,quote_id,quote_budget,actor_id,actor_session_hash,generation,credential_fingerprint,start_date,end_date,grouping,usage_only,expires_at,state)
+    SELECT c.id,?,?,?,?,?,?,?,?,?,?,?,'prepared' FROM connections c JOIN credentials k ON k.connection_id=c.id
     WHERE c.id=? AND c.provider_id='aws' AND c.status<>'paused' AND c.generation=? AND k.encrypted=?
     ON CONFLICT(connection_id) DO UPDATE SET quote_id=excluded.quote_id,quote_budget=excluded.quote_budget,actor_id=excluded.actor_id,
       actor_session_hash=excluded.actor_session_hash,generation=excluded.generation,credential_fingerprint=excluded.credential_fingerprint,
-      start_date=excluded.start_date,end_date=excluded.end_date,grouping=excluded.grouping,expires_at=excluded.expires_at,
+      start_date=excluded.start_date,end_date=excluded.end_date,grouping=excluded.grouping,usage_only=excluded.usage_only,expires_at=excluded.expires_at,
       state='prepared',running_until=NULL
     WHERE (aws_cost_explorer_reports.state<>'running' OR aws_cost_explorer_reports.running_until<=?)
       AND aws_cost_explorer_reports.retry_not_before<=?
-    RETURNING quote_id`).bind(quoteId,quoteBudget,actor.id,sessionHash,grant.generation,fingerprint,input.from,input.to,input.grouping,expires,
+    RETURNING quote_id`).bind(quoteId,usageOnly ? usageQuoteBudget : quoteBudget,actor.id,sessionHash,grant.generation,fingerprint,
+      input.from,input.to,usageOnly ? 'service' : input.grouping,usageOnly ? 1 : 0,expires,
       id,grant.generation,grant.encrypted,now.getTime(),now.getTime()).first();
   if (!saved) return unavailableQuote(db,id,now.getTime());
   return {quote:{...input,id:quoteId,expiresAt:new Date(expires).toISOString()}};
@@ -106,11 +122,12 @@ export async function confirmAwsCostExplorer(env: Env, id: string, token: string
   const quote = await DB.prepare(`UPDATE aws_cost_explorer_reports SET state='running',running_until=?1
     WHERE connection_id=?2 AND quote_id=?3 AND actor_id=?4 AND actor_session_hash=?5
       AND generation=?6 AND credential_fingerprint=?7 AND expires_at>?8 AND state='prepared' AND retry_not_before<=?8
-      AND quote_budget=?10
+      AND ((usage_only=0 AND quote_budget=?10) OR (usage_only=1 AND grouping='service' AND quote_budget=?11))
       AND EXISTS (SELECT 1 FROM connections c JOIN credentials k ON k.connection_id=c.id
         WHERE c.id=?2 AND c.provider_id='aws' AND c.status<>'paused' AND c.generation=?6 AND k.encrypted=?9)
-    RETURNING start_date AS fromDate,end_date AS toDate,grouping`).bind(ms+runLifetime,id,quoteId,actor.id,sessionHash,grant.generation,
-      fingerprint,ms,grant.encrypted,quoteBudget).first<{fromDate:string;toDate:string;grouping:AwsCostExplorerInput['grouping']}>();
+    RETURNING start_date AS fromDate,end_date AS toDate,
+      CASE usage_only WHEN 1 THEN 'usage-service' ELSE grouping END AS grouping`).bind(ms+runLifetime,id,quoteId,actor.id,sessionHash,grant.generation,
+      fingerprint,ms,grant.encrypted,quoteBudget,usageQuoteBudget).first<{fromDate:string;toDate:string;grouping:AwsCostExplorerInput['grouping']}>();
   if (!quote) return unavailableQuote(DB,id,ms);
 
   const ensureCurrent = async (): Promise<Failure|null> => {
@@ -150,11 +167,12 @@ export async function confirmAwsCostExplorer(env: Env, id: string, token: string
   if (changed) return finishFailure(changed);
   const encoded = JSON.stringify(report);
   if (new TextEncoder().encode(encoded).byteLength > maxReportBytes) return finishFailure(failure('tooLarge',422));
+  const reportFingerprint = report.grouping === 'usage-service' ? usageScopePrefix + fingerprint : fingerprint;
   const saved = await DB.prepare(`UPDATE aws_cost_explorer_reports SET state='completed',running_until=NULL,actor_session_hash=NULL,
       retry_not_before=0,report=?1,report_credential_fingerprint=?2
     WHERE connection_id=?3 AND quote_id=?4 AND state='running' AND running_until>?5
       AND EXISTS (SELECT 1 FROM connections c JOIN credentials k ON k.connection_id=c.id
         WHERE c.id=?3 AND c.provider_id='aws' AND c.status<>'paused' AND c.generation=?6 AND k.encrypted=?7)
-    RETURNING quote_id`).bind(encoded,fingerprint,id,quoteId,clock().getTime(),grant.generation,grant.encrypted).first();
+    RETURNING quote_id`).bind(encoded,reportFingerprint,id,quoteId,clock().getTime(),grant.generation,grant.encrypted).first();
   return saved ? {ok:true} : finishFailure(failure('credentialsChanged',409));
 }

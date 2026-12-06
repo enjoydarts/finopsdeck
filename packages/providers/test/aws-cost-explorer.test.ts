@@ -49,27 +49,36 @@ test('manual Cost Explorer signs only the primary billing view with a closed exc
   ]});
 });
 
-test('service groups can span pages, preserving each name, currency and estimate',async () => {
-  let calls=0;
-  const token = 'cursor /= +';
-  const signatures: string[] = [];
-  const report = await read(async (_url,init) => {
-    const body = JSON.parse(String(init?.body));
-    signatures.push(new Headers(init!.headers).get('authorization')!);
-    assert.deepEqual(body.GroupBy,[{Type:'DIMENSION',Key:'SERVICE'}]);
-    assert.equal(body.NextPageToken,calls ? token : undefined);
-    calls++;
-    return response({GroupDefinitions:body.GroupBy,ResultsByTime:[{TimePeriod:period,Estimated:false,Total:{},
-      Groups:[calls===1? group('AWS Lambda','-1.25') : {Keys:['Amazon EC2'],Metrics:metric('0','EUR')}]}
-    ],...(calls===1 ? {NextPageToken:token} : {})});
-  },'service');
-  assert.equal(calls,2);
-  assert.equal(report.requestCount,2);
-  assert.notEqual(signatures[0],signatures[1]);
-  assert.deepEqual(report.days,[{date:period.Start,estimated:false,amounts:[
-    {service:'AWS Lambda',amount:'-1.25',currency:'USD'},{service:'Amazon EC2',amount:'0',currency:'EUR'}
-  ]},{date:'2026-12-01',estimated:null,amounts:[]},{date:'2026-12-02',estimated:null,amounts:[]}]);
-});
+for (const grouping of ['service','usage-service'] as const) {
+  test(grouping + ' keeps the approved scope on each page and in the normalized report',async () => {
+    const requests: unknown[] = [];
+    const token = 'cursor /= +';
+    const signatures: string[] = [];
+    const report = await read(async (_url,init) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      signatures.push(new Headers(init?.headers).get('authorization')!);
+      const first = requests.length === 1;
+      return response({GroupDefinitions:[{Type:'DIMENSION',Key:'SERVICE'}],ResultsByTime:[{
+        TimePeriod:period,Estimated:false,Total:{},Groups:[
+          first ? group('AWS Lambda','-1.25') : {Keys:['Amazon EC2'],Metrics:metric('0','EUR')}
+        ]
+      }],...(first ? {NextPageToken:token} : {})});
+    },grouping);
+    const expected = {
+      TimePeriod:{Start:input.from,End:'2026-12-03'},Granularity:'DAILY',Metrics:['UnblendedCost'],
+      GroupBy:[{Type:'DIMENSION',Key:'SERVICE'}],
+      ...(grouping === 'usage-service' ? {Filter:{Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}} : {})
+    };
+    assert.deepEqual(requests,[expected,{...expected,NextPageToken:token}]);
+    assert.notEqual(signatures[0],signatures[1]);
+    assert.equal(report.grouping,grouping);
+    assert.equal(report.requestCount,2);
+    assert.deepEqual(report.days,[{date:period.Start,estimated:false,amounts:[
+      {service:'AWS Lambda',amount:'-1.25',currency:'USD'},{service:'Amazon EC2',amount:'0',currency:'EUR'}
+    ]},{date:'2026-12-01',estimated:null,amounts:[]},{date:'2026-12-02',estimated:null,amounts:[]}]);
+  });
+}
 
 test('date window and grouping reject malformed requests before a charge can occur',async () => {
   let calls=0;

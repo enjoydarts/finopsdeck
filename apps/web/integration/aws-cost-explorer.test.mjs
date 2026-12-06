@@ -152,6 +152,24 @@ function fixtureWorker(main) {
         return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
           ...(second ? {} : {NextPageToken:'fixture-november'})},'1.1');
       }
+      if (mode === 'usage') {
+        if (body.TimePeriod.Start !== '2026-11-01' || body.TimePeriod.End !== '2026-12-01' ||
+            body.Granularity !== 'DAILY' || body.GroupBy?.length !== 1 || body.GroupBy[0]?.Key !== 'SERVICE' ||
+            body.Metrics?.join(',') !== 'UnblendedCost' || body.Filter?.Dimensions?.Key !== 'RECORD_TYPE' ||
+            body.Filter.Dimensions.Values.join(',') !== 'Usage') throw new Error('Usage fixture requires the approved filter');
+        const second = body.NextPageToken === 'fixture-usage-tail';
+        const result = Array.from({length:second ? 2 : 27},(_,index)=>{
+          const dayNumber = index+(second ? 29 : 1);
+          const date = '2026-11-' + String(dayNumber).padStart(2,'0');
+          const end = new ActualDate(Date.parse(date)+86_400_000).toISOString().slice(0,10);
+          return {TimePeriod:{Start:date,End:end},Estimated:dayNumber===30,Total:{},Groups:[
+            {Keys:['Amazon Elastic Compute Cloud - Compute'],Metrics:amount(second?'7.123456789012345':'1.123456789012345')},
+            {Keys:['Amazon Simple Storage Service'],Metrics:amount('0')}
+          ]};
+        });
+        return awsJson({GroupDefinitions:body.GroupBy,ResultsByTime:result,
+          ...(second ? {} : {NextPageToken:'fixture-usage-tail'})},'1.1');
+      }
       const days = body.GroupBy ? services : totals;
       return body.NextPageToken === 'fixture-page-2'
         ? awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [days[1]] }, '1.1')
@@ -249,6 +267,11 @@ async function awsFixture(t) {
     method: 'POST', headers: { origin: base, cookie, accept: 'text/html', ...headers }, body: new URLSearchParams(fields)
   });
   const get = (path, headers) => request(path, { headers: { cookie, accept: 'text/html', ...headers } });
+  const mcp = (name, args, headers) => request('/mcp',{
+    method:'POST',
+    headers:{origin:base,cookie,'content-type':'application/json',accept:'application/json, text/event-stream',...headers},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})
+  });
   const rows = async (sql, ...args) => (await DB.prepare(sql).bind(...args).all()).results;
   const paid = async () => (await rows("SELECT body FROM fixture_aws_requests WHERE url='https://ce.us-east-1.amazonaws.com/' ORDER BY rowid"))
     .map(({ body }) => JSON.parse(body));
@@ -315,7 +338,7 @@ async function awsFixture(t) {
     await collected(at.toISOString());
   };
   return {
-    DB, id, path, post, get, rows, paid, prepare, confirm, configure, saved, report, member, anotherOwnerSession,
+    DB, id, path, post, get, mcp, rows, paid, prepare, confirm, configure, saved, report, member, anotherOwnerSession,
     scheduledCollection
   };
 }
@@ -494,3 +517,100 @@ test('AWS Cost Explorer preserves the saved service report when throttled or whe
     assert.deepEqual(await nativeEvidence(), before);
   }
 );
+
+
+test('AWS saved Usage anomalies preserve paid permission, charge scope, coverage, and native amounts', {timeout:60_000}, async t => {
+  const {DB,id,path,post,get,mcp,configure,prepare,confirm,report,paid,member} = await awsFixture(t);
+  const api = '/api/v1/aws-cost-explorer-anomalies?connectionId=' + id;
+  const selected = api + '&date=2026-11-29';
+  const tool = 'get_aws_cost_explorer_anomalies';
+  const args = {connectionId:id,date:'2026-11-29'};
+  const getJson = (url, headers) => get(url,{accept:'application/json',...headers});
+  const viewer = await member('viewer');
+  const admin = await member('admin');
+  const secret = token();
+  await DB.prepare("INSERT INTO access_tokens (id,token_hash,label,scope,created_at,expires_at) VALUES (?,?,?,'read',?,?)")
+    .bind(crypto.randomUUID(),await digestToken(secret),'fixture',observedAt,Date.parse(observedAt)+86_400_000).run();
+  const bearer = {cookie:'',authorization:'Bearer '+secret};
+  assert.equal((await getJson(api,{cookie:''})).status,401);
+  for (const forbidden of [viewer,bearer]) {
+    assert.equal((await getJson(api,forbidden)).status,403);
+    assert.equal((await (await mcp(tool,args,forbidden)).json()).result.isError,true);
+  }
+  assert.equal((await (await getJson(api)).json()).data,null);
+  const previous = await prepare({...form,grouping:'service'},admin);
+  assert.equal((await confirm(previous,admin)).status,303);
+  assert.equal((await (await getJson(api)).json()).data,null);
+  const oldRequests = await paid();
+
+  const fields = {from:'2026-11-01',to:'2026-11-30',grouping:'usage-service'};
+  await configure(1,'usage');
+  const quote = await prepare(fields,admin);
+  assert.equal((await report()).grouping,'service','quote preparation preserves the previous report');
+  const row = await DB.prepare('SELECT quote_budget,usage_only,grouping FROM aws_cost_explorer_reports WHERE connection_id=?')
+    .bind(id).first();
+  assert.equal(row?.usage_only,1);
+  assert.equal(row?.grouping,'service');
+  assert.notEqual(row?.quote_budget,'primary:USD:0.01:3','the older worker cannot claim the new quote');
+  await DB.prepare("UPDATE aws_cost_explorer_reports SET quote_budget='primary:USD:0.01:3' WHERE connection_id=?").bind(id).run();
+  assert.equal((await confirm(quote,admin)).status,409,'a legacy budget cannot authorize the filtered request');
+  assert.deepEqual(await paid(),oldRequests);
+  await DB.prepare("UPDATE aws_cost_explorer_reports SET quote_id=?,grouping='total' WHERE connection_id=?")
+    .bind(token(),id).run();
+  assert.equal(await DB.prepare('SELECT usage_only FROM aws_cost_explorer_reports WHERE connection_id=?')
+    .bind(id).first('usage_only'),0,'a legacy replacement quote restores ordinary scope after rollback');
+  const approved = await prepare(fields,admin);
+  const confirmation = await post(path + '?/confirm&comparison=week&anomalyDate=2026-11-29',
+    {quoteId:approved,acceptCharge:'yes',grouping:'total'},admin);
+  assert.equal(confirmation.status,303);
+  assert.equal(confirmation.headers.get('location'),path+'?comparison=week&anomalyDate=2026-11-29');
+  assert.equal((await confirm(approved,admin)).status,409);
+  assert.equal((await report()).grouping,'usage-service');
+  const encrypted = await DB.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').bind(id).first('encrypted');
+  const fingerprint = await digestToken(encrypted);
+  const savedDigest = await DB.prepare('SELECT report_credential_fingerprint FROM aws_cost_explorer_reports WHERE connection_id=?')
+    .bind(id).first('report_credential_fingerprint');
+  assert.notEqual(savedDigest,fingerprint,'a rolled-back worker cannot display a filtered report as ordinary spend');
+  assert.ok(savedDigest.endsWith(fingerprint),'the scoped report still binds to the same credential');
+  const calls = await paid();
+  assert.equal(calls.length,4);
+  assert.deepEqual(calls.slice(2).map(call=>call.Filter),Array(2).fill({Dimensions:{Key:'RECORD_TYPE',Values:['Usage']}}));
+
+  const response = await getJson(selected,admin);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const payload = (await response.json()).data;
+  const [series] = payload.series;
+  assert.equal(payload.date,'2026-11-29');
+  assert.equal(payload.candidateState,'ready');
+  assert.equal(series.account.kind,'spike');
+  assert.equal(series.account.observed,'7.123456789012345');
+  assert.equal(series.account.expected,'1.123456789012345');
+  assert.equal(series.account.delta,'6');
+  assert.equal(series.account.baseline.usableDays,27);
+  assert.equal(series.services.present,2);
+  assert.equal(series.services.comparable,2);
+  assert.deepEqual(series.services.findings.map(finding=>finding.service),['Amazon Elastic Compute Cloud - Compute']);
+  const last = (await (await getJson(api)).json()).data;
+  assert.equal(last.candidateState,'estimated');
+  assert.equal(last.series[0].account.observed,null);
+  for (const invalid of [api+'&date=2026-11-31',selected+'&date=2026-11-28',selected+'&unexpected=1']) {
+    assert.equal((await getJson(invalid)).status,400);
+  }
+  assert.equal((await (await getJson(api+'&date=2026-10-31')).json()).data,null);
+  const toolReply = (await (await mcp(tool,args,admin)).json()).result;
+  assert.deepEqual(toolReply.structuredContent?.data,payload);
+  const page = await get(path+'?anomalyDate=2026-11-29&comparison=week',admin);
+  assert.equal(page.status,200);
+  const html = await page.text();
+  assert.match(html,/data-aws-cost-explorer-anomaly-date="2026-11-29"/);
+  assert.match(html,/data-aws-cost-explorer-comparison-period="week"/);
+  assert.ok(!html.includes(secretAccessKey) && !html.includes(sessionToken));
+
+  await DB.prepare("UPDATE connections SET status='paused' WHERE id=?").bind(id).run();
+  assert.equal((await (await getJson(api)).json()).data,null);
+  await DB.prepare("UPDATE connections SET status='connected' WHERE id=?").bind(id).run();
+  await DB.prepare('UPDATE credentials SET encrypted=? WHERE connection_id=?').bind('rotated-fixture',id).run();
+  assert.equal((await (await getJson(api)).json()).data,null);
+  assert.deepEqual(await paid(),calls,'review and read APIs do not dispatch any request');
+});

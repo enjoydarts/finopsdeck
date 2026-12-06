@@ -57,7 +57,7 @@ function readDayAmounts(row: Record<string,unknown>, grouping: AwsCostExplorerIn
 function readPageDates(payload: Record<string,unknown>, input: AwsCostExplorerInput, days: Map<string,DayValues>) {
   if (payload.GroupDefinitions !== undefined) {
     const definitions = payload.GroupDefinitions;
-    requireResponse(Array.isArray(definitions) && definitions.length === (input.grouping === 'service' ? 1 : 0));
+    requireResponse(Array.isArray(definitions) && definitions.length === (input.grouping === 'total' ? 0 : 1));
     if (definitions.length) {
       const definition = object(definitions[0]);
       requireResponse(definition.Type === 'DIMENSION' && definition.Key === 'SERVICE');

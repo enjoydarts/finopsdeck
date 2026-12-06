@@ -20,7 +20,7 @@ Administrators can open **AWS Cost Explorer** on a saved AWS connection. The pag
 }
 ```
 
-3. In FinOpsDeck, open the AWS connection and choose **AWS Cost Explorer**. Select up to 62 completed UTC days and either daily totals or daily service amounts. Review the selected range and API request charge, then confirm the read. AWS exposes the current month and up to 13 previous months, subject to account history and publication. [AWS time ranges](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html)
+3. In FinOpsDeck, open the AWS connection and choose **AWS Cost Explorer**. Select up to 62 completed UTC days and daily totals, daily service amounts, or daily Usage charges by service. Review the selected range and API request charge, then confirm the read. AWS exposes the current month and up to 13 previous months, subject to account history and publication. [AWS time ranges](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html)
 
 ## Charges and reports
 
@@ -35,3 +35,11 @@ A quote expires after ten minutes and applies to the selected connection, creden
 Use the latest saved report to compare two days, two seven-day windows, equal elapsed days in adjacent months, or the two most recent complete calendar months. The report's closing UTC date determines the periods. To compare two full months, include both months in the request and end it on the last day of the later month. Switching comparisons reads the saved report and makes no AWS requests.
 
 A currency needs a complete amount for every date in both periods. Only days AWS explicitly marks as non-estimated qualify. Missing dates, unknown estimate status, missing service amounts and reported zeros are shown distinctly. A service report uses the sum of the returned service groups and shows how they contribute to the change. Signed adjustments and original currency precision carry through to the comparison. [AWS time-period results](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_ResultByTime.html)
+
+## Review daily Usage charge anomalies
+
+Choose **Usage charges by service** when preparing a Cost Explorer report. This uses `GetCostAndUsage` with `DAILY`, `UnblendedCost`, grouping by `SERVICE`, and the exact `RECORD_TYPE=Usage` filter. Taxes, fees, refunds, credits, and other charge types are outside this report's scope. The confirmation and three-request maximum also apply to this mode. AWS can revise the captured costs. [AWS charge types](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_GetDimensionValues.html) · [AWS cost category terminology](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/manage-cost-categories.html)
+
+After the report is saved, select a UTC date in **Usage charge anomalies**. Include the preceding 28 days in the report when available. The assessment requires at least seven comparable days, reuses the workspace's native currency thresholds, and shows the median expected amount, observed amount, exact difference, baseline and reason. Reports open on their last selected date and show whether AWS provided a usable amount for that day. Dates AWS marked estimated and days with unverified, missing, partial or negative amounts are withheld. Explicit zeros count. Each service finding requires an explicit comparable service amount on the eligible dates. Services are evaluated independently, and up to five increases per currency appear in descending difference order. A service's cost increase alone establishes no underlying operational cause. [AWS result status and amounts](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_ResultByTime.html)
+
+The review uses the latest active capture that matches the connection's saved credential. Changing dates, opening the page or querying the read API never contacts AWS. Usage charges stay separate from invoices and FOCUS amounts. The review is on demand and creates no alerts. Real-account capture is still pending. [REST and MCP access](api.md#aws-cost-explorer-usage-anomalies)
