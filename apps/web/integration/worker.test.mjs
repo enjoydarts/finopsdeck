@@ -2562,6 +2562,36 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       [{currency:'USD',current:'6.000000000000000001',previous:'0',delta:'6.000000000000000001'}]);
     assert.equal(cfReport.comparisons[0].services.items[0].id,cfWorker);
     assert.deepEqual(cfReport.comparisons[0].services.residual,{current:'-2',previous:'0',delta:'-2'});
+    const r2SpendFilter=new URLSearchParams({connection:cfComparisonId,from:cfAnomalyDate,to:cfAnomalyDate,section:'r2',currency:'USD'});
+    const r2Spend=await (await request('/?'+r2SpendFilter)).text();
+    assert.match(r2Spend,/id="overview-scoped-spend"[^>]*data-overview-spend-state="ready"/);
+    assert.match(r2Spend,/data-overview-spend-total="1"/);
+    assert.doesNotMatch(r2Spend,/data-overview-spend-total="16\.125"/);
+    const aggregateCfSpend=new URLSearchParams(r2SpendFilter);
+    aggregateCfSpend.set('section','billing');
+    assert.match(await (await request('/?'+aggregateCfSpend)).text(),/data-overview-spend-total="16\.125"/);
+    const unreportedR2=new URLSearchParams(r2SpendFilter);
+    for (const field of ['from','to']) unreportedR2.set(field,analyticsDates[6].slice(0,10));
+    const unreportedR2Html=await (await request('/?'+unreportedR2)).text();
+    assert.match(unreportedR2Html,/id="overview-scoped-spend"[^>]*data-overview-spend-state="unavailable"/);
+    assert.doesNotMatch(unreportedR2Html,/data-overview-spend-total=/);
+    unreportedR2.set('section','workers');
+    assert.match(await (await request('/?'+unreportedR2)).text(),/data-overview-spend-total="0"/);
+    const standaloneProductDay=analyticsDates[6].slice(0,10);
+    const guardProduct=DB.prepare('UPDATE cloudflare_daily_billing_receipts SET charges=? WHERE connection_id=? AND charge_date=?');
+    await guardProduct.bind(JSON.stringify([...cfCharges[0],
+      ['USD','cloudflare.daily_r2_billed_usage_cost',null,currentCycle,false,'3.125']]),cfComparisonId,standaloneProductDay).run();
+    try {
+      unreportedR2.set('section','r2');
+      assert.match(await (await request('/?'+unreportedR2)).text(),/data-overview-spend-total="3\.125"/);
+      unreportedR2.set('section','billing');
+      const incompleteAccount=await (await request('/?'+unreportedR2)).text();
+      assert.match(incompleteAccount,/data-overview-spend-state="unavailable"/);
+      assert.doesNotMatch(incompleteAccount,/data-overview-spend-total=/);
+    } finally {
+      await guardProduct.bind(JSON.stringify(cfCharges[0]),cfComparisonId,standaloneProductDay).run();
+    }
+
     for (const invalidPath of [cfScopedPath+'&connectionId='+cfComparisonId,cloudflarePath+'&connectionId=invalid',
       changesPath+'&connectionId='+cfComparisonId]) {
       assert.equal((await request(invalidPath,{authenticated:false,headers:bearer})).status,400);
@@ -3560,6 +3590,58 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(scopedOverviewHtml,/data-calendar-month-costs|987.?654/);
     assert.match(scopedOverviewHtml,/42\.123456/);
     assert.ok(scopedOverviewHtml.includes('href="/costs?' + (filters+'&provider=anthropic').replaceAll('&','&amp;') + '"'));
+    assert.match(scopedOverviewHtml,/id="overview-scoped-spend"[^>]*data-overview-spend-state="partial"/);
+    assert.match(scopedOverviewHtml,/data-overview-spend-observed-total="42\.123456"/);
+    assert.doesNotMatch(scopedOverviewHtml,/data-overview-spend-total=/);
+
+    const closedSpend=new URLSearchParams(filters);
+    closedSpend.set('to',scopeStart.slice(0,10));
+    const closedSpendPath='/?'+closedSpend;
+    const closedSpendHtml=await (await request(closedSpendPath)).text();
+    assert.match(closedSpendHtml,/id="overview-scoped-spend"[^>]*data-overview-spend-state="ready"/);
+    assert.match(closedSpendHtml,/data-overview-spend-currency="USD"/);
+    assert.match(closedSpendHtml,/data-overview-spend-total="42\.123456"/);
+    assert.doesNotMatch(closedSpendHtml,/data-overview-spend-observed-total=|scoped-receipt|987.?654/);
+    const noReceiptCurrency=new URLSearchParams(closedSpend);
+    noReceiptCurrency.set('currency','EUR');
+    const noReceiptHtml=await (await request('/?'+noReceiptCurrency)).text();
+    assert.match(noReceiptHtml,/id="overview-scoped-spend"[^>]*data-overview-spend-state="missing_currency"/);
+    assert.doesNotMatch(noReceiptHtml,/data-overview-spend-total=/);
+    const assignedSpend=new URLSearchParams(closedSpend);
+    assignedSpend.set('project',scopeProject);
+    const assignedSpendHtml=await (await request('/?'+assignedSpend)).text();
+    assert.match(assignedSpendHtml,/data-overview-spend-total="10\.530864"/);
+    assert.match(assignedSpendHtml,/id="dashboard-project-costs"/);
+    const pagedScopeParams=new URLSearchParams({connection:scopeConnection,project:scopeProject,currency:'USD',projectPage:'2'});
+    const pagedScope=await request('/?'+pagedScopeParams);
+    assert.equal(pagedScope.status,200);
+    const pagedScopeHtml=await pagedScope.text();
+    const previousProjectLink=[...pagedScopeHtml.matchAll(/href="([^"]+#dashboard-project-costs)"/g)]
+      .map(([,href])=>new URL(href.replaceAll('&amp;','&'),base))
+      .find(url=>url.searchParams.get('project')===scopeProject);
+    assert.ok(previousProjectLink);
+    assert.equal(previousProjectLink.searchParams.has('from'),false);
+    assert.equal(previousProjectLink.searchParams.has('to'),false);
+
+    const unallocatedProject='scope-unassigned';
+    await DB.prepare('INSERT INTO projects(id,name) VALUES (?,?)').bind(unallocatedProject,'Project without matching allocation').run();
+    try {
+      assignedSpend.set('project',unallocatedProject);
+      const unallocatedSpend=await (await request('/?'+assignedSpend)).text();
+      assert.match(unallocatedSpend,/data-overview-spend-state="unavailable"/);
+      assert.doesNotMatch(unallocatedSpend,/data-overview-spend-total=/);
+    } finally {
+      await DB.prepare('DELETE FROM projects WHERE id=?').bind(unallocatedProject).run();
+    }
+
+    const waitingSpend=new URLSearchParams(closedSpend);
+    for (const boundary of ['from','to']) waitingSpend.set(boundary,observedAt.slice(0,10));
+    const waitingSpendHtml=await (await request('/?'+waitingSpend)).text();
+    assert.match(waitingSpendHtml,/data-overview-spend-state="no_complete_days"/);
+    assert.doesNotMatch(waitingSpendHtml,/data-overview-spend-total=/);
+
+    const chooseScopeHtml=await (await request('/?currency=USD')).text();
+    assert.match(chooseScopeHtml,/id="overview-scoped-spend"[^>]*data-overview-spend-state="choose_connection"/);
     const scopedCostHtml = await (await request('/costs?'+filters)).text();
     assert.match(scopedCostHtml,/42\.123456/);
     assert.doesNotMatch(scopedCostHtml,/987.?654|id="anomaly-incidents-title"/);
@@ -3591,7 +3673,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(oneSidedProject,/10\.530864/);
     const invalidScope = await (await request('/?'+filters+'&currency=EUR')).text();
     assert.match(invalidScope,/data-dashboard-filters/);
-    assert.doesNotMatch(invalidScope,/data-calendar-month-costs|data-filtered-observations|id="dashboard-project-costs"/);
+    assert.doesNotMatch(invalidScope,/data-calendar-month-costs|data-filtered-observations|id="dashboard-project-costs"|id="overview-scoped-spend"/);
     await executeSql(`DELETE FROM connections WHERE id='${scopeConnection}'; DELETE FROM projects WHERE id='${scopeProject}'`);
 
     // Keep the demonstration record and reserve a target for one additional account.

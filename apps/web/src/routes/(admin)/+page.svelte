@@ -17,6 +17,7 @@
   import DashboardBudget from './DashboardBudget.svelte';
   import DashboardMonth from './DashboardMonth.svelte';
   import DashboardResources from './DashboardResources.svelte';
+  import OverviewScopedSpend from './OverviewScopedSpend.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -79,6 +80,9 @@
   defaultDates={data.projectCosts ? {from:data.projectCosts.from,to:data.projectCosts.to} : undefined} />
 
 {#if data.filters.active}
+  {#if data.scopedSpend}
+    <OverviewScopedSpend report={data.scopedSpend} {locale} />
+  {/if}
   {#if data.projectCosts}
     <DashboardProjectCosts report={data.projectCosts} {locale} {timeZone} />
   {:else if data.scopedMeasurements}

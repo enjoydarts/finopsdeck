@@ -1,0 +1,147 @@
+import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
+import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
+import { loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
+import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
+import { loadDailyCostEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
+import { historyDate } from './history.ts';
+import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
+import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount } from './openrouter-activity-evidence.ts';
+import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
+
+const dayMs = 86_400_000;
+const maxDays = 62;
+const civilDate = (time:number) => new Date(time).toISOString().slice(0,10);
+type Range = {start:string;end:string};
+type OverviewSpendSource = {
+  basis:'billed'|'reported';
+  timeZone:'UTC'|'America/Los_Angeles'|'Asia/Shanghai';
+  today:string;
+  readyEnd:string;
+};
+
+export function overviewSpendSource(providerId:string,now:Date):OverviewSpendSource|null {
+  const time = now.getTime();
+  if (!Number.isFinite(time)) return null;
+  const utcToday = civilDate(time);
+  switch (providerId) {
+    case 'vercel': {
+      const today = previousPacificDay(now.toISOString()).periodEnd.slice(0,10);
+      return {basis:'billed',timeZone:'America/Los_Angeles',today,readyEnd:today};
+    }
+    case 'moonshot': {
+      const today = civilDate(time+8*3_600_000);
+      const {reportedDate} = moonshotDailyPeriod(now.toISOString());
+      // Publication can lag the Shanghai month boundary. The two labels serve different purposes.
+      const readyEnd = civilDate(Date.parse(reportedDate)+dayMs);
+      return {basis:'reported',timeZone:'Asia/Shanghai',today,readyEnd};
+    }
+    case 'cloudflare':
+      return {basis:'billed',timeZone:'UTC',today:utcToday,readyEnd:utcToday};
+    case 'oci':
+    case 'openai': {
+      const {maturityDays} = utcDailyReportedCostSources[providerId];
+      return {basis:'reported',timeZone:'UTC',today:utcToday,readyEnd:civilDate(time-maturityDays*dayMs)};
+    }
+    case 'anthropic':
+    case 'github':
+    case 'openrouter':
+    case 'aimlapi':
+      return {basis:'reported',timeZone:'UTC',today:utcToday,readyEnd:utcToday};
+    default:
+      return null;
+  }
+}
+
+async function readOpenRouterEvidence(db:D1Database,{start,end}:Range,connectionId:string,observedThrough:string):
+Promise<DailyCostEvidenceReport> {
+  // The Activity receipt, its ledger amount and withdrawals must agree for the selected connection.
+  const {results} = await db.prepare(`WITH RECURSIVE
+    days(date) AS (SELECT ?1 UNION ALL SELECT date(date,'+1 day') FROM days
+      WHERE date(date,'+1 day')<?2 LIMIT ${maxDays})
+    SELECT a.id,a.label,d.date,m.charge_period_start AS chargeStart,m.charge_period_end AS chargeEnd,
+      m.source_record_key AS sourceRecordKey,
+      CASE WHEN length(CAST(r.observed_at AS BLOB))=24 AND r.observed_at BETWEEN m.charge_period_end AND ?3 THEN r.observed_at END AS observedAt,
+      CASE WHEN length(CAST(m.reported_cost AS BLOB))<=228 THEN ${openRouterMatchedAmount('d.date')} END AS amount
+    FROM connections a CROSS JOIN days d
+    ${openRouterDayJoins('a.id','d.date','?3')}
+    WHERE a.provider_id='openrouter' AND a.id=?4
+    ORDER BY d.date`).bind(start,end,observedThrough,connectionId).all<{
+      id:string;label:string;date:string;chargeStart:string|null;chargeEnd:string|null;
+      sourceRecordKey:string|null;observedAt:string|null;amount:string|null;
+    }>();
+  const account = results[0];
+  if (!account) return {state:'no_connection',connection:null,currencies:[],rows:[]};
+  const rows = results.flatMap(({date,chargeStart,chargeEnd,sourceRecordKey,observedAt,amount}) =>
+    chargeStart && chargeEnd && sourceRecordKey && observedAt && amount!==null && isOpenRouterLedgerAmount(amount,observedAt)
+      ? [{date,chargeStart,chargeEnd,sourceRecordKey,observedAt,amount,currency:'USD',projects:[]}] : []);
+  return {state:'ready',connection:{id:account.id,label:account.label},currencies:['USD'],rows};
+}
+
+async function readCloudflareEvidence(db:D1Database,selected:Range & {connectionId:string;observedThrough:string},
+  productMetricId?:string):Promise<DailyCostEvidenceReport> {
+  const includeProduct = productMetricId!==undefined;
+  const evidence = await loadCloudflareCostEvidence(db,{...selected,includeServices:includeProduct,
+    includeIndependentProducts:includeProduct,rejectConflictingPeers:true,requireAdjustmentProvenance:true,allowOversizedGaps:true});
+  if (!includeProduct || evidence.state!=='ready') return evidence;
+
+  const readings = new Map<string,DailyCostReading>();
+  for (const {services,...row} of evidence.rows) {
+    const product = services?.find(({id})=>id===productMetricId);
+    if (product) readings.set(row.sourceRecordKey,{...row,amount:product.amount});
+  }
+  // Independent product readings have already passed the selected receipt's payer, date and peer checks.
+  // The disjoint partition takes precedence because it also proves explicit signed adjustments.
+  for (const {id,currency,date,observedAt,amount} of evidence.products) {
+    if (id!==productMetricId || amount===null) continue;
+    const sourceRecordKey = JSON.stringify([date,currency,observedAt]);
+    if (readings.has(sourceRecordKey)) continue;
+    const chargeStart = date+'T00:00:00.000Z';
+    const chargeEnd = new Date(Date.parse(chargeStart)+dayMs).toISOString();
+    readings.set(sourceRecordKey,{date,currency,observedAt,amount,sourceRecordKey,chargeStart,chargeEnd,projects:[]});
+  }
+  const rows = [...readings.values()].sort((a,b)=>a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
+  return {state:'ready',connection:evidence.connection,currencies:evidence.currencies,rows};
+}
+
+export async function readOverviewSpendEvidence(db:D1Database,providerId:string,connectionId:string,range:Range,now:Date,
+  {productMetricId}:{productMetricId?:string}={}):Promise<DailyCostEvidenceReport|null> {
+  const source = overviewSpendSource(providerId,now);
+  if (!source || !connectionId || (productMetricId!==undefined && providerId!=='cloudflare') ||
+    !historyDate(range.start) || !historyDate(range.end) ||
+    Date.parse(range.end)-Date.parse(range.start)>maxDays*dayMs) return null;
+  const start = range.start;
+  const end = range.end < source.readyEnd ? range.end : source.readyEnd;
+  if (start>=end) return null;
+  const observedThrough = now.toISOString();
+  const selected = {start,end,connectionId,observedThrough};
+
+  // Billed sources supply their saved BilledCost axis. Other sources supply exact provider-reported spend.
+  // Forecasts and estimates use different evidence and do not contribute to either axis.
+  switch (providerId) {
+    case 'aimlapi':
+      return loadAimlapiPostedCostEvidence(db,start,end,observedThrough,{connectionId});
+    case 'cloudflare':
+      return readCloudflareEvidence(db,selected,productMetricId);
+    case 'github':
+      return loadGitHubOverviewCostEvidence(db,selected);
+    case 'moonshot':
+      return loadMoonshotCostEvidence(db,selected);
+    case 'openrouter':
+      return readOpenRouterEvidence(db,{start,end},connectionId,observedThrough);
+    case 'vercel':
+      return loadVercelCostEvidence(db,{start,end},observedThrough,connectionId);
+    case 'anthropic':
+    case 'oci':
+    case 'openai': {
+      const evidence = await loadDailyCostEvidence(db,{provider:providerId,...selected,canonicalObservedAt:true,limitReportedAmount:true,limitInput:true});
+      const maturityLag = providerId==='openai' ? utcDailyReportedCostSources.openai.maturityDays*dayMs : 0;
+      const rows = evidence.rows.filter(row => /^-?\d+(?:\.\d+)?$/.test(row.amount) &&
+        Date.parse(row.observedAt)>=Date.parse(row.chargeEnd)+maturityLag);
+      return {...evidence,rows};
+    }
+    default:
+      return null;
+  }
+}

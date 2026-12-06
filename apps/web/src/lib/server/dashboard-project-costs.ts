@@ -52,7 +52,7 @@ async function dailyShares(db: D1Database, provider: DailyProvider, projectId: s
 }
 
 export async function loadDashboardProjectCosts(db: D1Database, state: DashboardFilterState, params: URLSearchParams,
-  timeZone: string, now = new Date()): Promise<DashboardProjectCostReport | null> {
+  timeZone: string, now = new Date(), options:{preserveDateFilters?:boolean} = {}): Promise<DashboardProjectCostReport | null> {
   const {filters,providerId} = state;
   const {project,connection,currency,section} = filters;
   if (!project || state.invalid) return null;
@@ -86,7 +86,7 @@ export async function loadDashboardProjectCosts(db: D1Database, state: Dashboard
   report.snapshots = snapshots.slice(0,limit - 1);
 
   const href = (target: number) => {
-    const query = dashboardFilterQuery({...filters,from,to});
+    const query = dashboardFilterQuery(options.preserveDateFilters ? filters : {...filters,from,to});
     if (target > 1) query.set('projectPage',String(target));
     return '?' + query + '#dashboard-project-costs';
   };

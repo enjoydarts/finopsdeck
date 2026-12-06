@@ -16,6 +16,7 @@ import { loadDashboardProjectCosts } from '$lib/server/dashboard-project-costs';
 import { loadMeasurements } from '$lib/server/measurements';
 import type { DashboardWidgetId } from '$lib/dashboard-layout';
 import { findProvider } from '$lib/providers';
+import { loadOverviewScopedSpend } from '$lib/server/overview-scoped-spend';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 
 const target = {kind:'overview'} as const;
@@ -32,7 +33,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const vercelForecastScope = readForecastScope(url.searchParams,'vercelForecastConnection');
   const aimlapiForecastScope = readForecastScope(url.searchParams,'aimlapiForecastConnection');
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
-  const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts] = await Promise.all([
+  const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts, scopedSpend] = await Promise.all([
     dashboard(DB,{
       metrics:shows('financialSummary','overviewFacts','trendAndSources','observations'),
       history:shows('trendAndSources'),
@@ -56,7 +57,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     filters.active && !filters.invalid && !filters.filters.project
       ? loadMeasurements(DB,locals.settings.timeZone,url.searchParams,'overview',filters) : null,
     filters.filters.project && !filters.invalid
-      ? loadDashboardProjectCosts(DB,filters,url.searchParams,locals.settings.timeZone,now) : null
+      ? loadDashboardProjectCosts(DB,filters,url.searchParams,locals.settings.timeZone,now,{preserveDateFilters:true}) : null,
+    visible.has('financialSummary') && filters.active ? loadOverviewScopedSpend(DB,filters,now) : null
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
   for (const window of shows('connectionHealth') ? windows : []) {
@@ -85,7 +87,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts,
+    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend,
     layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
     layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };

@@ -140,7 +140,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
 
 export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
-  canonicalObservedAt?: true; limitReportedAmount?: true;
+  canonicalObservedAt?: true; limitReportedAmount?: true; limitInput?: true;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
   includeReportedForecastIdentity?: true;
 }): Promise<DailyCostEvidenceReport> {
@@ -148,6 +148,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const oci = provider === 'oci';
   const openai = provider === 'openai';
   const openrouter = provider === 'openrouter';
+  const limitInput=options.limitInput || includeReportedForecastIdentity;
   const empty = (state: UnavailableState, connection: Connection | null = null) =>
     ({state,connection,rows:[],currencies:[]});
   const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : openrouter ? openRouterActivitySourceRef : anthropicAnalyticsCostRef;
@@ -168,10 +169,10 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
-      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:includeReportedForecastIdentity,
+      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:limitInput,
       exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
-      ${openai || includeReportedForecastIdentity && (oci || provider==='anthropic') ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
+      ${openai || limitInput && (oci || provider==='anthropic') ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
       r.source_record_key AS sourceRecordKey,r.source_revision AS sourceRevision,
       ${includeReportedForecastIdentity ? 'a.generation' : 'NULL'} AS forecastGeneration,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,${amount} AS amount,r.observed_at AS observedAt,
