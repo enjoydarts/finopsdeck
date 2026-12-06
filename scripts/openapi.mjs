@@ -79,8 +79,33 @@ const neonPaidTransferQuote = object({
   start:date,end:date,periodStart:utc,periodEnd:nullable(utc),plan:choices('launch','scale'),observedAt:utc,
   rateCheckedOn:date,rateSourceUrl:{type:'string',format:'uri'},publicAllowanceBytes:byteCount,
   publicRate:decimal,privateRate:nullable(decimal),total:nullable(neonCycleUsd),...neonNetworkTransferReadings,
-  projects:{...array(object({id:text,...neonNetworkTransferReadings,remainingPublicAllowanceBytes:nullable(byteCount)})),maxItems:50},
+  projects:{...array(object({id:text,...neonNetworkTransferReadings,remainingPublicAllowanceBytes:nullable(byteCount),
+    publicDailyBytes:{...array(nullable(byteCount)),maxItems:31,description:'Public transfer bytes indexed by the top-level daily dates. Null denotes missing usage. Earlier stored quotes can omit this field.'}
+  },['id','publicTransfer','privateTransfer','remainingPublicAllowanceBytes'])),maxItems:50},
   daily:{...array(object({date,...neonNetworkTransferReadings})),maxItems:31}
+});
+const neonTransferForecastMethod = literal('neon_public_transfer_trailing_seven_day_mean_v1');
+const neonTransferForecastScope = {method:neonTransferForecastMethod,periodStart:utc,periodEnd:utc,observedAt:utc,sampleDays:literal(7),rate:neonCycleUsd};
+const neonTransferForecastProject = {anyOf:[object({id:text,state:literal('unavailable')}),object({
+  id:text,state:literal('ready'),observedBytes:byteCount,remainingAllowanceBytes:byteCount,utilizationPercent:decimal,dailyMeanBytes:decimal,
+  predictedExceedDate:nullable(date),observedExceedDate:nullable(date),dateRange:object({earliest:nullable(date),latest:nullable(date)}),
+  projectedOverage:neonCycleUsd,overageRange:object({low:neonCycleUsd,high:neonCycleUsd})
+})]};
+const neonTransferForecastReport = object({
+  forecast:{anyOf:[nil,object({state:literal('unavailable'),reason:choices('unconfirmed_boundary','stale_evidence','incomplete_history','insufficient_days')}),object({
+    state:literal('ready'),...neonTransferForecastScope,boundaryEvidenceAt:utc,observedStart:date,observedEnd:date,
+    observedDays:integers(7,31),remainingDays:integers(1,31),allowanceBytes:byteCount,rateCheckedOn:date,
+    rateSourceUrl:{type:'string',format:'uri'},projectedOverage:nullable(neonCycleUsd),
+    projects:{...array(neonTransferForecastProject),maxItems:50}
+  })]},
+  backtest:nullable(object({
+    ...neonTransferForecastScope,checkpointDate:date,
+    projects:{...array(object({
+      id:text,predictedExceedDate:nullable(date),actualExceedDate:nullable(date),absoluteDayError:nullable(integers(0,31)),
+      predictedOverage:neonCycleUsd,actualOverage:neonCycleUsd,absoluteCostError:neonCycleUsd,
+      outcome:choices('both_exceeded','both_within','missed','false_alarm')
+    })),maxItems:50}
+  }))
 });
 const neonCycleScope = {periodStart:utc,periodEnd:utc,issuedAt:utc};
 const neonCycleProjection = object({
@@ -872,6 +897,7 @@ const schema = {
   NeonComputeQuote: neonComputeQuote,
   NeonPaidStorageQuote: neonPaidStorageQuote,
   NeonPaidTransferQuote: neonPaidTransferQuote,
+  NeonTransferForecastReport: neonTransferForecastReport,
   NeonComputeCycleReport: neonCycleReport,
   NeonFreeCompute: neonFreeCompute,
   NeonFreeStorage: neonFreeStorage,
@@ -1000,6 +1026,11 @@ const document = {
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
       jsonResponse('Saved network transfer estimate and read time.',
         object({data:nullable(ref('NeonPaidTransferQuote')),meta:object({asOf:utc})})),[400]),
+    '/api/v1/neon-transfer-forecast': operation('getNeonTransferForecast','Get a Neon public transfer allowance forecast',
+      'Uses stored public bytes and a verified open billing cycle for a per-project exceedance and overage projection. A complete saved closed cycle can instead support a retrospective comparison from its first seven days. Reads local evidence without contacting Neon.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+      jsonResponse('Current public transfer forecast or retrospective result and read time.',
+        object({data:ref('NeonTransferForecastReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
       'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
       [

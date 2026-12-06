@@ -94,6 +94,8 @@ export const messageParamNames = {
   "neonStorage.usedOf": ["limit"],
   "neonStorageEstimate.coverageCount": ["expected","reported"],
   "neonTransferEstimate.publicMethod": ["allowance"],
+  "neonTransferForecast.method": ["days"],
+  "neonTransferForecast.replayMethod": ["days"],
   "ociCostReport.badRow": ["file","row"],
   "ociCostReport.limits": ["files","rows","size"],
   "ociCostReport.more": ["count"],

@@ -13,7 +13,7 @@ type Reading = NonNullable<Parameters<typeof neonFreeStorageWrites>[3]['neonFree
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
-  for (const migration of ['0001_initial','0013_collection_inventory','0142_neon_free_compute','0143_neon_free_storage']) {
+  for (const migration of ['0001_initial','0013_collection_inventory','0142_neon_free_compute','0143_neon_free_storage','0147_neon_free_plan_attestation']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`PRAGMA foreign_keys=ON;

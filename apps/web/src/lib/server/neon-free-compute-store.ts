@@ -40,11 +40,13 @@ export function neonFreeComputeWrites(db:D1Database,job:Job,scanStartedAt:string
   const scope = [job.connectionId,job.generation,job.leaseToken,scanStartedAt] as const;
   if (page.neonFreeComputePlan!==undefined) {
     writes.push(db.prepare(`
-      INSERT INTO neon_free_compute_plans (connection_id,generation,scan_started_at,plan)
-      SELECT c.id,c.generation,?4,?5 FROM connections c WHERE ${leaseScope} AND c.collection_cursor IS NULL
+      INSERT INTO neon_free_compute_plans AS old (connection_id,generation,scan_started_at,plan,last_confirmed_free_at)
+      SELECT c.id,c.generation,?4,?5,CASE WHEN ?5='free' THEN ?4 END FROM connections c WHERE ${leaseScope} AND c.collection_cursor IS NULL
       ON CONFLICT(connection_id) DO UPDATE SET generation=excluded.generation,
-        scan_started_at=excluded.scan_started_at,plan=excluded.plan
-      WHERE excluded.generation<>neon_free_compute_plans.generation OR excluded.scan_started_at>neon_free_compute_plans.scan_started_at
+        scan_started_at=excluded.scan_started_at,plan=excluded.plan,
+        last_confirmed_free_at=CASE WHEN excluded.generation<>old.generation OR excluded.plan='free'
+          THEN excluded.last_confirmed_free_at ELSE old.last_confirmed_free_at END
+      WHERE excluded.generation<>old.generation OR excluded.scan_started_at>old.scan_started_at
     `).bind(...scope,page.neonFreeComputePlan));
   }
 

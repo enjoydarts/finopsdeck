@@ -28,7 +28,12 @@ export interface NeonTransferQuote extends Readings {
   publicRate:string;
   privateRate:string|null;
   total:Usd|null;
-  projects:({id:string;remainingPublicAllowanceBytes:string|null}&Readings)[];
+  projects:({
+    id:string;
+    remainingPublicAllowanceBytes:string|null;
+    /** Public byte counts indexed by daily date. Older stored quotes omit this series. */
+    publicDailyBytes?:(string|null)[];
+  }&Readings)[];
   daily:({date:string}&Readings)[];
 }
 
@@ -108,7 +113,8 @@ export function neonTransferQuote(evidence:Evidence,window:{start:string;end:str
     accumulate(organization.public,project.public);
     accumulate(organization.private,project.private);
     const balanceKnown = !openingRequired && (!hasGap || remainingAtMost === 0n);
-    return {id,...summarize(project),remainingPublicAllowanceBytes:balanceKnown ? remainingAtMost.toString() : null};
+    return {id,...summarize(project),remainingPublicAllowanceBytes:balanceKnown ? remainingAtMost.toString() : null,
+      publicDailyBytes:daily.map(sample=>sample.transfer.publicBytes)};
   });
   if (!organization.public.reported && !organization.private.reported) return null;
   const {publicTransfer,privateTransfer} = summarize(organization);

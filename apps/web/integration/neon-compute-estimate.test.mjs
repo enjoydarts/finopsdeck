@@ -106,7 +106,8 @@ function fixtureUpstream(context, settings) {
         project_id: id,
         periods: [{ ...periods[index], period_start: cycleStart, ...(closed && { period_end: cycleEnd }),
           consumption: Array.from({ length: closed ? 10 : 8 }, (_,i) => {
-            const normal = (index ? [450_000_000_000] : [400_000_000_000,150_000_000_000])[i] ?? 0;
+            const normal = (index ? [450_000_000_000] : [400_000_000_000,150_000_000_000])[i] ??
+              (closed && index === 1 && i === 8 ? 75_000_000_000 : 0);
             const publicBytes = state.mode === 'cycle-transfer-gap' && !index && i === 2 ? null :
               state.mode === 'cycle-transfer-gap' && !index && i === 3 ? 20_000_000_000 : normal;
             return day(edge(i),edge(i+1),index ? 0 : i < 8 ? 3600 : 10800,publicBytes);
@@ -275,6 +276,21 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         assert.deepEqual((await userResponse.json()).data, envelope.data);
         return envelope.data;
       };
+      const predictionPath = '/api/v1/neon-transfer-forecast?connectionId=' + connectionId;
+      const predictionRead = async now => {
+        const response = await request(predictionPath, { headers: bearer });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        const envelope = await response.json();
+        assert.equal(envelope.meta.asOf, now);
+        const tool = await callMcp('get_neon_transfer_forecast');
+        assert.equal(tool.asOf, now);
+        assert.deepEqual(tool.data, envelope.data);
+        const viewed = await request(predictionPath, { headers: { cookie: viewer } });
+        assert.equal(viewed.status, 200);
+        assert.deepEqual((await viewed.json()).data, envelope.data);
+        return envelope.data;
+      };
       const cyclePath = '/api/v1/neon-compute-cycle?connectionId=' + connectionId;
       const cycleRead = async at => {
         const response = await request(cyclePath, { headers: bearer });
@@ -318,6 +334,9 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal((await request(transferPath)).status, 401);
       assert.equal((await request(transferPath + '&other=1', { headers: bearer })).status, 400);
       assert.equal(await transferRead(), null);
+      assert.equal((await request(predictionPath)).status, 401);
+      assert.equal((await request(predictionPath + '&other=1', { headers: bearer })).status, 400);
+      assert.deepEqual(await predictionRead(now), {forecast:null,backtest:null});
       const adminButton = checkButton.exec(await readPage(admin));
       assert.ok(adminButton, 'admins can see the check button');
       assert.doesNotMatch(adminButton[1], disabled);
@@ -542,6 +561,14 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(gapped.daily[2].publicTransfer.estimatedCost, null);
       assert.deepEqual(gapped.daily[3].publicTransfer.estimatedCost, usd('1.8'));
       assert.equal(gapped.projects[0].remainingPublicAllowanceBytes, '0');
+      const forecastQuoteAt = '2026-12-06T09:03:00.000Z';
+      await setState(forecastQuoteAt, 'cycle-open');
+      assert.equal((await (await cycleReview('2026-12-05')).json()).type, 'success');
+      openReads = await reads();
+      const noBoundary = await predictionRead(forecastQuoteAt);
+      assert.deepEqual(noBoundary, {forecast:{state:'unavailable',reason:'unconfirmed_boundary'},backtest:null});
+      const quoteForForecast = await transferRead();
+      assert.deepEqual(quoteForForecast.projects[0].publicDailyBytes.slice(0,3), ['400000000000','150000000000','0']);
       const inventoryAt = '2026-12-06T09:04:00.000Z';
       const detailAt = '2026-12-06T09:05:00.000Z';
       await DB.batch([
@@ -554,7 +581,13 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
               observed_at,period_start,period_end,reset_at)
             VALUES (?,?,'neon.billing_period_compute_unit_seconds','period_total',?,'compute_unit_seconds','api',
               'actual','resource','complete',?,?,?,?)`)
-            .bind(connectionId, 'project/' + id, id === 'alpha-fixture' ? '28800' : '0', detailAt, cycleStart, cycleEnd, cycleEnd)
+            .bind(connectionId, 'project/' + id, id === 'alpha-fixture' ? '28800' : '0', detailAt, cycleStart, cycleEnd, cycleEnd),
+          DB.prepare(`INSERT INTO metric_current
+            (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+              observed_at,period_start,period_end,reset_at)
+            VALUES (?,?,'neon.billing_period_data_transfer_bytes','period_total',?,'bytes','api',
+              'actual','resource','complete',?,?,?,?)`)
+            .bind(connectionId, 'project/' + id, id === 'alpha-fixture' ? '0' : '1000000000000', detailAt, cycleStart, cycleEnd, cycleEnd)
         ])
       ]);
       const issuedAt = '2026-12-06T09:06:00.000Z';
@@ -565,6 +598,19 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(before.forecast.observedDays, 8);
       assert.deepEqual(before.forecast.forecast, usd('1.06'));
       assert.equal(before.backtest, null);
+      const prediction = await predictionRead(issuedAt);
+      assert.equal(prediction.backtest, null);
+      assert.equal(prediction.forecast.state, 'ready');
+      assert.deepEqual([prediction.forecast.periodEnd,prediction.forecast.observedDays,prediction.forecast.remainingDays], [cycleEnd,8,2]);
+      const [alpha,beta] = prediction.forecast.projects;
+      assert.equal(alpha.observedBytes, '550000000000', 'daily public evidence wins over the snapshot counter');
+      assert.equal(beta.observedBytes, '450000000000', 'approximate combined transfer only supplies term metadata');
+      assert.equal(alpha.observedExceedDate, '2026-11-29');
+      assert.equal(beta.predictedExceedDate, null);
+      assert.match(prediction.forecast.projectedOverage.amount, /^8\.357142857/);
+      const forecastPage = await readPage();
+      assert.match(forecastPage, /data-neon-transfer-forecast/);
+      assert.match(forecastPage, /data-neon-transfer-forecast-project="alpha-fixture"/);
       assert.match(await readPage(), /data-neon-compute-cycle-total="1\.06"/);
       assert.equal((await capture(viewer)).status, 403);
       assert.deepEqual(await issues(), []);
@@ -575,6 +621,21 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(frozen.length, 1);
       assert.equal(frozen[0].issued_at, issuedAt);
       assert.equal(frozen[0].outcome, null);
+      const freeAt = '2026-12-06T09:07:00.000Z';
+      await DB.prepare(`INSERT INTO neon_free_compute_plans (connection_id,generation,scan_started_at,plan,last_confirmed_free_at)
+        SELECT id,generation,?1,'free',?1 FROM connections WHERE id=?2`).bind(freeAt,connectionId).run();
+      await setState(freeAt, 'cycle-open');
+      assert.deepEqual(await predictionRead(freeAt), {forecast:{state:'unavailable',reason:'unconfirmed_boundary'},backtest:null});
+      const scanLater = '2026-12-06T09:08:00.000Z';
+      await DB.prepare("UPDATE neon_free_compute_plans SET plan='unconfirmed',scan_started_at=? WHERE connection_id=?")
+        .bind(scanLater,connectionId).run();
+      await setState(scanLater, 'cycle-open');
+      assert.deepEqual(await predictionRead(scanLater), {forecast:{state:'unavailable',reason:'unconfirmed_boundary'},backtest:null});
+      const confirmedLater = '2026-12-06T09:09:00.000Z';
+      await DB.prepare("UPDATE neon_free_compute_plans SET plan='other',scan_started_at=? WHERE connection_id=?")
+        .bind(confirmedLater,connectionId).run();
+      await setState(confirmedLater, 'cycle-open');
+      assert.deepEqual(await predictionRead(confirmedLater), {forecast:{state:'unavailable',reason:'unconfirmed_boundary'},backtest:null});
       const laterAt = '2026-12-06T09:15:00.000Z';
       await setState(laterAt, 'cycle-open');
       const later = await cycleRead(laterAt);
@@ -597,6 +658,13 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         periodStart: cycleStart, periodEnd: cycleEnd, issuedAt, observedAt: closedAt,
         predicted: usd('1.06'), actual: usd('1.484'), absoluteError: usd('0.424')
       });
+      const replay = await predictionRead(closedAt);
+      assert.equal(replay.forecast, null);
+      assert.equal(replay.backtest.checkpointDate, '2026-12-05');
+      assert.equal(replay.backtest.observedAt, closedAt);
+      assert.deepEqual(replay.backtest.projects.map(row=>[row.id,row.actualExceedDate,row.actualOverage.amount,row.absoluteDayError]),
+        [['alpha-fixture','2026-11-29','4.5',0],['beta-fixture','2026-12-06','2.25',1]]);
+      assert.match(await readPage(), /data-neon-transfer-backtest/);
       const [scored] = await issues();
       assert.equal(scored.forecast, frozen[0].forecast);
       assert.deepEqual(JSON.parse(scored.outcome), after.backtest.score);
@@ -633,6 +701,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       await DB.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(connectionId).run();
       assert.deepEqual(await cycleRead(scaleAt), {forecast:null, backtest:null});
       assert.equal(await transferRead(), null);
+      assert.deepEqual(await predictionRead(scaleAt), {forecast:null,backtest:null});
       assert.deepEqual(await reads(), afterScale);
     } finally {
       await server.close();

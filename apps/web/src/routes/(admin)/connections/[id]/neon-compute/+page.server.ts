@@ -5,6 +5,7 @@ import { readForm } from '$lib/server/forms';
 import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { recordNeonComputeCycleIssue, recordNeonComputeCycleOutcome } from '$lib/server/neon-compute-cycle-issues';
 import { loadNeonComputeEstimate, loadNeonStorageEstimate, loadNeonTransferEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
+import { loadNeonTransferForecast } from '$lib/server/neon-transfer-forecast';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { neonHistoryFloor } from '../../../../../../../../packages/providers/src/neon-account.ts';
 import { neonComputeWindow } from '../../../../../../../../packages/providers/src/neon-compute-evidence.ts';
@@ -35,7 +36,10 @@ export const load: PageServerLoad = async ({locals,params}) => {
   if (!estimate) error(404,t(locals.locale,'error.connectionNotFound'));
   const {connection,active,quote} = estimate;
   const now = Date.now();
-  const cycle = await loadNeonComputeCycle(locals.env.DB,params.id,new Date(now),estimate);
+  const [cycle,transferPrediction] = await Promise.all([
+    loadNeonComputeCycle(locals.env.DB,params.id,new Date(now),estimate),
+    loadNeonTransferForecast(locals.env.DB,params.id,new Date(now),transfer)
+  ]);
   const canCheck = active && hasWorkspacePermission(locals.member?.role,'admin');
   const latest = dateString(now - dayMilliseconds);
   const earliest = neonHistoryFloor(now);
@@ -44,7 +48,7 @@ export const load: PageServerLoad = async ({locals,params}) => {
   const newest = [quote,storageQuote,transferQuote].filter(q=>q !== null).sort((a,b)=>b.observedAt.localeCompare(a.observedAt))[0];
   const window = newest && neonComputeWindow(newest.start,newest.end,new Date(now));
   return {
-    connection,quote,storageQuote,transferQuote,earliest,latest,
+    connection,quote,storageQuote,transferQuote,transferPrediction,earliest,latest,
     from:window?.start ?? latest.slice(0,8) + '01',
     to:window ? dateString(Date.parse(window.end) - dayMilliseconds) : latest,
     canCheck,

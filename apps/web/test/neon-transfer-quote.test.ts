@@ -43,6 +43,9 @@ test('a public gap preserves earlier daily charges and complete projects while p
     ['ready',2,usd('0')],['incomplete',1,null],['incomplete',2,null]
   ]);
   assert.deepEqual(quote.publicTransfer,{observedBytes:'499000000001',reported:5,expected:6,state:'incomplete',billableBytes:null,estimatedCost:null});
+  assert.deepEqual(quote.projects.map(p=>[p.id,p.publicDailyBytes]),[
+    ['a',['499000000000',null,'1']],['b',['0','0','0']]
+  ]);
   assert.deepEqual(quote.projects.map(p=>[p.publicTransfer.state,p.remainingPublicAllowanceBytes]),[['incomplete',null],['ready','500000000000']]);
   assert.deepEqual(quote.privateTransfer,{observedBytes:'9007199254740993',reported:6,expected:6,state:'ready',
     billableBytes:'9007199254740993',estimatedCost:usd('90071.99254740993')});
@@ -122,4 +125,16 @@ test('only active Neon credentials expose transfer quotes saved for their own ge
   assert.equal((await load())?.quote,null);
   sqlite.exec("UPDATE connections SET status='connected' WHERE id='n'; DELETE FROM credentials WHERE connection_id='n'");
   assert.deepEqual(await load(),{connection:{id:'n',label:'Neon'},active:false,quote:null});
+});
+
+test('fifty projects over thirty-one days retain exact normalized provider integers within the stored quote limit',()=>{
+  // A 128-character JSON number token with exponent 100 can expand to 224 digits.
+  const maximum = '9'.repeat(124) + '0'.repeat(100);
+  const daily = Array.from({length:31},(_,i)=>day('2026-10-' + String(i+1).padStart(2,'0'),maximum,maximum));
+  const projects = Array.from({length:50},(_,i)=>({id:'p'.repeat(58) + String(i).padStart(2,'0'),daily}));
+  const quote = neonTransferQuote({...term,periodStart:'2026-10-01T00:00:00.000Z',projects},
+    {start:'2026-10-01',end:'2026-11-01'},observedAt)!;
+  assert.ok(quote.total);
+  assert.ok(JSON.stringify(quote).length <= 524_288);
+  for (const project of quote.projects) assert.deepEqual(project.publicDailyBytes,Array(31).fill(maximum));
 });

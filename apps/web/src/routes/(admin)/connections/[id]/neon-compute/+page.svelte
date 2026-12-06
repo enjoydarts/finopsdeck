@@ -6,6 +6,7 @@
   import type { PageProps } from './$types';
   import NeonStorageEstimate from './NeonStorageEstimate.svelte';
   import NeonTransferEstimate from './NeonTransferEstimate.svelte';
+  import NeonTransferForecast from './NeonTransferForecast.svelte';
 
   let { data, form }: PageProps = $props();
   const locale = $derived(data.locale);
@@ -87,8 +88,14 @@
     <a class="back-link" href={'/connections/' + encodeURIComponent(data.connection.id)}>{data.connection.label}</a>
     <h1>{t(locale, 'neonCompute.title')}</h1>
     <p class="page-description">{t(locale, 'neonCompute.scope')}</p>
-    {#if storageQuote || transferQuote}
+    {#if storageQuote || transferQuote || data.transferPrediction.forecast || data.transferPrediction.backtest}
       <div class="estimate-links">
+        {#if data.transferPrediction.forecast}
+          <a href="#neon-transfer-forecast-title">{t(locale, 'neonTransferForecast.title')}</a>
+        {/if}
+        {#if data.transferPrediction.backtest}
+          <a href="#neon-transfer-backtest-title">{t(locale, 'neonTransferForecast.replay')}</a>
+        {/if}
         {#if storageQuote}
           <a href="#neon-storage-saved">{t(locale, 'neonStorageEstimate.saved')}</a>
         {/if}
@@ -246,6 +253,8 @@
     {/if}
   </section>
 {/if}
+
+<NeonTransferForecast prediction={data.transferPrediction} {locale} {calendarDate} {timestamp} />
 
 {#snippet columns(label: string)}
   <thead>

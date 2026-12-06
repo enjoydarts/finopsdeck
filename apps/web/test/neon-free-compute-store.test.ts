@@ -14,11 +14,14 @@ const reading = (usedCuSeconds:string) => ({
 });
 type Reading = NonNullable<NonNullable<Parameters<typeof neonFreeComputeWrites>[3]['neonFreeComputeProjects']>[number]['reading']>;
 
-function fixture() {
+const planHistoryMigration = new URL('../../../packages/db/migrations/0147_neon_free_plan_attestation.sql',import.meta.url);
+
+function fixture(migratePlanHistory=true) {
   const sql = new DatabaseSync(':memory:');
   for (const file of ['0001_initial','0013_collection_inventory','0142_neon_free_compute']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+file+'.sql',import.meta.url),'utf8'));
   }
+  if (migratePlanHistory) sql.exec(readFileSync(planHistoryMigration,'utf8'));
   sql.exec(`PRAGMA foreign_keys=ON;
     INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token,lease_until)
       VALUES ('one','neon','Neon','connected','2026-12-01',0,'active',4102444800000);
@@ -173,4 +176,15 @@ test('plan retries cannot roll back the scan, and a completed empty roster diffe
   f.sql.exec("UPDATE connections SET status='paused'");
   assert.equal((await f.read(day(3))).inventoryComplete,false);
   assert.equal(await readNeonFreePlanForScan(f.db,'one',day(3)),'unconfirmed');
+});
+
+test('existing Free plan evidence seeds the last confirmed scan during migration',()=>{
+  for (const plan of ['free','other','unconfirmed']) {
+    using f = fixture(false);
+    f.sql.prepare("INSERT INTO neon_free_compute_plans (connection_id,generation,scan_started_at,plan) VALUES ('one',0,?,?)")
+      .run(day(2),plan);
+    f.sql.exec(readFileSync(planHistoryMigration,'utf8'));
+    assert.equal(f.sql.prepare('SELECT last_confirmed_free_at FROM neon_free_compute_plans').get()?.last_confirmed_free_at,
+      plan==='free' ? day(2) : null);
+  }
 });

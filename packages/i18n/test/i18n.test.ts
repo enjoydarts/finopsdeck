@@ -96,6 +96,30 @@ test('localizes the paid Neon transfer allowance and opening requirement in ever
   }
 });
 
+test('localizes the Neon transfer forecast method, replay and MCP description in every locale', () => {
+  const method = 'neonTransferForecast.method';
+  const replay = 'neonTransferForecast.replayMethod';
+  const description = 'neonTransferForecast.savedDescription';
+  assert.ok(isMessageKey(method));
+  assert.ok(isMessageKey(replay));
+  assert.ok(isPlainMessageKey(description));
+
+  for (const locale of locales) {
+    const messages = [
+      [t(locale, method, { days: '7' }), t('en', method, { days: '7' })],
+      [t(locale, replay, { days: '7' }), t('en', replay, { days: '7' })],
+      [t(locale, description), t('en', description)],
+    ] as const;
+    for (const [message, english] of messages) {
+      assert.ok(message.trim().length, locale);
+      assert.doesNotMatch(message, /[{}]/, locale);
+      if (locale !== 'en') assert.notEqual(message, english, locale);
+    }
+    assert.match(messages[0][0], /7/, locale);
+    assert.match(messages[1][0], /7/, locale);
+  }
+});
+
 test('falls back to English when a selected catalog is missing a key', () => {
   const catalog = japanese as Partial<typeof japanese>;
   const key = 'error.invalidSetupToken';

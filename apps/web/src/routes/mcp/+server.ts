@@ -18,6 +18,7 @@ import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { neonFreeComputeScope,readNeonFreeCompute } from '$lib/server/neon-free-compute';
 import { readNeonFreeStorage } from '$lib/server/neon-free-storage';
 import { loadNeonComputeEstimate, loadNeonStorageEstimate, loadNeonTransferEstimate, neonComputeQuoteScope } from '$lib/server/neon-compute-estimate';
+import { loadNeonTransferForecast } from '$lib/server/neon-transfer-forecast';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
@@ -172,6 +173,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   },async ({connectionId}) => {
     const estimate = await loadNeonTransferEstimate(db,connectionId.toLowerCase());
     return toolResult(estimate?.quote ?? null);
+  });
+  server.registerTool('get_neon_transfer_forecast',{
+    description:t(locals.locale,'neonTransferForecast.savedDescription'),
+    inputSchema:neonComputeQuoteScope,annotations
+  },async ({connectionId}) => {
+    const now = new Date();
+    return toolResult(await loadNeonTransferForecast(db,connectionId.toLowerCase(),now),now.toISOString());
   });
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {
     const now = new Date();

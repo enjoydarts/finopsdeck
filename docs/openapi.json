@@ -1092,6 +1092,65 @@
         }
       }
     },
+    "/api/v1/neon-transfer-forecast": {
+      "get": {
+        "operationId": "getNeonTransferForecast",
+        "summary": "Get a Neon public transfer allowance forecast",
+        "description": "Uses stored public bytes and a verified open billing cycle for a per-project exceedance and overage projection. A complete saved closed cycle can instead support a retrospective comparison from its first seven days. Reads local evidence without contacting Neon.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current public transfer forecast or retrospective result and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NeonTransferForecastReport"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/openrouter-unit-costs": {
       "get": {
         "operationId": "getOpenRouterUnitCosts",
@@ -5886,6 +5945,22 @@
                       "type": "null"
                     }
                   ]
+                },
+                "publicDailyBytes": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:0|[1-9]\\d*)$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "maxItems": 31,
+                  "description": "Public transfer bytes indexed by the top-level daily dates. Null denotes missing usage. Earlier stored quotes can omit this field."
                 }
               },
               "additionalProperties": false
@@ -6070,6 +6145,536 @@
               "additionalProperties": false
             },
             "maxItems": 31
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonTransferForecastReport": {
+        "type": "object",
+        "required": [
+          "forecast",
+          "backtest"
+        ],
+        "properties": {
+          "forecast": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "reason"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "unavailable"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "unconfirmed_boundary",
+                      "stale_evidence",
+                      "incomplete_history",
+                      "insufficient_days"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "state",
+                  "method",
+                  "periodStart",
+                  "periodEnd",
+                  "observedAt",
+                  "sampleDays",
+                  "rate",
+                  "boundaryEvidenceAt",
+                  "observedStart",
+                  "observedEnd",
+                  "observedDays",
+                  "remainingDays",
+                  "allowanceBytes",
+                  "rateCheckedOn",
+                  "rateSourceUrl",
+                  "projectedOverage",
+                  "projects"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "ready"
+                  },
+                  "method": {
+                    "const": "neon_public_transfer_trailing_seven_day_mean_v1"
+                  },
+                  "periodStart": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "sampleDays": {
+                    "const": 7
+                  },
+                  "rate": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "boundaryEvidenceAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "observedStart": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "observedEnd": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "observedDays": {
+                    "type": "integer",
+                    "minimum": 7,
+                    "maximum": 31
+                  },
+                  "remainingDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  "allowanceBytes": {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d*)$"
+                  },
+                  "rateCheckedOn": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "rateSourceUrl": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "projectedOverage": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "properties": {
+                          "amount": {
+                            "type": "string",
+                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                            "description": "Exact decimal string without exponent notation."
+                          },
+                          "currency": {
+                            "const": "USD"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "projects": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "state"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "const": "unavailable"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "state",
+                            "observedBytes",
+                            "remainingAllowanceBytes",
+                            "utilizationPercent",
+                            "dailyMeanBytes",
+                            "predictedExceedDate",
+                            "observedExceedDate",
+                            "dateRange",
+                            "projectedOverage",
+                            "overageRange"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "const": "ready"
+                            },
+                            "observedBytes": {
+                              "type": "string",
+                              "pattern": "^(?:0|[1-9]\\d*)$"
+                            },
+                            "remainingAllowanceBytes": {
+                              "type": "string",
+                              "pattern": "^(?:0|[1-9]\\d*)$"
+                            },
+                            "utilizationPercent": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "dailyMeanBytes": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "predictedExceedDate": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "observedExceedDate": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "dateRange": {
+                              "type": "object",
+                              "required": [
+                                "earliest",
+                                "latest"
+                              ],
+                              "properties": {
+                                "earliest": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "latest": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "projectedOverage": {
+                              "type": "object",
+                              "required": [
+                                "amount",
+                                "currency"
+                              ],
+                              "properties": {
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "currency": {
+                                  "const": "USD"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "overageRange": {
+                              "type": "object",
+                              "required": [
+                                "low",
+                                "high"
+                              ],
+                              "properties": {
+                                "low": {
+                                  "type": "object",
+                                  "required": [
+                                    "amount",
+                                    "currency"
+                                  ],
+                                  "properties": {
+                                    "amount": {
+                                      "type": "string",
+                                      "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                      "description": "Exact decimal string without exponent notation."
+                                    },
+                                    "currency": {
+                                      "const": "USD"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                "high": {
+                                  "type": "object",
+                                  "required": [
+                                    "amount",
+                                    "currency"
+                                  ],
+                                  "properties": {
+                                    "amount": {
+                                      "type": "string",
+                                      "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                      "description": "Exact decimal string without exponent notation."
+                                    },
+                                    "currency": {
+                                      "const": "USD"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "maxItems": 50
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "method",
+                  "periodStart",
+                  "periodEnd",
+                  "observedAt",
+                  "sampleDays",
+                  "rate",
+                  "checkpointDate",
+                  "projects"
+                ],
+                "properties": {
+                  "method": {
+                    "const": "neon_public_transfer_trailing_seven_day_mean_v1"
+                  },
+                  "periodStart": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "sampleDays": {
+                    "const": 7
+                  },
+                  "rate": {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "checkpointDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "predictedExceedDate",
+                        "actualExceedDate",
+                        "absoluteDayError",
+                        "predictedOverage",
+                        "actualOverage",
+                        "absoluteCostError",
+                        "outcome"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "predictedExceedDate": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "actualExceedDate": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "absoluteDayError": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 31
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "predictedOverage": {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "actualOverage": {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "absoluteCostError": {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "both_exceeded",
+                            "both_within",
+                            "missed",
+                            "false_alarm"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "maxItems": 50
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
