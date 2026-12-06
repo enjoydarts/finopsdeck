@@ -93,6 +93,7 @@ export const messageParamNames = {
   "neonFree.usedOf": ["limit"],
   "neonStorage.usedOf": ["limit"],
   "neonStorageEstimate.coverageCount": ["expected","reported"],
+  "neonTransferEstimate.publicMethod": ["allowance"],
   "ociCostReport.badRow": ["file","row"],
   "ociCostReport.limits": ["files","rows","size"],
   "ociCostReport.more": ["count"],

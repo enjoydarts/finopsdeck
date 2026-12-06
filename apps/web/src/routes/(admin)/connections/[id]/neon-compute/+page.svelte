@@ -5,11 +5,13 @@
   import { collectionError, lookup } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
   import NeonStorageEstimate from './NeonStorageEstimate.svelte';
+  import NeonTransferEstimate from './NeonTransferEstimate.svelte';
 
   let { data, form }: PageProps = $props();
   const locale = $derived(data.locale);
   const quote = $derived(data.quote);
   const storageQuote = $derived(data.storageQuote);
+  const transferQuote = $derived(data.transferQuote);
   const cycle = $derived(data.cycleForecast);
   const backtest = $derived(data.cycleBacktest);
   const observedTime = $derived(new Intl.DateTimeFormat(locale, {
@@ -85,8 +87,15 @@
     <a class="back-link" href={'/connections/' + encodeURIComponent(data.connection.id)}>{data.connection.label}</a>
     <h1>{t(locale, 'neonCompute.title')}</h1>
     <p class="page-description">{t(locale, 'neonCompute.scope')}</p>
-    {#if storageQuote}
-      <a href="#neon-storage-saved">{t(locale, 'neonStorageEstimate.saved')}</a>
+    {#if storageQuote || transferQuote}
+      <div class="estimate-links">
+        {#if storageQuote}
+          <a href="#neon-storage-saved">{t(locale, 'neonStorageEstimate.saved')}</a>
+        {/if}
+        {#if transferQuote}
+          <a href="#neon-transfer-saved">{t(locale, 'neonTransferEstimate.saved')}</a>
+        {/if}
+      </div>
     {/if}
   </div>
 </header>
@@ -367,7 +376,15 @@
   <p class="panel panel-empty">{t(locale, 'neonStorageEstimate.empty')}</p>
 {/if}
 
+{#if transferQuote}
+  <NeonTransferEstimate quote={transferQuote} {locale} lastDay={inclusiveEnd(transferQuote.end)}
+    {calendarDate} {timestamp} />
+{:else}
+  <p class="panel panel-empty">{t(locale, 'neonTransferEstimate.empty')}</p>
+{/if}
+
 <style>
+  .estimate-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
   .estimate-form { margin-block: .75rem; padding: 0; }
   .estimate-form > .field { min-inline-size: min(100%, 9rem); }
   .estimate-error { color: var(--danger); }

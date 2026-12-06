@@ -210,6 +210,14 @@ The estimate returns the selected UTC dates with an inclusive `start` and exclus
 
 Each component’s `estimatedCost` is null until all expected readings are reported for that scope. Available amounts are exact decimal strings in USD. The organization `total` requires all five meter costs and is otherwise null. These published-rate estimates cover paid storage consumption. Actual charges are supplied by the Neon invoice. [Storage scope and formulas](audits/neon.md#paid-storage-estimate)
 
+### Neon paid network transfer estimate
+
+`GET /api/v1/neon-transfer-estimate?connectionId=<uuid>` reads the latest saved transfer estimate for an active Neon connection. The endpoint requires authentication and returns `data: null` when the connection has no qualifying report. A workspace administrator or owner can run the shared manual check in the application. The GET reads D1. [Evidence and rates](audits/neon.md#paid-network-transfer-estimate)
+
+The report includes the selected UTC dates (inclusive `start`, exclusive `end`), native billing-period bounds, plan, observation time, and the checked date and source of the public rates. An open period has a null `periodEnd`. `publicAllowanceBytes` is the allowance per project per period. `publicRate` and `privateRate` are exact USD decimal strings per decimal GB. Launch has a null `privateRate`.
+
+The report, each entry in `projects`, and each entry in `daily` have `publicTransfer` and `privateTransfer` readings. A reading contains `observedBytes`, `reported` and `expected` counts, `state`, `billableBytes`, and `estimatedCost`. Exact byte quantities are decimal strings and reported zero is `"0"`. An unreported quantity or unproven billable amount is null. The states are `ready` for a priced reading, `opening_required` when the selected dates do not start at the native UTC-midnight opening, `incomplete` when readings cannot establish the amount, and `not_applicable` for private transfer on Launch. Project `remainingPublicAllowanceBytes` is an exact byte string at the selection's end or null when unknown. The organization `total` requires every applicable cost. All available costs have an exact decimal `amount` and `currency: "USD"`. All selected dates use the checked-date rates. [Transfer scope and formulas](audits/neon.md#paid-network-transfer-estimate)
+
 ### Neon compute cycle forecast
 
 `GET /api/v1/neon-compute-cycle?connectionId=<uuid>` reads the local public USD compute forecast and the most recent eligible backtest for one Neon connection. The response includes `data.forecast`, `data.backtest`, and `meta.asOf`. A missing qualifying estimate or inactive connection has a null forecast. An open estimate that cannot qualify returns `unavailable` and a reason. Migration 0144 withholds forecast history saved before organization scope was verified. The endpoint reads local data and returns only existing eligible backtests.
@@ -243,6 +251,8 @@ Each original currency series includes `total`, `perUnit`, `missingCostDays`, `m
 `get_neon_compute_cycle` reads the same `forecast` and `backtest` as the REST endpoint. Pass one `connectionId`. Capture and provider reads require the workspace application. [REST contract](#neon-compute-cycle-forecast)
 
 `get_neon_storage_estimate` accepts one `connectionId` and returns the same locally saved storage estimate in `data` with the read time in `asOf`. [REST contract](#neon-paid-storage-estimate)
+
+`get_neon_transfer_estimate` accepts one `connectionId` and returns the same locally saved transfer estimate in `data` with the read time in `asOf`. [REST contract](#neon-paid-network-transfer-estimate)
 
 `get_neon_compute_estimate` accepts the same `connectionId` and returns the saved result in `data` with the read time in `asOf`. It makes no provider requests. [REST contract](#neon-compute-estimate)
 

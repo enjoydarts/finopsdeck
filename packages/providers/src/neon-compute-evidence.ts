@@ -1,4 +1,4 @@
-import {decimal,fetchNeonComputePage,JsonNumber,neonComputePageSize,neonPaidStorageMeters,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
+import {decimal,fetchNeonComputePage,JsonNumber,neonComputePageSize,neonPaidStorageMeters,neonPaidTransferMeters,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
 import {neonAccountCredentials,neonHistoryFloor} from './neon-account.ts'
 import {readNeonOrgScopeWitnesses} from './neon-free-storage-scope.ts'
 import {neonAiGatewayDegraded} from './usage-adapters.ts'
@@ -10,7 +10,10 @@ type Term = {plan:'launch'|'scale';periodStart:string;periodEnd:string|null}
 type Unavailable = {state:'no_data'|'incomplete'|'mixed_period'|'unsupported_plan'|'scope_required'}
 export {neonPaidStorageMeters}
 export type NeonPaidStorageMeter = typeof neonPaidStorageMeters[number]
-type DailyPaid = {date:string;cuSeconds:string|null;storage:Partial<Record<NeonPaidStorageMeter,string>>}
+type DailyPaid = {
+  date:string;cuSeconds:string|null;storage:Partial<Record<NeonPaidStorageMeter,string>>
+  transfer:{publicBytes:string|null;privateBytes:string|null}
+}
 type Evidence<T> = Unavailable | (Term & {state:'ready';projects:{id:string;daily:T[]}[]})
 export type NeonComputeEvidence = Evidence<DailyCompute>
 export type NeonPaidEstimateEvidence = Evidence<DailyPaid>
@@ -58,10 +61,10 @@ function computeSample(date:string,metrics:unknown[]): DailyCompute|null {
   return {date,cuSeconds:decimal(metric.value,true)}
 }
 
-function paidValue(value:unknown,compute:boolean): string|null {
+function paidValue(value:unknown,integer:boolean): string|null {
   if (!(value instanceof JsonNumber)) return null
   try {
-    const amount = decimal(value,compute)
+    const amount = decimal(value,integer)
     return amount.startsWith('-') ? null : amount
   } catch (error) {
     if (error instanceof ProviderError && error.code === 'invalid_response') return null
@@ -74,14 +77,18 @@ function paidSample(date:string,metrics:unknown[]): DailyPaid {
   for (const raw of metrics) {
     const {metric_name:name,value} = object(raw)
     if (typeof name !== 'string') throw new ProviderError('invalid_response')
-    values.set(name,values.has(name) ? null : paidValue(value,name === 'compute_unit_seconds'))
+    const integer = name === 'compute_unit_seconds' || name === neonPaidTransferMeters.publicBytes || name === neonPaidTransferMeters.privateBytes
+    values.set(name,values.has(name) ? null : paidValue(value,integer))
   }
   const storage:DailyPaid['storage'] = {}
   for (const name of neonPaidStorageMeters) {
     const value = values.get(name)
     if (value != null) storage[name] = value
   }
-  return {date,cuSeconds:values.get('compute_unit_seconds') ?? null,storage}
+  return {date,cuSeconds:values.get('compute_unit_seconds') ?? null,storage,transfer:{
+    publicBytes:values.get(neonPaidTransferMeters.publicBytes) ?? null,
+    privateBytes:values.get(neonPaidTransferMeters.privateBytes) ?? null
+  }}
 }
 
 function readDaily<T>(consumption:unknown,window:Window,sample:(date:string,metrics:unknown[])=>T|null,includeMissing:boolean): T[]|null {
@@ -115,7 +122,7 @@ function readDaily<T>(consumption:unknown,window:Window,sample:(date:string,metr
 // https://neon.com/docs/reference/api/consumption/get-consumption-history-per-project-v2
 // Without project_ids the cursor enumerates consumption for the organization, including projects outside saved inventory.
 async function readEvidence<T>(manifest:Manifest,credentials:Record<string,string>,window:Window,now:Date,fetcher:typeof fetch,
-  sample:(date:string,metrics:unknown[])=>T|null,includeStorage:boolean):Promise<Evidence<T>> {
+  sample:(date:string,metrics:unknown[])=>T|null,includePaidMeters:boolean):Promise<Evidence<T>> {
   if (!neonComputeWindow(window.start,window.end,now)) throw new ProviderError('invalid_timestamp')
   const account = neonAccountCredentials(manifest,credentials)
   const orgId = account.organizationId
@@ -126,22 +133,24 @@ async function readEvidence<T>(manifest:Manifest,credentials:Record<string,strin
 
   const scope = await readNeonOrgScopeWitnesses(manifest,account,now.toISOString(),fetcher)
   if (!scope) return {state:'scope_required'}
-  const windowStart = (window.start + midnight).slice(0,-1)
-  const expectedProjects = scope.filter(project => project.createdAt.slice(0,-1) <= windowStart)
+  const windowEnd = (window.end + midnight).slice(0,-1)
+  const expectedProjects = scope.filter(project => project.createdAt.slice(0,-1) < windowEnd)
 
   let cursor:string|undefined
   const projects = new Map<string,T[]>()
   const cursors = new Set<string>()
   let term:Term|undefined
   for (let page = 0; page < maxPages; page++) {
-    const payload = object(await fetchNeonComputePage(manifest,account,fetcher,{...window,cursor,includeStorage}))
+    const payload = object(await fetchNeonComputePage(manifest,account,fetcher,{
+      ...window,cursor,includeStorage:includePaidMeters,includeTransfer:includePaidMeters
+    }))
     if (!Array.isArray(payload.projects) || payload.projects.length > neonComputePageSize ||
       (payload.org_id !== undefined && payload.org_id !== orgId)) throw new ProviderError('invalid_response')
     if (payload.unavailable_project_ids !== undefined) {
       if (!Array.isArray(payload.unavailable_project_ids)) throw new ProviderError('invalid_response')
       if (payload.unavailable_project_ids.length) return {state:'incomplete'}
     }
-    neonAiGatewayDegraded(payload.degraded_sources) // The documented AI Gateway degradation is independent of compute and storage.
+    neonAiGatewayDegraded(payload.degraded_sources) // AI Gateway degradation is independent of the requested meters.
     for (const raw of payload.projects) {
       const project = object(raw)
       const id = project.project_id
@@ -156,7 +165,7 @@ async function readEvidence<T>(manifest:Manifest,credentials:Record<string,strin
         return {state:'mixed_period'}
       }
       term = next
-      const daily = readDaily(period.consumption,window,sample,includeStorage)
+      const daily = readDaily(period.consumption,window,sample,includePaidMeters)
       if (!daily) return {state:'incomplete'}
       projects.set(id,daily)
     }

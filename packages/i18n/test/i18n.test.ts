@@ -81,6 +81,21 @@ test('shows paid Neon storage coverage in all locales and preserves an explicit 
   }
 });
 
+test('localizes the paid Neon transfer allowance and opening requirement in every locale', () => {
+  const method = 'neonTransferEstimate.publicMethod';
+  const opening = 'neonTransferEstimate.openingRequired';
+  const description = 'neonTransferEstimate.savedDescription';
+  assert.ok(isMessageKey(method));
+  assert.ok(isPlainMessageKey(opening));
+  assert.ok(isPlainMessageKey(description));
+  for (const locale of locales) {
+    const message = t(locale, method, { allowance: '500' });
+    assert.match(message, /\b500\b/, locale);
+    assert.doesNotMatch(message, /[{}]/, locale);
+    if (locale !== 'en') assert.notEqual(t(locale, opening), t('en', opening), locale);
+  }
+});
+
 test('falls back to English when a selected catalog is missing a key', () => {
   const catalog = japanese as Partial<typeof japanese>;
   const key = 'error.invalidSetupToken';

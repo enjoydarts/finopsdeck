@@ -68,6 +68,20 @@ const neonPaidStorageQuote = object({
   projects:{...array(object({id:text,components:neonStorageComponents})),maxItems:50},
   daily:{...array(object({date,components:neonStorageComponents})),maxItems:31}
 });
+const byteCount = {type:'string',pattern:'^(?:0|[1-9]\\d*)$'};
+const neonNetworkTransferReading = object({
+  observedBytes:nullable(byteCount),reported:integers(0,1550),expected:integers(0,1550),
+  state:choices('ready','opening_required','incomplete','not_applicable'),
+  billableBytes:nullable(byteCount),estimatedCost:nullable(neonCycleUsd)
+});
+const neonNetworkTransferReadings = {publicTransfer:neonNetworkTransferReading,privateTransfer:neonNetworkTransferReading};
+const neonPaidTransferQuote = object({
+  start:date,end:date,periodStart:utc,periodEnd:nullable(utc),plan:choices('launch','scale'),observedAt:utc,
+  rateCheckedOn:date,rateSourceUrl:{type:'string',format:'uri'},publicAllowanceBytes:byteCount,
+  publicRate:decimal,privateRate:nullable(decimal),total:nullable(neonCycleUsd),...neonNetworkTransferReadings,
+  projects:{...array(object({id:text,...neonNetworkTransferReadings,remainingPublicAllowanceBytes:nullable(byteCount)})),maxItems:50},
+  daily:{...array(object({date,...neonNetworkTransferReadings})),maxItems:31}
+});
 const neonCycleScope = {periodStart:utc,periodEnd:utc,issuedAt:utc};
 const neonCycleProjection = object({
   state:literal('ready'),method:literal('neon_compute_cycle_daily_mean_v1'),
@@ -857,6 +871,7 @@ const schema = {
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   NeonComputeQuote: neonComputeQuote,
   NeonPaidStorageQuote: neonPaidStorageQuote,
+  NeonPaidTransferQuote: neonPaidTransferQuote,
   NeonComputeCycleReport: neonCycleReport,
   NeonFreeCompute: neonFreeCompute,
   NeonFreeStorage: neonFreeStorage,
@@ -980,6 +995,11 @@ const document = {
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
       jsonResponse('Saved storage estimate and read time.',
         object({data:nullable(ref('NeonPaidStorageQuote')),meta:object({asOf:utc})})),[400]),
+    '/api/v1/neon-transfer-estimate': operation('getNeonTransferEstimate','Get a saved Neon paid network transfer estimate',
+      'Prices saved Launch or Scale public transfer in USD at the checked list rates. Each project draws from its own native-cycle allowance when the opening and the required days are evidenced. Scale private transfer is metered separately. Missing bytes and costs remain null. The selected UTC window has an exclusive end. Makes no provider requests.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+      jsonResponse('Saved network transfer estimate and read time.',
+        object({data:nullable(ref('NeonPaidTransferQuote')),meta:object({asOf:utc})})),[400]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
       'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
       [

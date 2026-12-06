@@ -668,6 +668,7 @@ export async function fetchCloudflareZoneBilling(manifest:Manifest, credentials:
 export const neonComputePageSize = 10
 export const neonPaidStorageMeters = ['root_branch_bytes_month','child_branch_bytes_month','instant_restore_bytes_month',
   'snapshot_storage_bytes_month','object_storage_bytes_month'] as const
+export const neonPaidTransferMeters = {publicBytes:'public_network_transfer_bytes',privateBytes:'private_network_transfer_bytes'} as const
 
 const neonOrigin = 'https://console.neon.tech'
 const neonProjectId = /^[a-z0-9-]{1,60}$/
@@ -718,12 +719,14 @@ export async function fetchNeonBranchPage(manifest:Manifest,credentials:Record<s
 }
 
 export async function fetchNeonComputePage(manifest:Manifest,credentials:Record<string,string>,fetcher:typeof fetch,
-  range?:{start:string;end:string;cursor?:string;includeStorage?:boolean}) {
+  range?:{start:string;end:string;cursor?:string;includeStorage?:boolean;includeTransfer?:boolean}) {
   const orgId = neonOrganizationId(manifest,credentials)
   const url = new URL(range ? '/api/v2/consumption_history/v2/projects' : '/api/v2/organizations/' + orgId,neonOrigin)
   if (range) {
-    const metrics = range.includeStorage ? ['compute_unit_seconds',...neonPaidStorageMeters].join(',') : 'compute_unit_seconds'
-    url.search = new URLSearchParams({org_id:orgId,granularity:'daily',metrics,
+    const metrics = ['compute_unit_seconds']
+    if (range.includeStorage) metrics.push(...neonPaidStorageMeters)
+    if (range.includeTransfer) metrics.push(...Object.values(neonPaidTransferMeters))
+    url.search = new URLSearchParams({org_id:orgId,granularity:'daily',metrics:metrics.join(','),
       from:range.start + 'T00:00:00.000Z',to:range.end + 'T00:00:00.000Z',limit:String(neonComputePageSize)}).toString()
     if (range.cursor !== undefined) url.searchParams.set('cursor',range.cursor)
   }

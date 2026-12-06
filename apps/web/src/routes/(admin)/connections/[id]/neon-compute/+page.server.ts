@@ -4,7 +4,7 @@ import { findWorkspaceSession, sessionCookie } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
 import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { recordNeonComputeCycleIssue, recordNeonComputeCycleOutcome } from '$lib/server/neon-compute-cycle-issues';
-import { loadNeonComputeEstimate, loadNeonStorageEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
+import { loadNeonComputeEstimate, loadNeonStorageEstimate, loadNeonTransferEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { neonHistoryFloor } from '../../../../../../../../packages/providers/src/neon-account.ts';
 import { neonComputeWindow } from '../../../../../../../../packages/providers/src/neon-compute-evidence.ts';
@@ -28,8 +28,9 @@ function submittedDate(value:FormDataEntryValue|null) {
 }
 
 export const load: PageServerLoad = async ({locals,params}) => {
-  const [estimate,storage] = await Promise.all([
-    loadNeonComputeEstimate(locals.env.DB,params.id),loadNeonStorageEstimate(locals.env.DB,params.id)
+  const [estimate,storage,transfer] = await Promise.all([
+    loadNeonComputeEstimate(locals.env.DB,params.id),loadNeonStorageEstimate(locals.env.DB,params.id),
+    loadNeonTransferEstimate(locals.env.DB,params.id)
   ]);
   if (!estimate) error(404,t(locals.locale,'error.connectionNotFound'));
   const {connection,active,quote} = estimate;
@@ -39,10 +40,11 @@ export const load: PageServerLoad = async ({locals,params}) => {
   const latest = dateString(now - dayMilliseconds);
   const earliest = neonHistoryFloor(now);
   const storageQuote = storage?.quote ?? null;
-  const newest = storageQuote && (!quote || storageQuote.observedAt > quote.observedAt) ? storageQuote : quote;
+  const transferQuote = transfer?.quote ?? null;
+  const newest = [quote,storageQuote,transferQuote].filter(q=>q !== null).sort((a,b)=>b.observedAt.localeCompare(a.observedAt))[0];
   const window = newest && neonComputeWindow(newest.start,newest.end,new Date(now));
   return {
-    connection,quote,storageQuote,earliest,latest,
+    connection,quote,storageQuote,transferQuote,earliest,latest,
     from:window?.start ?? latest.slice(0,8) + '01',
     to:window ? dateString(Date.parse(window.end) - dayMilliseconds) : latest,
     canCheck,

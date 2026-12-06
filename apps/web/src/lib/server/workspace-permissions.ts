@@ -100,6 +100,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/api/v1/neon-free-compute',workspaceRead],
   ['/api/v1/neon-free-storage',workspaceRead],
   ['/api/v1/neon-storage-estimate',workspaceRead],
+  ['/api/v1/neon-transfer-estimate',workspaceRead],
   ['/api/v1/openrouter-unit-costs',workspaceRead],
   ['/authorize',endpoint({GET:'owner',POST:'owner'})],
   ['/logout',endpoint({POST:'viewer'})],

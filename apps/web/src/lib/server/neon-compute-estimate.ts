@@ -7,6 +7,8 @@ import { workspaceSessionLookup, workspaceSessionQuery, type WorkspaceSession } 
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
 import { neonComputeQuote, neonComputeRateEffectiveDate, type NeonComputeQuote } from './neon-compute-quote.ts';
 import { neonStorageQuote, type NeonStorageQuote } from './neon-storage-quote.ts';
+import { neonTransferQuote, type NeonTransferQuote } from './neon-transfer-quote.ts';
+export type { NetworkTransferReading, NeonTransferQuote } from './neon-transfer-quote.ts';
 export type { NeonStorageComponent, NeonStorageQuote } from './neon-storage-quote.ts';
 
 const neon = findProvider('neon')!;
@@ -40,8 +42,10 @@ function activeDeadline(row:Grant,now:Date) {
 
 const computeTable = 'neon_organization_compute_quotes';
 const storageTable = 'neon_organization_storage_quotes';
+const transferTable = 'neon_organization_transfer_quotes';
+type EstimateTable = typeof computeTable|typeof storageTable|typeof transferTable;
 
-async function loadEstimate<Quote>(db:D1Database,id:string,table:typeof computeTable|typeof storageTable) {
+async function loadEstimate<Quote>(db:D1Database,id:string,table:EstimateTable) {
   const row = await db.prepare(`SELECT c.id,c.label,(c.status <> 'paused' AND k.connection_id IS NOT NULL) AS active,q.quote
     FROM connections c
     LEFT JOIN credentials k ON k.connection_id = c.id
@@ -60,6 +64,10 @@ export function loadNeonComputeEstimate(db:D1Database,id:string) {
 
 export function loadNeonStorageEstimate(db:D1Database,id:string) {
   return loadEstimate<NeonStorageQuote>(db,id,storageTable);
+}
+
+export function loadNeonTransferEstimate(db:D1Database,id:string) {
+  return loadEstimate<NeonTransferQuote>(db,id,transferTable);
 }
 
 type PaidEvidence = Extract<NeonPaidEstimateEvidence, {state:'ready'}>;
@@ -153,9 +161,10 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   const compute = completeCompute(evidence);
   const quote = compute && neonComputeQuote(compute,window,observedAt);
   const storage = neonStorageQuote(evidence,window,observedAt);
-  if (!quote && !storage) return failure('incomplete',422);
+  const transfer = neonTransferQuote(evidence,window,observedAt);
+  if (!quote && !storage && !transfer) return failure('incomplete',422);
 
-  const save = (table:typeof computeTable|typeof storageTable,value:NeonComputeQuote|NeonStorageQuote) => {
+  const save = (table:EstimateTable,value:NeonComputeQuote|NeonStorageQuote|NeonTransferQuote) => {
     const cycle = table === computeTable;
     return DB.prepare(`INSERT INTO ${table} (connection_id,generation,requested_at,quote${cycle ? ',cycle_eligible' : ''})
       SELECT c.id,c.generation,?3,?4${cycle ? ',1' : ''} FROM connections c JOIN credentials k ON k.connection_id = c.id
@@ -169,10 +178,11 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   const writes = [];
   if (quote) writes.push(save(computeTable,quote));
   if (storage) writes.push(save(storageTable,storage));
+  if (transfer) writes.push(save(transferTable,transfer));
   const receipts = await DB.batch(writes);
   if (receipts.some(receipt=>receipt.meta.changes > 0)) {
     return {quote:quote && receipts[0]!.meta.changes > 0 ? quote : null};
   }
-  // A newer review can win both conditional upserts. Only a newly saved compute quote is scored.
+  // A newer review can win all conditional upserts. Only a newly saved compute quote is scored.
   return await checkGrant() ?? {quote:null};
 }

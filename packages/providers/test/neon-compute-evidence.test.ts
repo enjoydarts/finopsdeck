@@ -20,7 +20,7 @@ const project = (id:string,override:Record<string,unknown> = {}) => ({project_id
 const orgKey = {auth_method:'api_key_org',account_id:org.id}
 const inventory = {projects:['a','b'].map(id=>({id,name:id,org_id:org.id,owner_id:org.id,created_at:'2026-12-04T00:00:00Z'}))}
 const proofResponse = (value:unknown) => value instanceof Response ? value : Response.json(value)
-const paidMetrics = 'compute_unit_seconds,root_branch_bytes_month,child_branch_bytes_month,instant_restore_bytes_month,snapshot_storage_bytes_month,object_storage_bytes_month'
+const paidMetrics = 'compute_unit_seconds,root_branch_bytes_month,child_branch_bytes_month,instant_restore_bytes_month,snapshot_storage_bytes_month,object_storage_bytes_month,public_network_transfer_bytes,private_network_transfer_bytes'
 async function read(pages:unknown[], organization:unknown = org, urls:URL[] = [], auth:unknown = orgKey, proof:unknown = inventory, paid = false) {
   const reader = paid ? readNeonPaidEstimateEvidence : readNeonComputeEvidence
   return reader(manifest,credentials,window,now,async (input,init) => {
@@ -193,7 +193,7 @@ test('two distinct projects must explicitly belong to the authenticated organiza
   }
 })
 
-test('a terminal consumption report must account for inventory witnesses that predate the request window',async () => {
+test('a terminal consumption report must account for inventory witnesses created before the exclusive end',async () => {
   const [a,b] = inventory.projects;
   const alreadyExisted = {...a,created_at:'2026-12-01T00:00:00.000Z'};
   const proof = {projects:[alreadyExisted,b]};
@@ -202,8 +202,11 @@ test('a terminal consumption report must account for inventory witnesses that pr
   assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,proof)).state,'ready');
   const ownerOnly = {projects:[{...alreadyExisted,org_id:undefined},{...b,org_id:undefined}]};
   assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,ownerOnly)).state,'ready');
-  const justCreated = {projects:[{...alreadyExisted,created_at:'2026-12-01T00:00:00.000000001Z'},b]};
-  assert.equal((await read([{projects:[]}],org,[],orgKey,justCreated)).state,'no_data');
+  const justCreated = {projects:[alreadyExisted,{...b,created_at:'2026-12-02T23:59:59.999999999Z'}]};
+  assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,justCreated)).state,'incomplete');
+  assert.equal((await read([{projects:[project('a'),project('b')]}],org,[],orgKey,justCreated)).state,'ready');
+  const createdAtEnd = {projects:[alreadyExisted,{...b,created_at:'2026-12-03T00:00:00Z'}]};
+  assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,createdAtEnd)).state,'ready');
 });
 
 test('only the personal key of an active organization admin can quote a one-project organization',async () => {
@@ -234,25 +237,30 @@ test('manual scope reads preserve upstream status and retry deadlines',async () 
 
 const readPaid = (projects:unknown[]) => read([{projects}],org,[],orgKey,inventory,true)
 
-test('paid evidence reads six meters together and retains exact values and gaps on the selected UTC grid',async () => {
+test('paid evidence reads eight meters together and retains exact values and gaps on the selected UTC grid',async () => {
   const metrics = [
     {metric_name:'compute_unit_seconds',value:0},
     {metric_name:'root_branch_bytes_month',value:12345},
     {metric_name:'child_branch_bytes_month',value:12346},
     {metric_name:'instant_restore_bytes_month',value:0},
     {metric_name:'snapshot_storage_bytes_month',value:0.5},
-    {metric_name:'object_storage_bytes_month',value:0}
+    {metric_name:'object_storage_bytes_month',value:0},
+    {metric_name:'public_network_transfer_bytes',value:12347},
+    {metric_name:'private_network_transfer_bytes',value:0},
+    {metric_name:'functions_egress_bytes',value:500},
+    {metric_name:'object_storage_network_transfer_bytes',value:600}
   ]
   const payload = JSON.stringify({projects:[project('a',{consumption:[{...buckets[1],metrics}]})]})
     .replace('"value":12345','"value":900719925474099312345.000000000001')
     .replace('"value":12346','"value":1.2346e-15')
+    .replace('"value":12347','"value":9.00719925474099301e17')
   const urls:URL[] = []
   const result = await read([new Response(payload,{headers:{'content-type':'application/json'}})],
     org,urls,orgKey,inventory,true)
   assert.equal(urls.length,4)
   assert.deepEqual(result,{state:'ready',plan:'launch',periodStart:start,periodEnd:null,projects:[{id:'a',daily:[
-    {date:'2026-12-01',cuSeconds:null,storage:{}},
-    {date:'2026-12-02',cuSeconds:'0',storage:{
+    {date:'2026-12-01',cuSeconds:null,storage:{},transfer:{publicBytes:null,privateBytes:null}},
+    {date:'2026-12-02',cuSeconds:'0',transfer:{publicBytes:'900719925474099301',privateBytes:'0'},storage:{
       root_branch_bytes_month:'900719925474099312345.000000000001',child_branch_bytes_month:'0.0000000000000012346',
       instant_restore_bytes_month:'0',snapshot_storage_bytes_month:'0.5',object_storage_bytes_month:'0'
     }}
@@ -272,9 +280,26 @@ test('a repeated or invalid paid meter suppresses only its own cell including du
       {metric_name:'root_branch_bytes_month',value:0},{metric_name:'child_branch_bytes_month',value:null}]}
   ]})])
   assert.deepEqual(result,{state:'ready',plan:'launch',periodStart:start,periodEnd:null,projects:[{id:'a',daily:[
-    {date:'2026-12-01',cuSeconds:null,storage:{object_storage_bytes_month:'2.5'}},
-    {date:'2026-12-02',cuSeconds:null,storage:{root_branch_bytes_month:'0'}}
+    {date:'2026-12-01',cuSeconds:null,storage:{object_storage_bytes_month:'2.5'},transfer:{publicBytes:null,privateBytes:null}},
+    {date:'2026-12-02',cuSeconds:null,storage:{root_branch_bytes_month:'0'},transfer:{publicBytes:null,privateBytes:null}}
   ]}]})
+})
+
+test('missing, duplicate, negative, fractional, or malformed transfer counts affect only their own daily meter',async () => {
+  const publicMeter = 'public_network_transfer_bytes'
+  const privateMeter = 'private_network_transfer_bytes'
+  const otherMeters = [{metric_name:'compute_unit_seconds',value:5},{metric_name:'object_storage_bytes_month',value:0.25}]
+  for (const values of [[],[0,0],['0',0],[-1],[1.5],['1'],[null],[{}]]) {
+    const invalid = (name:string) => values.map(value=>({metric_name:name,value}))
+    const result = await readPaid([project('a',{consumption:[
+      {...buckets[0],metrics:[...otherMeters,...invalid(publicMeter),{metric_name:privateMeter,value:7}]},
+      {...buckets[1],metrics:[...otherMeters,...invalid(privateMeter),{metric_name:publicMeter,value:3}]}
+    ]})])
+    assert.deepEqual(result,{state:'ready',plan:'launch',periodStart:start,periodEnd:null,projects:[{id:'a',daily:[
+      {date:'2026-12-01',cuSeconds:'5',storage:{object_storage_bytes_month:'0.25'},transfer:{publicBytes:null,privateBytes:'7'}},
+      {date:'2026-12-02',cuSeconds:'5',storage:{object_storage_bytes_month:'0.25'},transfer:{publicBytes:'3',privateBytes:null}}
+    ]}]})
+  }
 })
 
 test('combined evidence still withholds malformed day grids, inconsistent terms, and unproven organization access',async () => {

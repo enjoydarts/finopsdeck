@@ -1026,6 +1026,72 @@
         }
       }
     },
+    "/api/v1/neon-transfer-estimate": {
+      "get": {
+        "operationId": "getNeonTransferEstimate",
+        "summary": "Get a saved Neon paid network transfer estimate",
+        "description": "Prices saved Launch or Scale public transfer in USD at the checked list rates. Each project draws from its own native-cycle allowance when the opening and the required days are evidenced. Scale private transfer is metered separately. Missing bytes and costs remain null. The selected UTC window has an exclusive end. Makes no provider requests.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved network transfer estimate and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/NeonPaidTransferQuote"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/openrouter-unit-costs": {
       "get": {
         "operationId": "getOpenRouterUnitCosts",
@@ -5358,6 +5424,647 @@
                   },
                   "minItems": 5,
                   "maxItems": 5
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 31
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonPaidTransferQuote": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "periodStart",
+          "periodEnd",
+          "plan",
+          "observedAt",
+          "rateCheckedOn",
+          "rateSourceUrl",
+          "publicAllowanceBytes",
+          "publicRate",
+          "privateRate",
+          "total",
+          "publicTransfer",
+          "privateTransfer",
+          "projects",
+          "daily"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEnd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "launch",
+              "scale"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rateCheckedOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "rateSourceUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "publicAllowanceBytes": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9]\\d*)$"
+          },
+          "publicRate": {
+            "type": "string",
+            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+            "description": "Exact decimal string without exponent notation."
+          },
+          "privateRate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "currency"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "currency": {
+                    "const": "USD"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publicTransfer": {
+            "type": "object",
+            "required": [
+              "observedBytes",
+              "reported",
+              "expected",
+              "state",
+              "billableBytes",
+              "estimatedCost"
+            ],
+            "properties": {
+              "observedBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d*)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reported": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1550
+              },
+              "expected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1550
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "opening_required",
+                  "incomplete",
+                  "not_applicable"
+                ]
+              },
+              "billableBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d*)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "estimatedCost": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "privateTransfer": {
+            "type": "object",
+            "required": [
+              "observedBytes",
+              "reported",
+              "expected",
+              "state",
+              "billableBytes",
+              "estimatedCost"
+            ],
+            "properties": {
+              "observedBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d*)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reported": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1550
+              },
+              "expected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1550
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "opening_required",
+                  "incomplete",
+                  "not_applicable"
+                ]
+              },
+              "billableBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d*)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "estimatedCost": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "currency": {
+                        "const": "USD"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "publicTransfer",
+                "privateTransfer",
+                "remainingPublicAllowanceBytes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "publicTransfer": {
+                  "type": "object",
+                  "required": [
+                    "observedBytes",
+                    "reported",
+                    "expected",
+                    "state",
+                    "billableBytes",
+                    "estimatedCost"
+                  ],
+                  "properties": {
+                    "observedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reported": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "expected": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "opening_required",
+                        "incomplete",
+                        "not_applicable"
+                      ]
+                    },
+                    "billableBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "privateTransfer": {
+                  "type": "object",
+                  "required": [
+                    "observedBytes",
+                    "reported",
+                    "expected",
+                    "state",
+                    "billableBytes",
+                    "estimatedCost"
+                  ],
+                  "properties": {
+                    "observedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reported": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "expected": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "opening_required",
+                        "incomplete",
+                        "not_applicable"
+                      ]
+                    },
+                    "billableBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "remainingPublicAllowanceBytes": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9]\\d*)$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "publicTransfer",
+                "privateTransfer"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "publicTransfer": {
+                  "type": "object",
+                  "required": [
+                    "observedBytes",
+                    "reported",
+                    "expected",
+                    "state",
+                    "billableBytes",
+                    "estimatedCost"
+                  ],
+                  "properties": {
+                    "observedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reported": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "expected": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "opening_required",
+                        "incomplete",
+                        "not_applicable"
+                      ]
+                    },
+                    "billableBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "privateTransfer": {
+                  "type": "object",
+                  "required": [
+                    "observedBytes",
+                    "reported",
+                    "expected",
+                    "state",
+                    "billableBytes",
+                    "estimatedCost"
+                  ],
+                  "properties": {
+                    "observedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reported": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "expected": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1550
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "opening_required",
+                        "incomplete",
+                        "not_applicable"
+                      ]
+                    },
+                    "billableBytes": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9]\\d*)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "amount",
+                            "currency"
+                          ],
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            "currency": {
+                              "const": "USD"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false

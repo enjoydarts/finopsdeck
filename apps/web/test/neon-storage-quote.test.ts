@@ -13,7 +13,7 @@ const zero = {
   root_branch_bytes_month:'0',child_branch_bytes_month:'0',instant_restore_bytes_month:'0',
   snapshot_storage_bytes_month:'0',object_storage_bytes_month:'0'
 };
-const day = (date:string,storage:Partial<typeof zero>)=>({date,cuSeconds:null,storage});
+const day = (date:string,storage:Partial<typeof zero>)=>({date,cuSeconds:null,storage,transfer:{publicBytes:null,privateBytes:null}});
 
 test('Neon reprices complete storage at decimal GB-month rates and retains sub-atto-dollar amounts',()=>{
   const projects = [{id:'p',daily:[
