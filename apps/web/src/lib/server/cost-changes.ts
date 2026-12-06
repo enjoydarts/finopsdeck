@@ -5,7 +5,7 @@ import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, typ
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadAimlapiCostEvidence, type AimlapiCostEvidence } from './aimlapi-cost-evidence.ts';
-import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadDailyProjectRules, loadOciComparisonEvidence, loadOciCostDetails, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
@@ -21,7 +21,7 @@ import { loadVercelCostBreakdown } from './vercel-cost-breakdown.ts';
 import { computeVercelSpendDrivers, type VercelSpendDrivers } from './vercel-spend-drivers.ts';
 import { addDisplayConversions } from './fx.ts';
 export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi'] as const;
-export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot','vercel','aimlapi']);
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','oci','openai','github','openrouter','moonshot','vercel','aimlapi']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
@@ -113,6 +113,18 @@ function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date
   return {windows:getCostChangeWindows(period,localClock,localDay - lastReadyDay - 1),reportingTimeZone:moonshotTimeZone};
 }
 
+async function comparisonWithoutWindow(db:D1Database,provider:Provider,connectionId?:string):
+Promise<{state:State;connection:DailyCostEvidenceReport['connection']}> {
+  if (provider!=='oci') return {state:'unavailable',connection:null};
+  const selected=connectionId===undefined ? [] : [connectionId];
+  const {results}=await db.prepare(`SELECT id,label FROM connections WHERE provider_id='oci'
+    ${selected.length ? 'AND id=?' : ''} LIMIT 2`).bind(...selected).all<{id:string;label:string}>();
+  if (results.length>1) return {state:'ambiguous_scope',connection:null};
+  const [connection]=results;
+  if (!connection) return {state:'no_connection',connection:null};
+  return {state:'unavailable',connection:{id:connection.id,label:connection.label}};
+}
+
 async function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
   options: {includeProjects?:boolean;includeServices?:boolean;includeResources?:boolean;connectionId?:string;manualGitHubScope?:boolean} = {}):
   Promise<DailyCostEvidenceReport & Pick<AimlapiCostEvidence,'modelCoverage'> & {billingAccountKey?:string|null}> {
@@ -124,6 +136,7 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
     const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubOverviewCostEvidence;
     return loadGitHub(db,{...range,includeProjects,connectionId});
   }
+  if (provider === 'oci') return loadOciComparisonEvidence(db,{...range,connectionId,includeProjects});
   if (provider === 'openai') return loadOpenAiComparisonEvidence(db,{...range,connectionId,includeProjects});
   if (provider !== 'cloudflare' && provider !== 'moonshot' && provider !== 'vercel') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
@@ -367,7 +380,10 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
     provider,period,...scope,state,connection,comparisons:[] as NativeComparison[],gaps:[] as CoverageGap[],fx:undefined,
     detailState:(state === 'too_many' ? 'too_many' : 'unavailable') as DetailState
   });
-  if (!windows) return empty('unavailable');
+  if (!windows) {
+    const waiting=await comparisonWithoutWindow(db,provider,connectionId);
+    return empty(waiting.state,waiting.connection);
+  }
   const evidence = await loadComparisonEvidence(db,provider,windows,now,{connectionId,includeServices:dimension === 'services',manualGitHubScope:true});
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const receipts = evidence.rows.filter(row => row.currency === currency);
@@ -409,7 +425,10 @@ export async function loadCostChanges(db: D1Database, options: {
   const empty = (state: State, connection: {id:string;label:string} | null = null) =>
     ({provider,period,...scope,state,connection,comparisons:[],gaps:[],fx:requestedFx,
       ...(requestedArchive ? {openAiArchive:archiveUnavailable} : {})});
-  if (!windows) return empty('unavailable');
+  if (!windows) {
+    const waiting=await comparisonWithoutWindow(db,provider,connectionId);
+    return empty(waiting.state,waiting.connection);
+  }
 
   const cloudflare = provider === 'cloudflare';
   const openrouter = provider === 'openrouter';
@@ -418,7 +437,8 @@ export async function loadCostChanges(db: D1Database, options: {
     connectionId,includeProjects:!openrouter && !aimlapi,includeServices:true,includeResources:cloudflare || aimlapi,manualGitHubScope:true
   });
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
-  const {rows,connection} = evidence;
+  const {connection} = evidence;
+  let {rows} = evidence;
   const {comparisons,gaps} = compareCostChanges(windows,cloudflare || aimlapi ? rows.map(row=>({...row,services:undefined,resources:undefined})) : rows);
   const nativeComparisons:NativeComparison[] = comparisons;
   let report = {
@@ -428,6 +448,10 @@ export async function loadCostChanges(db: D1Database, options: {
     fx: undefined as ExchangeReport | undefined,
     openAiArchive: undefined as OpenAiArchivedCostChanges | undefined
   };
+  if (oci && !reportFits(report)) {
+    rows = rows.map(row=>({...row,projects:[]}));
+    report = {...report,comparisons:compareCostChanges(windows,rows).comparisons};
+  }
   if (!reportFits(report)) return empty('too_many',connection);
   if (oci && comparisons.length) {
     const currencies = new Set(comparisons.map(row => row.currency));

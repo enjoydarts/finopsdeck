@@ -4,6 +4,8 @@ import type { PageServerLoad } from './$types';
 import { t } from '$lib/i18n';
 import { costChangeConnectionProviders, costChangePeriods, costChangeProviders, loadCostChanges, loadFocusedCostChanges } from '$lib/server/cost-changes';
 import { providerConnections } from '$lib/server/data';
+import { loadConnectionCapabilities } from '$lib/server/capabilities';
+import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
 import { githubCostComparisonConnections } from '$lib/server/github-manual-cost-comparison';
 import { listOpenAiCostArchives } from '$lib/server/openai-cost-archive';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
@@ -38,6 +40,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     openAiPreviousArchiveId = previousArchiveId.data?.toLowerCase();
     if (openAiArchiveId === openAiPreviousArchiveId) error(400, t(locals.locale, 'error.invalidForm'));
   }
+  const oci = provider === 'oci';
+  if (oci && requestedConnections.length > 0 && (requestedConnections.length !== 1 || !requestedConnection.success)) {
+    error(400, t(locals.locale, 'error.invalidForm'));
+  }
   const openRouter = provider === 'openrouter';
   const moonshot = provider === 'moonshot';
   const vercel = provider === 'vercel';
@@ -60,7 +66,19 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     const connections = await accounts;
     const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined,
       reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : vercel ? 'America/Los_Angeles' as const : aimlapi ? 'UTC' as const : undefined };
-    return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions:null };
+    return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions:null, ociHistoryHref:null };
+  }
+  async function ociHistoryHref(
+    report: Pick<Awaited<ReturnType<typeof loadCostChanges>>,'state'|'connection'|'windows'|'gaps'>,
+    connections: readonly {id:string;status:string}[]
+  ) {
+    const id = report.connection?.id;
+    if (!oci || !id || !report.windows || (report.state !== 'unavailable' && !report.gaps.length) ||
+      !connections.some(connection => connection.id === id && connection.status !== 'paused') ||
+      !hasWorkspacePermission(locals.member?.role,'admin') || !providerHistoryCadence('oci')) return null;
+    const capabilities = await loadConnectionCapabilities(locals.env.DB,id);
+    if (capabilities?.historicalUsage === 'plan_required') return null;
+    return '/connections/' + encodeURIComponent(id) + '#history-import-title';
   }
   if (openAiArchiveId === undefined && period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&
     (dimension === 'projects' || dimension === 'services' &&
@@ -69,7 +87,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       loadFocusedCostChanges(locals.env.DB, { provider, period, currency, dimension, connectionId:connectionId ?? undefined, now }),accounts
     ]);
     return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})),
-      focus: { currency, dimension, state: detailState } as const, archiveOptions:null };
+      focus: { currency, dimension, state: detailState } as const, archiveOptions:null, ociHistoryHref:await ociHistoryHref(report,connections) };
   }
   const [report,connections] = await Promise.all([
     loadCostChanges(locals.env.DB, {
@@ -86,5 +104,6 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         return null;
       })
     } : null;
-  return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions };
+  return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null, archiveOptions,
+    ociHistoryHref:await ociHistoryHref(report,connections) };
 };

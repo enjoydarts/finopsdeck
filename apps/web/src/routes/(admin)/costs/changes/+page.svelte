@@ -14,12 +14,14 @@
   let locale = $derived(data.locale);
   let report = $derived(data.report);
   let selectedProvider = $derived(report.provider);
+  let selectedPeriod = $derived(report.period);
   let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
+  let oci = $derived(report.provider === 'oci');
   let moonshot = $derived(report.provider === 'moonshot');
   let moonshotProductsFocused = $derived(moonshot && data.focus?.dimension === 'services');
   let vercel = $derived(report.provider === 'vercel');
   let aimlapi = $derived(report.provider === 'aimlapi');
-  let selectedConnectionId = $derived(data.connectionId ?? (moonshot || vercel || aimlapi ? report.connection?.id : undefined));
+  let selectedConnectionId = $derived(data.connectionId ?? (oci || moonshot || vercel || aimlapi ? report.connection?.id : undefined));
   let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
     provider: report.provider, period: report.period, ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {})
   }));
@@ -34,7 +36,7 @@
     : vercel ? 'providerDashboard.billed' : moonshot ? 'providerDashboard.reported'
       : aimlapi ? 'forecast.aimlapiMonthAccuracyActual' : null);
   let reportingTimeZone = $derived(report.reportingTimeZone ?? 'UTC');
-  let requireConnection = $derived(github || openRouter || moonshot || vercel || aimlapi);
+  let requireConnection = $derived(oci || github || openRouter || moonshot || vercel || aimlapi);
   let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === selectedConnectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
     (requireConnection && data.connections.length === 1 && (data.invalidConnection || (data.connectionId !== null && !hasSelectedConnection))));
@@ -86,6 +88,10 @@
   } as const;
   let statusKey = $derived.by((): PlainMessageKey | null => {
     if (report.state === 'ready') return null;
+    if (oci && report.state === 'ambiguous_scope') {
+      return !hasSelectedConnection && chooseConnection ? 'costChanges.ociChooseConnection' : 'costChanges.ociMixedTenancy';
+    }
+    if (oci && report.state === 'no_connection' && data.connectionId) return 'alertRules.ociAnomalyInvalid';
     if (openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')) {
       return 'costChanges.openRouterChooseConnection';
     }
@@ -99,7 +105,7 @@
     return statusKeys[report.state];
   });
   const breakdownKeys = $derived({
-    projects: ['projects.title', 'projects.project', 'projects.unassigned'],
+    projects: ['projects.title', 'projects.project', oci ? 'costChanges.residual' : 'projects.unassigned'],
     services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown || moonshot || vercel ? 'providerDashboard.billingProducts' : 'costChanges.services',
       openRouter ? 'costChanges.openRouterProvider' : productBreakdown || moonshot || vercel ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
     vercelTeams: ['costChanges.vercelTeams', 'costChanges.vercelTeam', 'costChanges.vercelTeamUnallocated'],
@@ -167,12 +173,16 @@
   {/if}
   <label class="field">
     <span>{t(locale, 'common.period')}</span>
-    <select name="period" value={report.period}>
+    <select name="period" bind:value={selectedPeriod}>
       {#each data.periods as period (period)}
         <option value={period}>{t(locale, periodKeys[period])}</option>
       {/each}
     </select>
   </label>
+  {#if oci && data.focus && selectedProvider === 'oci' && selectedPeriod === 'monthToDate'}
+    <input type="hidden" name="currency" value={data.focus.currency} />
+    <input type="hidden" name="dimension" value={data.focus.dimension} />
+  {/if}
   <button class="button button-secondary" type="submit">{t(locale, 'common.apply')}</button>
   {#if data.focus}
     <a class="button button-secondary" href={fullReportLink}>{t(locale, 'common.clear')}</a>
@@ -198,7 +208,7 @@
     <h3 id={headingId}>{t(locale, heading)}</h3>
     {#if noTaggedZones}
       <p class="panel-note">{t(locale, 'costChanges.cloudflareZonesUntagged')}</p>
-    {:else if aimlapi && dimension === 'projects'}
+    {:else if (oci || aimlapi) && dimension === 'projects'}
       <p class="panel-note">{t(locale, 'costChanges.aimlapiProjectHelp')}</p>
     {:else if vercel && dimension === 'projects'}
       <p class="panel-note">{t(locale, 'costChanges.vercelProjectHelp')}</p>
@@ -273,7 +283,8 @@
   </p>
 {/snippet}
 
-<section class="panel panel-detail" aria-labelledby="cost-change-periods" data-aimlapi-cost-comparison={aimlapi ? '' : undefined}>
+<section class="panel panel-detail" aria-labelledby="cost-change-periods" data-aimlapi-cost-comparison={aimlapi ? '' : undefined}
+  data-oci-comparison-state={oci ? report.state : undefined}>
   <header class="panel-heading">
     <div>
       <h2 id="cost-change-periods">{providerName}</h2>
@@ -290,7 +301,8 @@
     </div>
     {#if sourceLink}
       <a href={sourceLink} data-vercel-comparison-source={vercel ? '' : undefined}
-        data-aimlapi-comparison-source={aimlapi ? '' : undefined}>{t(locale, 'costChanges.source')}</a>
+        data-aimlapi-comparison-source={aimlapi ? '' : undefined}
+        data-oci-comparison-source={oci ? '' : undefined}>{t(locale, 'costChanges.source')}</a>
     {/if}
   </header>
   {#if report.windows}
@@ -315,7 +327,7 @@
       {:else if vercel && report.state === 'unavailable' && historyLink}
         <a class="button button-secondary mt-3" href={historyLink}>{t(locale, 'history.title')}</a>
       {:else if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection) &&
-        (!(moonshot || vercel || aimlapi) || !data.connections.length)}
+        (!oci || !data.connectionId) && (!(moonshot || vercel || aimlapi) || !data.connections.length)}
         <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
           {t(locale, 'connections.add')}
         </a>
@@ -329,6 +341,12 @@
       {#if historyLink}
         <a href={historyLink}>{t(locale, 'history.title')}</a>
       {/if}
+    </p>
+  {/if}
+  {#if data.ociHistoryHref}
+    <p class="panel-note">
+      {t(locale, 'costChanges.ociHistoryHint')}
+      <a href={data.ociHistoryHref} data-oci-comparison-history>{t(locale, 'history.title')}</a>
     </p>
   {/if}
   {#if aimlapi && historyLink && (report.state === 'unavailable' || report.gaps.length || missingAimlapiModels)}

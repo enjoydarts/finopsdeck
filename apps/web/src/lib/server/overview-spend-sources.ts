@@ -3,7 +3,7 @@ import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadAimlapiCostEvidence, loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
-import { evidenceWindowCurrencies, loadDailyCostEvidence, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, loadDailyCostEvidence, loadOciComparisonEvidence, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { historyDate } from './history.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
@@ -153,8 +153,9 @@ export async function readOverviewSpendEvidence(db:D1Database,providerId:string,
       return loadVercelCostEvidence(db,windows ?? current,observedThrough,connectionId,{currentStart:selected.currentStart});
     case 'openai':
       return loadOpenAiComparisonEvidence(db,selected);
-    case 'anthropic':
-    case 'oci': {
+    case 'oci':
+      return loadOciComparisonEvidence(db,selected);
+    case 'anthropic': {
       const evidence = await loadDailyCostEvidence(db,{provider:providerId,...selected,canonicalObservedAt:true,limitReportedAmount:true,limitInput:true});
       const rows = evidence.rows.filter(row => /^-?\d+(?:\.\d+)?$/.test(row.amount) &&
         Date.parse(row.observedAt)>=Date.parse(row.chargeEnd));

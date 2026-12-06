@@ -3,6 +3,7 @@ import type { CostChangeReading } from '../../../../../packages/pricing/src/cost
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { projectRulesAt, uniqueAimlapiProjectCharge } from './project-history.ts';
+import { filterOciComparisonPeers } from './oci-comparison-peer-evidence.ts';
 import { activeOpenRouterLedgerDay, isOpenRouterLedgerAmount, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
 export const dailyCostReportLimit = 512;
@@ -16,6 +17,7 @@ const midnight = (date: string) => date + 'T00:00:00.000Z';
 interface LedgerRow {
   accountCount: number;
   inputOverflow: number;
+  ociPayerCount: number;
   connectionId: string | null;
   connectionLabel: string | null;
   billingAccountKey: string | null;
@@ -174,12 +176,26 @@ export async function loadDailyCostEvidence(db: D1Database, options:LedgerOption
 }
 
 export async function loadOpenAiComparisonEvidence(db:D1Database,options:Omit<LedgerOptions,'provider'>):Promise<DailyCostEvidenceReport> {
-  const evidence = await readDailyCostEvidence(db,{...options,provider:'openai',canonicalObservedAt:true,limitReportedAmount:true},true);
+  const evidence = await readDailyCostEvidence(db,{...options,provider:'openai',canonicalObservedAt:true,limitReportedAmount:true},'openai');
   // Retain currencies witnessed by ineligible receipts for gap reporting.
   return {...evidence,rows:evidence.rows.filter(({amount})=>/^-?\d+(?:\.\d+)?$/.test(amount))};
 }
 
-async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,openAiComparison?:true):Promise<DailyCostEvidenceReport> {
+export async function loadOciComparisonEvidence(db:D1Database,options:Omit<LedgerOptions,'provider'>):Promise<DailyCostEvidenceReport> {
+  const {comparisonPayer,...evidence}=await readDailyCostEvidence(db,{...options,provider:'oci',canonicalObservedAt:true,
+    limitReportedAmount:true,limitInput:true},'oci');
+  if (evidence.state!=='ready') return evidence;
+  const local=evidence.rows.filter(row=>/^-?\d+(?:\.\d+)?$/.test(row.amount) &&
+    Number.isFinite(Date.parse(row.date)) && new Date(row.date).toISOString().slice(0,10)===row.date);
+  // Legacy named payer metadata remains locally readable. Cross-connection assertions
+  // require the saved tenancy digest from the provider cost mapping.
+  if (!local.length || !comparisonPayer || !/^[a-f0-9]{64}$/.test(comparisonPayer)) return {...evidence,rows:local};
+  const rows=await filterOciComparisonPeers(db,evidence.connection.id,comparisonPayer,options.observedThrough,local,dailyCostReportLimit);
+  return rows===null ? {state:'too_many',connection:evidence.connection,currencies:[],rows:[]} : {...evidence,rows};
+}
+
+async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,comparison?:'openai'|'oci'):
+Promise<DailyCostEvidenceReport & {comparisonPayer?:string}> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId,includeReportedForecastIdentity} = options;
   const oci = provider === 'oci';
   const openai = provider === 'openai';
@@ -205,10 +221,12 @@ async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,openAiC
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
-      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:limitInput,openAiComparison,
+      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:limitInput,openAiComparison:comparison==='openai' ? true : undefined,
       exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
       ${openai || limitInput && (oci || provider==='anthropic') ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
+      ${comparison==='oci' ? `(SELECT count(DISTINCT billing_account_key) FROM inputs WHERE mapping_version=?2 AND source_ref=?3
+        AND billing_account_key IS NOT NULL AND billed_cost IS NULL) AS ociPayerCount,` : ''}
       r.source_record_key AS sourceRecordKey,r.source_revision AS sourceRevision,
       ${includeReportedForecastIdentity ? 'a.generation' : 'NULL'} AS forecastGeneration,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,${amount} AS amount,r.observed_at AS observedAt,
@@ -224,10 +242,12 @@ async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,openAiC
   const account = results[0]!;
   if (account.accountCount === 0) return empty('no_connection');
   const payers = oci ? new Set(results.flatMap(row=>row.billingAccountKey ? [row.billingAccountKey] : [])) : null;
-  if (account.accountCount !== 1 || (payers?.size ?? 0)>1) {
-    return empty('ambiguous_scope');
-  }
+  if (account.accountCount !== 1) return empty('ambiguous_scope');
   const connection = {id:account.connectionId!,label:account.connectionLabel!};
+  if (comparison==='oci' && account.inputOverflow) return empty('too_many',connection);
+  if ((payers?.size ?? 0)>1 || comparison==='oci' && account.ociPayerCount>1) {
+    return empty('ambiguous_scope',comparison==='oci' && connectionId!==undefined ? connection : null);
+  }
   if (account.inputOverflow || results.length > dailyCostReportLimit) return empty('too_many',connection);
 
   function canonicalInstant(value:string|null) {
@@ -244,11 +264,17 @@ async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,openAiC
         row.sourceRevision===null && (oci ? /^[a-f0-9]{64}$/.test(row.billingAccountKey ?? '') : openai && row.billingAccountKey===null)) &&
       {forecastEligible:true as const})
   }]);
-  if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
+  if (includeProjects) {
+    const capped=new Set(rows.filter(row=>row.projects.length>projectRulesLimit).map(row=>row.currency));
+    if (capped.size && comparison!=='oci') return empty('too_many',connection);
+    // Withhold partial allocations for the currency while retaining its reported totals.
+    for (const row of rows) if (capped.has(row.currency)) row.projects=[];
+  }
   const currencies = [...new Set(results.flatMap(row => row.currency ? [row.currency] : []))].sort();
   // A rejected winning revision still establishes the latest published interval.
   const latestChargeEnd = options.includeLatestChargeEnd ? results.at(-1)?.chargeEnd : null;
-  return {state:'ready',connection,rows,currencies,...(latestChargeEnd && {latestChargeEnd}),...evidenceWindowCurrencies(options.currentStart,results),...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
+  return {state:'ready',connection,rows,currencies,
+    ...(comparison==='oci' && {comparisonPayer:payers?.values().next().value}),...(latestChargeEnd && {latestChargeEnd}),...evidenceWindowCurrencies(options.currentStart,results),...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
     {reportedForecastIdentity:{generation:account.forecastGeneration,billingAccountKey:payers?.values().next().value ?? null}})};
 }
 

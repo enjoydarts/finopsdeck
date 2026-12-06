@@ -87,7 +87,7 @@
       <DashboardAttention {locale} {timeZone} attention={data.scopedAttention} expanded={data.attentionExpanded}
         breakdownRequested={data.breakdownRequested} filters={data.filters.filters} />
     {:else if widget.id === 'financialSummary' && data.scopedSpend}
-      <OverviewScopedSpend report={data.scopedSpend} {locale} />
+      <OverviewScopedSpend report={data.scopedSpend} ociDetails={data.scopedOciDetails} {locale} />
     {:else if widget.id === 'monthOutlook'}
       {#if data.scopedForecast}<OverviewScopedForecast report={data.scopedForecast} {locale} />{/if}
       {#if data.scopedFixedCosts}<OverviewScopedFixedCosts report={data.scopedFixedCosts} {locale} />{/if}

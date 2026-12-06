@@ -22,6 +22,8 @@ import { loadOverviewScopedForecast } from '$lib/server/overview-scoped-forecast
 import { loadOverviewScopedFixedCosts } from '$lib/server/overview-scoped-fixed-costs';
 import { loadOverviewScopedResourceOutlook } from '$lib/server/overview-scoped-resource-outlook';
 import { loadOverviewScopedSpend } from '$lib/server/overview-scoped-spend';
+import { overviewSpendComparisonWindows } from '$lib/server/overview-spend-model';
+import { overviewSpendSource } from '$lib/server/overview-spend-sources';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 
 const target = {kind:'overview'} as const;
@@ -97,12 +99,19 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     }) : null,
     shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyDashboardResourceOutlook
   ]);
+  const scopedOciWindows = scopedSpend?.providerId === 'oci' && !scopedSpend.project ? scopedSpend.comparison?.windows : undefined;
+  const ociSource = scopedOciWindows ? overviewSpendSource('oci',now) : null;
+  const fullOciComparison = scopedOciWindows && ociSource
+    ? overviewSpendComparisonWindows({...scopedOciWindows.current,to:ociSource.today},ociSource) : null;
+  const scopedOciDetails = Boolean(fullOciComparison && scopedOciWindows &&
+    fullOciComparison.current.to === scopedOciWindows.current.to &&
+    fullOciComparison.previous.to === scopedOciWindows.previous.to);
   return {
     ...data, monthEndForecast, vercelForecastScope, aimlapiForecastScope, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedForecast, scopedFixedCosts, scopedBudget, scopedResources, scopedAttention,
+    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedOciDetails, scopedForecast, scopedFixedCosts, scopedBudget, scopedResources, scopedAttention,
     layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
     layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };

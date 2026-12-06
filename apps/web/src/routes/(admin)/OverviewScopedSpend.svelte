@@ -4,7 +4,7 @@
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import type { PageData } from './$types';
 
-  let { report, locale }: {report: NonNullable<PageData['scopedSpend']>; locale: Locale} = $props();
+  let { report, locale, ociDetails }: {report: NonNullable<PageData['scopedSpend']>; locale: Locale; ociDetails: boolean} = $props();
 
   const comparison = $derived(report.comparison);
 
@@ -212,6 +212,14 @@
                   </div>
                 {/if}
               </dl>
+              {#if ociDetails && report.connection && series.delta !== null}
+                {@const {currency} = series}
+                {@const query = new URLSearchParams({provider:'oci', period:'monthToDate', currency, dimension:'services',
+                  connectionId:report.connection.id})}
+                <a href={'/costs/changes?' + query + '#cost-change-' + currency + '-services'} data-oci-comparison-detail>
+                  {t(locale, 'costChanges.services')}
+                </a>
+              {/if}
             </li>
           {/each}
         </ul>

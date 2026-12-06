@@ -9,6 +9,7 @@ import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts'
 import { loadDashboardProjectCosts } from '../src/lib/server/dashboard-project-costs.ts';
 import { loadDashboardFilterState } from '../src/lib/server/dashboard-filters.ts';
 import { loadOverviewScopedSpend } from '../src/lib/server/overview-scoped-spend.ts';
+import { readOverviewSpendEvidence } from '../src/lib/server/overview-spend-sources.ts';
 import { uniqueAimlapiProjectCharge } from '../src/lib/server/project-history.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
@@ -25,12 +26,16 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moo
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
   const queries: string[] = [];
+  const plans: string[] = [];
   const db = {prepare(query: string) {
     queries.push(query);
     return {
       all: async () => ({results:sql.prepare(query).all()}),
       bind: (...values: SQLInputValue[]) => ({
-        all: () => ({results:sql.prepare(query).all(...values)}),
+        all: () => {
+          plans.push(...sql.prepare('EXPLAIN QUERY PLAN '+query).all(...values).map(({detail})=>String(detail)));
+          return {results:sql.prepare(query).all(...values)};
+        },
         first: () => sql.prepare(query).get(...values) ?? null
       })
     };
@@ -61,7 +66,7 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moo
     sql.prepare('INSERT OR REPLACE INTO oci_cost_detail_receipts VALUES (?,?,?,?)')
       .run('one',key,receipt,details === null ? null : JSON.stringify(details));
   }
-  return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
+  return {db,sql,queries,plans,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
 
 const aimlapiRef = 'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions';
@@ -829,12 +834,14 @@ test('OCI detail and overview wait for eligible days in the current UTC month', 
     const detail = await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now});
     assert.equal(detail.state,'unavailable');
     assert.equal(detail.windows,null);
+    assert.equal(detail.connection?.id,'one');
     const reports = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'oci'}]});
     assert.deepEqual(reports,[{
       provider:'oci',connection:null,windows:null,state:'waiting_for_period',comparisons:[],gaps:[],more:false
     }]);
   }
-  assert.equal(f.queries.length,0);
+  assert.equal(f.queries.length,3);
+  assert.ok(f.queries.every(query=>query.includes('FROM connections') && query.includes('LIMIT 2') && !query.includes('cost_records')));
 });
 
 test('the dashboard uses one native ledger read per listed comparison provider, with exact detail parity', async () => {
@@ -1036,7 +1043,9 @@ test('dashboard keeps chart and service evidence when historical project rules e
   assert.equal(report?.comparisons[0]?.samples.length,2);
   assert.deepEqual(report?.breakdowns?.USD?.projects,{state:'too_many'});
   assert.equal(report?.breakdowns?.USD?.services.state,'ready');
-  assert.equal((await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now})).state,'too_many');
+  const full=await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now});
+  assert.equal(full.state,'ready');
+  assert.deepEqual(full.comparisons[0]?.projects,{items:[],residual:{current:'0',previous:'0',delta:'0'}});
   f.sql.exec('DROP TABLE project_allocation_history');
   const [unavailable] = await loadDashboardCostComparison(f.db,options);
   assert.deepEqual(unavailable?.breakdowns?.USD?.projects,{state:'unavailable'});
@@ -1293,6 +1302,255 @@ test('OCI uses the delayed UTC day and same-receipt detail with disjoint service
   assert.equal(usd.resources.residual.delta,'0');
   assert.equal(usd.projects.residual.delta,'3');
   assert.equal(report.comparisons.find(({currency}) => currency === 'JPY')?.delta,'-1');
+});
+
+const ociDay='2026-12-03';
+const ociPrevious='2026-12-02';
+const ociOptions={provider:'oci',period:'day',now} as const;
+const ociPayer='a'.repeat(64);
+const ociOtherPayer='b'.repeat(64);
+
+function ociReported(f:ReturnType<typeof fixture>,id:string,date:string,amount:string,observedAt=now.toISOString(),
+  account=ociPayer,currency='USD') {
+  const key=JSON.stringify(['oci.daily_cost','account',currency,midnight(date),tomorrow(date)]);
+  const {changes}=f.sql.prepare(`UPDATE cost_records SET reported_cost=?,observed_at=?,billing_account_key=?
+    WHERE connection_id=? AND source_record_key=?`).run(amount,observedAt,account,id,key);
+  if (!changes) f.reading({id,date,amount,observedAt,account,currency,key});
+}
+
+test('explicit OCI selection limits the account, historic allocation and details to one connection',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  f.connect('two');
+  f.sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES ('other-provider','openai','Other','connected','2026-01-01',0);
+    INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','selected','Selected project',5000,'2026-12-03'),
+           ('two','neighbor','Neighbor project',5000,'2026-12-02');`);
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociDay,'13');
+  ociReported(f,'one','2026-12-04','999');
+  ociReported(f,'two',ociPrevious,'0',now.toISOString(),ociOtherPayer);
+  ociReported(f,'two',ociDay,'-0.125',now.toISOString(),ociOtherPayer);
+  f.detail(ociPrevious,'oci.daily_service_cost','service/Compute','3');
+  f.detail(ociDay,'oci.daily_service_cost','service/Compute','4');
+  f.detail(ociDay,'oci.daily_service_cost','service/Neighbor','777');
+  f.sql.exec("UPDATE observations SET connection_id='two' WHERE resource_id='service/Neighbor'");
+  const read=(connectionId?:string)=>loadCostChanges(f.db,{...ociOptions,connectionId});
+  const first=await read('one');
+  assert.equal(first.state,'ready');
+  assert.equal(first.connection?.id,'one');
+  assert.deepEqual(first.comparisons.map(row=>[row.previous,row.current,row.delta]),[['10','13','3']]);
+  assert.deepEqual(first.comparisons[0]?.services.items.map(({id})=>id),['service/Compute']);
+  assert.deepEqual(first.comparisons[0]?.projects.items.map(({id,delta})=>[id,delta]),[['selected','6.5']]);
+  const detail=await loadFocusedCostChanges(f.db,{...ociOptions,connectionId:'one',currency:'USD',dimension:'services'});
+  assert.equal(detail.detailState,'ready');
+  assert.deepEqual(detail.comparisons[0]?.services,first.comparisons[0]?.services);
+  const second=await read('two');
+  assert.deepEqual(second.comparisons.map(({previous,current,delta})=>[previous,current,delta]),[['0','-0.125','-0.125']]);
+  assert.equal((await read()).state,'ambiguous_scope');
+  assert.equal((await read('missing')).state,'no_connection');
+  assert.equal((await read('other-provider')).state,'no_connection');
+  const waiting={...ociOptions,period:'monthToDate',now:new Date('2026-12-02T00:00:00.000Z')} as const;
+  assert.equal((await loadCostChanges(f.db,{...waiting,connectionId:'missing'})).state,'no_connection');
+  assert.equal((await loadCostChanges(f.db,{...waiting,connectionId:'one'})).connection?.id,'one');
+  f.sql.prepare(`UPDATE cost_records SET billing_account_key=? WHERE connection_id='one' AND charge_period_start=?`)
+    .run(ociOtherPayer,midnight(ociDay));
+  const mixed=await read('one');
+  assert.equal(mixed.state,'ambiguous_scope');
+  assert.equal(mixed.connection?.id,'one');
+});
+
+test('OCI month-start without a comparison window still resolves its bounded inventory',async()=>{
+  using f=fixture('oci');
+  const before={provider:'oci',period:'monthToDate',now:new Date('2026-12-02T00:00:00.000Z')} as const;
+  const read=()=>loadCostChanges(f.db,before);
+  assert.equal((await read()).state,'no_connection');
+  f.connect();
+  const only=await read();
+  assert.equal(only.state,'unavailable');
+  assert.equal(only.windows,null);
+  assert.deepEqual(only.connection,{id:'one',label:'one'});
+  f.connect('two');
+  const many=await read();
+  assert.equal(many.state,'ambiguous_scope');
+  assert.equal(many.connection,null);
+  assert.ok(f.queries.every(query=>query.includes('LIMIT 2')));
+  const [overview]=await loadDashboardCostComparison(f.db,{now:before.now,connections:[{providerId:'oci'}]});
+  assert.equal(overview?.state,'waiting_for_period');
+});
+
+test('OCI comparisons and scoped Overview veto proven peer corrections without borrowing amounts',async()=>{
+  using f=fixture('oci');
+  for (const id of ['one','same','unrelated','no-day-proof']) f.connect(id);
+  const read=()=>loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  const overview=()=>readOverviewSpendEvidence(f.db,'oci','one',{start:ociPrevious,end:'2026-12-04'},now);
+  const baseAt='2026-12-06T01:00:00.000Z';
+  ociReported(f,'one',ociPrevious,'10',baseAt);
+  ociReported(f,'one',ociDay,'13',baseAt);
+  ociReported(f,'same',ociDay,'13.0',baseAt);
+  ociReported(f,'unrelated',ociDay,'777','2026-12-06T14:00:00.000Z',ociOtherPayer);
+  assert.equal((await read()).comparisons[0]?.delta,'3');
+
+  const corrected='2026-12-06T02:00:00.000Z';
+  ociReported(f,'same',ociDay,'99',corrected);
+  assert.deepEqual((await read()).gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
+  assert.deepEqual((await overview())?.rows.map(({amount})=>amount),['10']);
+  ociReported(f,'one',ociDay,'0','2026-12-06T03:00:00.000Z');
+  ociReported(f,'same',ociDay,'77','2026-12-06T15:00:00.001Z');
+  assert.deepEqual((await read()).comparisons.map(({current,previous})=>[current,previous]),[['0','10']]);
+
+  ociReported(f,'same',ociDay,'0','2026-12-06T04:00:00.000Z',ociPayer,'EUR');
+  assert.equal((await read()).state,'unavailable');
+  const absence=f.sql.prepare('INSERT INTO oci_cost_empty_receipts VALUES (?,?,?)');
+  ociReported(f,'one',ociDay,'-1.000000000000000005','2026-12-06T06:00:00.000Z');
+  absence.run('no-day-proof',ociDay,'2026-12-06T08:00:00.000Z');
+  assert.equal((await read()).comparisons[0]?.current,'-1.000000000000000005');
+  absence.run('same',ociDay,'2026-12-06T07:00:00.000Z');
+  assert.equal((await read()).comparisons[0]?.current,'-1.000000000000000005');
+
+  ociReported(f,'one',ociDay,'0','2026-12-06T08:00:00.000Z');
+  assert.equal((await read()).comparisons[0]?.current,'0');
+  absence.run('one',ociDay,'2026-12-06T09:00:00.000Z');
+  assert.equal((await read()).state,'unavailable');
+  f.sql.prepare(`DELETE FROM cost_records WHERE connection_id='one' AND charge_period_start=?`).run(midnight(ociDay));
+  assert.deepEqual((await overview())?.rows.map(({amount})=>amount),['10']);
+});
+
+test('OCI withholds a proven peer currency partition mismatch even when the selected amount agrees',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  f.connect('peer');
+  const earlier='2026-12-06T00:00:00.000Z';
+  const selected='2026-12-06T01:00:00.000Z';
+  const later='2026-12-06T02:00:00.000Z';
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociPrevious,'1',now.toISOString(),ociPayer,'EUR');
+  ociReported(f,'one',ociDay,'13',selected);
+  ociReported(f,'peer',ociDay,'13',earlier);
+  ociReported(f,'peer',ociDay,'5',earlier,ociPayer,'EUR');
+  const read=()=>loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal((await read()).comparisons[0]?.delta,'3');
+
+  ociReported(f,'peer',ociDay,'13.0',selected);
+  assert.equal((await read()).comparisons[0]?.delta,'3');
+  ociReported(f,'peer',ociDay,'5',selected,ociPayer,'EUR');
+  assert.equal((await read()).state,'unavailable');
+  ociReported(f,'peer',ociDay,'13.0',later);
+  ociReported(f,'peer',ociDay,'5',later,ociPayer,'EUR');
+  assert.equal((await read()).state,'unavailable');
+  ociReported(f,'one',ociDay,'13',later);
+  ociReported(f,'one',ociDay,'5.00',later,ociPayer,'EUR');
+  assert.deepEqual((await read()).comparisons.map(({currency,delta})=>[currency,delta]),[['EUR','4'],['USD','3']]);
+});
+
+test('an unverified OCI peer receipt preserves the previous coherent conflict without certifying a partial partition',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  f.connect('peer');
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociDay,'13','2026-12-06T01:00:00.000Z');
+  ociReported(f,'peer',ociDay,'77','2026-12-06T02:00:00.000Z');
+  f.reading({id:'peer',date:ociDay,account:ociPayer,observedAt:'2026-12-06T02:00:00.000Z',
+    key:'unrelated-source',currency:'EUR',amount:'999',source:'https://example.invalid/report'});
+  const read=()=>loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal((await read()).state,'unavailable');
+  ociReported(f,'peer',ociDay,'1e2','2026-12-06T03:00:00.000Z',ociPayer,'EUR');
+  assert.equal((await read()).state,'unavailable');
+
+  ociReported(f,'peer',ociDay,'13','2026-12-06T04:00:00.000Z');
+  assert.equal((await read()).comparisons[0]?.current,'13');
+  ociReported(f,'peer',ociDay,'77','2026-12-06T05:00:00.000Z');
+  ociReported(f,'peer',ociDay,'1e2','2026-12-06T05:00:00.000Z',ociPayer,'EUR');
+  assert.equal((await read()).comparisons[0]?.current,'13');
+  ociReported(f,'peer',ociDay,'5','2026-12-06T05:00:00.000Z',ociPayer,'EUR');
+  assert.equal((await read()).state,'unavailable');
+});
+
+test('an OCI peer empty receipt after silent credential rotation cannot withdraw another connection',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  f.connect('peer');
+  const dated='2026-12-06T00:00:00.000Z';
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociDay,'13','2026-12-06T10:00:00.000Z');
+  ociReported(f,'peer',ociDay,'13',dated);
+  f.sql.exec("UPDATE connections SET generation=1 WHERE id='peer'");
+  f.sql.prepare('INSERT INTO oci_cost_empty_receipts VALUES (?,?,?)').run('peer',ociDay,'2026-12-06T12:00:00.000Z');
+  const report=await loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal(report.state,'ready');
+  assert.equal(report.comparisons[0]?.delta,'3');
+});
+
+test('OCI payer and connection seeks stay bounded even when unrelated tenancies have many daily revisions',async()=>{
+  using f=fixture('oci');
+  for (const id of ['one','same','unrelated']) f.connect(id);
+  const cutoff='2026-12-06T00:00:00.000Z';
+  ociReported(f,'one',ociDay,'13',cutoff);
+  ociReported(f,'one',ociPrevious,'10','2026-12-05T00:00:00.000Z');
+  ociReported(f,'same',ociDay,'13',cutoff);
+  const revisions=(id:string,account:string,count:number)=>{
+    for (let i=0;i<count;i++) f.reading({id,account,date:ociDay,amount:'55',key:String(i),
+      observedAt:new Date(Date.parse(cutoff)+i+1).toISOString()});
+  };
+  revisions('unrelated',ociOtherPayer,513);
+  const read=()=>loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal((await read()).comparisons[0]?.delta,'3');
+  assert.ok(f.plans.some(plan=>plan.includes('SEARCH m USING INDEX oci_cost_anomaly_scope_by_day (connection_id=? AND charge_period_start>?')));
+  assert.ok(f.plans.some(plan=>plan.includes('SEARCH m USING INDEX oci_comparison_peer_by_payer_day (billing_account_key=? AND charge_period_start=?')));
+  revisions('same',ociPayer,513);
+  assert.equal((await read()).state,'too_many');
+});
+
+test('selected OCI requires 48 hours for each receipt and caps local revisions before ranking',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  const cutoff='2026-12-06T00:00:00.000Z';
+  const read=()=>loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  ociReported(f,'one',ociPrevious,'0','2026-12-05T00:00:00.000Z');
+  ociReported(f,'one',ociDay,'13','2026-12-05T23:59:59.999Z');
+  assert.deepEqual((await read()).gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
+  ociReported(f,'one',ociDay,'-0.000000000000000005',cutoff);
+  assert.equal((await read()).comparisons[0]?.delta,'-0.000000000000000005');
+  for (let i=0;i<511;i++) {
+    f.reading({account:ociPayer,date:ociDay,amount:'13',key:'history-'+i,
+      observedAt:new Date(Date.parse(cutoff)+i+1).toISOString()});
+  }
+  assert.equal((await read()).state,'too_many');
+});
+
+test('OCI project evidence overflow keeps exact account totals in the selected currency',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociDay,'13');
+  f.sql.exec(`WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id<129)
+    INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    SELECT 'one','project-' || id,'Project ' || id,1,'2026-12-03T00:00:00.000Z' FROM ids`);
+  const result=await loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal(result.state,'ready');
+  assert.deepEqual(result.comparisons[0]?.projects,{items:[],residual:{current:'13',previous:'10',delta:'3'}});
+  const focused=await loadFocusedCostChanges(f.db,{...ociOptions,connectionId:'one',currency:'USD',dimension:'projects'});
+  assert.equal(focused.detailState,'too_many');
+  assert.equal(focused.comparisons[0]?.delta,'3');
+});
+
+test('OCI keeps its account total when full project rows would exceed the response budget',async()=>{
+  using f=fixture('oci');
+  f.connect();
+  ociReported(f,'one',ociPrevious,'10');
+  ociReported(f,'one',ociDay,'13');
+  const insert=f.sql.prepare(`INSERT INTO project_allocation_history
+    (connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES ('one',?,?,1,?,?)`);
+  for (let i=0;i<126;i++) {
+    insert.run('previous-'+i,'履歴'.repeat(38),midnight(ociPrevious),midnight(ociDay));
+    insert.run('current-'+i,'当月'.repeat(38),midnight(ociDay),null);
+  }
+  const result=await loadCostChanges(f.db,{...ociOptions,connectionId:'one'});
+  assert.equal(result.state,'ready');
+  assert.deepEqual(result.comparisons[0]?.projects,{items:[],residual:{current:'13',previous:'10',delta:'3'}});
+  assert.ok(Buffer.byteLength(JSON.stringify(result))<=64*1024);
 });
 
 test('OCI keeps the total when an account-only revision replaces detailed readings', async () => {

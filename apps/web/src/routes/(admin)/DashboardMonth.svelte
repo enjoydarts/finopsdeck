@@ -140,7 +140,7 @@
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
-    if (report.connection && (report.provider === 'cloudflare' || report.provider === 'openai' ||
+    if (report.connection && (report.provider === 'oci' || report.provider === 'cloudflare' || report.provider === 'openai' ||
       report.provider === 'github' || report.provider === 'openrouter' || report.provider === 'moonshot' ||
       report.provider === 'vercel' || report.provider === 'aimlapi')) {
       query.set('connectionId', report.connection.id);
@@ -307,7 +307,7 @@
           {/if}
           {#if !moonshotProducts || group.residual.current !== '0' || group.residual.previous !== '0'}
             <tr data-overview-breakdown-remainder="residual" data-overview-breakdown-delta={group.residual.delta}>
-              <th scope="row">{t(locale, remainder)}</th>
+              <th scope="row">{t(locale, report.provider === 'oci' && dimension === 'projects' ? 'costChanges.residual' : remainder)}</th>
               {@render breakdownAmounts(group.residual, currency)}
             </tr>
           {/if}
