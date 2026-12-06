@@ -46,7 +46,7 @@ function fixture() {
       .run(target.metricId, observedAt, monthStart, dayTwo);
   }
   function legacyRule() {
-    sql.prepare(`INSERT INTO budget_rules VALUES ('cf','account',?,'USD','account','daily','10',0,'initial')`).run(target.metricId);
+    sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('cf','account',?,'USD','account','daily','10',0,'initial')`).run(target.metricId);
     sql.prepare(`INSERT INTO budget_observations VALUES
       ('cf','account',?,'USD',0,'account','daily',?,?,'12',?,'12',?,?,NULL)`)
       .run(target.metricId, monthStart, monthEnd, observedAt, monthStart, dayTwo);

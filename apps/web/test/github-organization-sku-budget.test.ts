@@ -47,7 +47,7 @@ function fixture(resource:string) {
   sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,
     completeness,observed_at,period_start,period_end) VALUES ('app',?,?,'cost','4','money','USD','api','actual','resource','complete',?,?,?)`)
     .run(resource+suffix,skuMetric,at,second,third);
-  sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','resource','daily','9',0,'revision')`).run(resource+suffix,skuMetric);
+  sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','resource','daily','9',0,'revision')`).run(resource+suffix,skuMetric);
   sql.prepare(`INSERT INTO budget_observations VALUES ('app',?,?,'USD',0,'resource','daily',?,
     '2027-01-01T00:00:00.000Z','99',?,'4',?,?,NULL)`).run(resource+suffix,skuMetric,first,at,second,third);
   const read = async () => (await loadDashboardBudget(db,{now})).rows[0]?.amount;

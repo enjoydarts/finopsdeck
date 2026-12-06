@@ -1275,7 +1275,7 @@ test('dashboard budget preview picks exceeded bills within its bounded rule samp
   const [target] = await budgetRuleSettings(db);
   assert.equal(await saveBudgetRule(db,target,'','1',false),'saved');
   await collect(at,{month_to_date_usage:'1.000000000000000001',generated_at:at});
-  const insert = sqlite.prepare("INSERT INTO budget_rules VALUES (?,?,'example.cost','JPY','resource','daily','10',0,'initial')");
+  const insert = sqlite.prepare("INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES (?,?,'example.cost','JPY','resource','daily','10',0,'initial')");
   for (let i = 0; i < 8; i++) insert.run('c','a' + i);
   sqlite.exec("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('a','fixture','Demo','connected','2026-01-01',0)");
   insert.run('a','a');
@@ -1730,7 +1730,7 @@ test('Cloudflare dated billing history reconciles a saved budget, hysteresis and
   using close = {[Symbol.dispose]:() => sqlite.close()};
   const metric = 'cloudflare.daily_billed_usage_cost';
   const anchor = '2026-12-01T00:00:00.000Z';
-  sqlite.prepare("INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','100',1,'initial')").run(metric);
+  sqlite.prepare("INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('c','account',?,'USD','account','daily','100',1,'initial')").run(metric);
   sqlite.exec("INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','r','fixture',1)");
   async function revise(date:string,at:string,amount:string|null) {
     const start = date + 'T00:00:00.000Z';
@@ -1790,7 +1790,7 @@ test('Cloudflare automatic billing reconciles product and account rules from one
   const {all,collect,sqlite} = await fixture('cloudflare',{apiKey:'fixture',accountId});
   using close = {[Symbol.dispose]:() => sqlite.close()};
   sqlite.exec(`UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id='c',cloudflare_daily_billing_enabled=1;
-    INSERT INTO budget_rules VALUES
+    INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES
       ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','7',1,'a'),
       ('c','account','cloudflare.daily_workers_billed_usage_cost','USD','account','daily','4',0,'b');
     INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','r','fixture',1)`);
@@ -1840,7 +1840,7 @@ test('Cloudflare rechecks the rule, lease, winning receipt, and each currency pr
   sqlite.exec(`UPDATE connections SET lease_token='fixture';
     INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('peer','cloudflare','P','connected','fixture',0);
     INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c','2026-12-02','2026-12-02','pending');
-    INSERT INTO budget_rules VALUES
+    INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES
       ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','7',1,'usd-rule'),
       ('c','account','cloudflare.daily_billed_usage_cost','EUR','account','daily','10',1,'eur-rule')`);
   const insert = sqlite.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
@@ -1884,7 +1884,7 @@ test('Cloudflare preserves a queued alert when a peer restores an earlier day du
     INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('peer','cloudflare','P','connected','fixture',0);
     INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c','2026-12-02','2026-12-02','pending');
     INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','fixture',1);
-    INSERT INTO budget_rules VALUES ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','10',1,'rule')`);
+    INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('c','account','cloudflare.daily_billed_usage_cost','USD','account','daily','10',1,'rule')`);
   const charge = (amount:string) => JSON.stringify([['USD',metric,amount,anchor,false]]);
   const put = sqlite.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
     (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,'payer',?)`);

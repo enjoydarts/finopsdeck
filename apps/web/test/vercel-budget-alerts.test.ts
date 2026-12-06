@@ -46,7 +46,7 @@ async function fixture() {
       return result;
     } catch (cause) {sql.exec('ROLLBACK'); throw cause;}
   }} as unknown as D1Database;
-  const rule = () => sql.exec(`INSERT INTO budget_rules VALUES ('v','account','vercel.daily_billed_cost','USD',
+  const rule = () => sql.exec(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('v','account','vercel.daily_billed_cost','USD',
       'account','daily','100',1,'original')`);
   async function collect(at:string,billed:string|null,historyDate?:string,captureClock?:()=>string) {
     const leaseToken = crypto.randomUUID();

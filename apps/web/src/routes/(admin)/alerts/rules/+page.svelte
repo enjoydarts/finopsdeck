@@ -45,8 +45,8 @@
     return JSON.stringify([target.resourceId, target.metricId, target.currency]);
   }
 
-  function budgetTargetValue(target: { connectionId: string; resourceId: string; metricId: string; currency: string }) {
-    return JSON.stringify([target.connectionId, target.resourceId, target.metricId, target.currency]);
+  function budgetTargetValue(target: { connectionId: string; resourceId: string; metricId: string; currency: string; payerToken?: string }) {
+    return JSON.stringify([target.connectionId, target.resourceId, target.metricId, target.currency, ...(target.payerToken ? [target.payerToken] : [])]);
   }
 </script>
 
@@ -381,6 +381,9 @@
     <div class="mt-5">
       <h3>{target.label}</h3>
       <p class="table-secondary">{providerText(locale, target.providerId, target.metricId)} · {target.resourceId} · {target.currency}</p>
+      {#if target.providerId === 'moonshot'}
+        <p class="panel-note">{t(locale, 'alertRules.budgetMoonshotLocal')}</p>
+      {/if}
       {#if !target.available}
         <p class="panel-note">{t(locale, 'alertRules.budgetMissing')}</p>
       {/if}

@@ -31,7 +31,7 @@ function fixture(provider: 'openai' | 'openrouter') {
       .run(id,provider,id,monthStart);
   }
   connect('one');
-  sql.prepare(`INSERT INTO budget_rules VALUES ('one','account',?,'USD','account','daily','4',0,'initial')`).run(metricId);
+  sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('one','account',?,'USD','account','daily','4',0,'initial')`).run(metricId);
   function cache(date: number, observedAt: string, amount: string, point = amount) {
     sql.prepare(`INSERT OR REPLACE INTO budget_observations VALUES
       ('one','account',?,'USD',0,'account','daily',?,?,?,?,?,?,?,NULL)`)

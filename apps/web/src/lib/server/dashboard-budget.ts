@@ -1,3 +1,5 @@
+import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { loadMoonshotBudgetEvidence, moonshotBudgetMonth } from './moonshot-budget-evidence.ts';
 import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics, githubOrganizationBudgetDailyAmount, githubOrganizationSkuAccount, githubOrganizationSkuBudgetDailyAmount } from './budget-daily-evidence.ts';
 import { cloudflareBudgetKey, isCloudflareBudgetMetric, loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
@@ -21,7 +23,7 @@ export type DashboardBudgetRow = {
   state: 'ready' | 'waiting' | 'stale' | 'paused' | 'collection_error';
   periodStart: string;
   periodEnd: string;
-  reportingTimeZone?: 'America/Los_Angeles';
+  reportingTimeZone?: 'America/Los_Angeles' | 'Asia/Shanghai';
   observedAt: string | null;
 };
 
@@ -48,6 +50,7 @@ type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'peri
   snapshotAt: string | null;
   dailyAmounts: string | null;
   organizationPayer:string|null;
+  sourceAccountKey:string|null;
 };
 
 function totalDailyAmounts(days: string | null): string | null {
@@ -72,6 +75,11 @@ function usesVercelBudgetReceipts(row: BudgetReading) {
     row.coverage === 'account' && row.measurement === 'daily' && row.metricId === vercelBilledMetric && row.currency === 'USD';
 }
 
+function usesMoonshotBudgetReceipts(row: BudgetReading) {
+  return row.providerId === 'moonshot' && row.status !== 'paused' && row.resourceId === 'account' &&
+    row.coverage === 'account' && row.measurement === 'daily' && row.metricId === moonshotDailyCharge && !!row.sourceAccountKey;
+}
+
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
@@ -91,7 +99,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
     ), candidates AS MATERIALIZED (
       SELECT r.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId, c.status,
         r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold, r.coverage, r.measurement,
-        c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt,
+        r.source_account_key AS sourceAccountKey, c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt,
         CASE WHEN NOT (${ledgerMetric}) OR m.observed_at = c.last_collected_at THEN m.observed_at END AS currentCostAt,
         a.amount AS cachedAmount, a.observed_at AS cachedAt, m.period_start AS pointStart, m.period_end AS pointEnd,
         ${ledgerMetric} AS verifiedLedger,orgProof.billing_account_key AS organizationPayer,
@@ -111,7 +119,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
           END AS snapshotAt
       FROM budget_rules r CROSS JOIN connections c ON c.id = r.connection_id
       LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
-        AND c.provider_id NOT IN ('cloudflare','vercel')
+        AND c.provider_id NOT IN ('cloudflare','vercel','moonshot')
         AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
         AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
       LEFT JOIN cost_records orgProof ON orgProof.connection_id=m.connection_id
@@ -147,7 +155,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       WHERE p.organizationPayer IS NOT NULL AND p.snapshotAt IS NOT NULL
     )
     SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold, p.coverage, p.measurement,
-      p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,p.organizationPayer,
+      p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,p.organizationPayer,p.sourceAccountKey,
       CASE WHEN p.pointEnd = substr(p.snapshotAt,1,10) || 'T00:00:00.000Z'
         AND p.snapshotAt = strftime('%Y-%m-%dT%H:%M:%fZ',p.snapshotAt,'+0 seconds')
         THEN CASE WHEN p.organizationPayer IS NOT NULL THEN (
@@ -158,30 +166,38 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
   const cloudflareConnections = [...new Set(results.filter(usesCloudflareBudgetReceipts).map(row => row.connectionId))];
   const vercelConnections = [...new Set(results.filter(usesVercelBudgetReceipts).map(row => row.connectionId))];
-  const [cloudflare, vercel] = await Promise.all([
+  const moonshotConnections = [...new Set(results.filter(usesMoonshotBudgetReceipts).map(row => row.connectionId))];
+  const [cloudflare, vercel, moonshot] = await Promise.all([
     cloudflareConnections.length ? loadCloudflareBudgetEvidence(db, now, cloudflareConnections) : null,
-    vercelConnections.length ? loadVercelBudgetEvidence(db, now, vercelConnections) : null
+    vercelConnections.length ? loadVercelBudgetEvidence(db, now, vercelConnections) : null,
+    moonshotConnections.length ? loadMoonshotBudgetEvidence(db, now, moonshotConnections) : null
   ]);
   const pacificMonth = results.some(row => row.providerId === 'vercel') ? vercelBudgetMonth(now) : null;
+  const shanghaiMonth = results.some(row => row.providerId === 'moonshot') ? moonshotBudgetMonth(now) : null;
   const rows = results.map((row): DashboardBudgetRow => {
     const {status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
-      organizationPayer:_organizationPayer,coverage:_coverage,measurement:_measurement,...rule} = row;
-    const receiptBased = rule.providerId === 'cloudflare' || rule.providerId === 'vercel';
+      organizationPayer:_organizationPayer,sourceAccountKey,coverage:_coverage,measurement:_measurement,...rule} = row;
+    const receiptBased = rule.providerId === 'cloudflare' || rule.providerId === 'vercel' || rule.providerId === 'moonshot';
     const cloudflareScope = usesCloudflareBudgetReceipts(row) ? cloudflare?.get(rule.connectionId) : undefined;
     const vercelScope = usesVercelBudgetReceipts(row) ? vercel?.get(rule.connectionId) : undefined;
+    const moonshotScope = usesMoonshotBudgetReceipts(row) ? moonshot?.get(rule.connectionId) : undefined;
+    const sameMoonshotAccount = !!moonshotScope && moonshotScope.payer === sourceAccountKey && moonshotScope.currency === rule.currency;
     const assessment = cloudflareScope?.assessments.get(cloudflareBudgetKey(rule.metricId, rule.currency)) ??
-      (vercelScope?.paused ? undefined : vercelScope?.assessment);
+      (vercelScope?.paused ? undefined : vercelScope?.assessment) ??
+      (sameMoonshotAccount && !moonshotScope.paused ? moonshotScope.assessment : null);
     const live = verifiedLedger === 1;
     const amount = receiptBased ? assessment?.amount ?? null : live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
     const observedAt = receiptBased ? assessment?.observedAt ?? null : live ? amount === null ? null : snapshotAt : cachedAt;
     const currentReceipt = receiptBased
-      ? cloudflareScope?.latestReceiptAt ?? vercelScope?.latestReceiptAt ?? null
+      ? cloudflareScope?.latestReceiptAt ?? vercelScope?.latestReceiptAt ?? (sameMoonshotAccount ? moonshotScope.latestReceiptAt : null)
       : snapshotAt ?? currentCostAt;
     const period = rule.providerId === 'vercel' && pacificMonth
       ? {periodStart: pacificMonth.periodStart, periodEnd: pacificMonth.periodEnd, reportingTimeZone: 'America/Los_Angeles' as const}
-      : month;
+      : rule.providerId === 'moonshot' && shanghaiMonth
+        ? {periodStart:shanghaiMonth.periodStart,periodEnd:shanghaiMonth.periodEnd,reportingTimeZone:'Asia/Shanghai' as const}
+        : month;
     let state: DashboardBudgetRow['state'] = 'waiting';
-    if (status === 'paused' || vercelScope?.paused) state = 'paused';
+    if (status === 'paused' || vercelScope?.paused || moonshotScope?.paused) state = 'paused';
     // A partial snapshot can successfully measure this cost while an unrelated API fails.
     else if ((status === 'partial' || status === 'pending') && lastError &&
       (lastAttemptAt === null || (lastAttemptAt <= now.getTime() &&

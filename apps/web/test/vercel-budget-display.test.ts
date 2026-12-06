@@ -48,7 +48,7 @@ function fixture() {
   }
 
   function storedRule() {
-    sql.prepare(`INSERT INTO budget_rules VALUES ('vercel','account',?,'USD','account','daily','10',0,'initial')`).run(target.metricId);
+    sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('vercel','account',?,'USD','account','daily','10',0,'initial')`).run(target.metricId);
   }
 
   return {
@@ -97,7 +97,7 @@ test('Vercel saved budget never falls back to a UTC assessment and uses the true
 
   f.sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
     VALUES ('openai','openai','OpenAI billing','connected','2026-11-01',0);
-    INSERT INTO budget_rules VALUES ('openai','account','openai.daily_cost','USD','account','daily','10',0,'openai-rule');`);
+    INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('openai','account','openai.daily_cost','USD','account','daily','10',0,'openai-rule');`);
   const mixed = await loadDashboardBudget(f.db, {now: new Date(utcDecember)});
   assert.deepEqual(mixed.rows.map(row => [row.providerId, row.periodStart, row.reportingTimeZone]),
     [['openai', utcDecember, undefined], ['vercel', november?.periodStart, 'America/Los_Angeles']]);

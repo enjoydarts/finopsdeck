@@ -19,9 +19,9 @@
   } as const;
   let month = $derived(budgetProgress?.rows.find(row => !row.reportingTimeZone)?.periodStart);
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: budgetTimeZone }));
-  let pacificMonthFormat = $derived(new Intl.DateTimeFormat(locale, {
-    month: 'long', year: 'numeric', timeZone: 'America/Los_Angeles'
-  }));
+  function reportingMonth(start: string, zone: string) {
+    return new Intl.DateTimeFormat(locale, {month:'long', year:'numeric', timeZone:zone}).format(new Date(start));
+  }
 </script>
 
 <section class="panel" id="dashboard-budget-progress" aria-labelledby="dashboard-budget-progress-title"
@@ -55,7 +55,7 @@
             </p>
             {#if row.reportingTimeZone}
               <p class="table-secondary">
-                <time datetime={row.periodStart.slice(0, 7)}>{pacificMonthFormat.format(new Date(row.periodStart))}</time> ·
+                <time datetime={row.periodStart}>{reportingMonth(row.periodStart,row.reportingTimeZone)}</time> ·
                 {row.reportingTimeZone}
               </p>
             {/if}
@@ -82,7 +82,8 @@
           </dl>
           {#if row.state !== 'ready'}
             <p class="budget-note">
-              {t(locale, row.state === 'waiting' && row.reportingTimeZone ? 'dashboard.budgetVercelWaiting' : stateMessages[row.state])}
+              {t(locale, row.state === 'waiting' && row.reportingTimeZone === 'Asia/Shanghai' ? 'dashboard.budgetMoonshotWaiting'
+                : row.state === 'waiting' && row.reportingTimeZone === 'America/Los_Angeles' ? 'dashboard.budgetVercelWaiting' : stateMessages[row.state])}
             </p>
           {/if}
           {#if row.observedAt}

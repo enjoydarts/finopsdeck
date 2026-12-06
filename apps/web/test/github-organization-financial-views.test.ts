@@ -134,7 +134,7 @@ test('verified organization renames carry their saved budget rule and keep the m
   f.amount('app',old,'7',at(1));
   f.amount('app','organization/unverified','8',at(1),null);
   f.sql.exec("UPDATE connections SET lease_token='verified' WHERE id='app'");
-  const rule = f.sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','account','daily','6',1,'revision')`);
+  const rule = f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','account','daily','6',1,'revision')`);
   rule.run(old,metric);
   rule.run('organization/unverified',metric);
   f.sql.prepare(`INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,
@@ -160,7 +160,7 @@ test('GitHub organization budget amounts use eligible ledger days, even for a sa
   f.connection('app'); f.connection('peer');
   f.amount('app',old,'7',at(1));
   f.sql.prepare('UPDATE connections SET last_collected_at=? WHERE id=\'app\'').run(at(1));
-  f.sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','account','daily','9',0,'rule')`).run(old,metric);
+  f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','account','daily','9',0,'rule')`).run(old,metric);
   f.sql.prepare(`INSERT INTO budget_observations VALUES ('app',?,?,'USD',0,'account','daily',?,
     '2026-12-01T00:00:00.000Z','7',?,'7',?,?,NULL)`).run(old,metric,start,at(1),start,end);
   const budget = async (observed:string) => (await loadDashboardBudget(f.db,{now:new Date(observed)})).rows[0];
@@ -173,7 +173,7 @@ test('GitHub organization budget alert writes recheck a late peer withdrawal and
   using f = fixture();
   f.connection('app'); f.connection('peer');
   f.sql.exec("UPDATE connections SET lease_token='verified' WHERE id='app'");
-  f.sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','account','daily','6',0,'rule')`).run(canonical,metric);
+  f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','account','daily','6',0,'rule')`).run(canonical,metric);
   async function ready(observedAt:string) {
     const point:ProviderObservation = {resourceId:canonical,metricId:metric,kind:'cost',value:'7',unit:'money',currency:'USD',
       source:'api',quality:'actual',coverage:'account',completeness:'complete',observedAt,periodStart:start,periodEnd:end,
@@ -197,7 +197,7 @@ test('the first verified canonical collection evaluates a saved legacy budget ru
   f.connection('app');
   f.amount('app',old,'4',at(1));
   f.sql.exec("UPDATE connections SET lease_token='verified' WHERE id='app'");
-  f.sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','account','daily','6',0,'rule')`).run(old,metric);
+  f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','account','daily','6',0,'rule')`).run(old,metric);
   const observedAt = at(2);
   const point:ProviderObservation = {resourceId:canonical,metricId:metric,kind:'cost',value:'7',unit:'money',currency:'USD',
     source:'api',quality:'actual',coverage:'account',completeness:'complete',observedAt,periodStart:start,periodEnd:end,
@@ -223,7 +223,7 @@ test('a renamed SKU budget counts the matched earlier day on the first canonical
   const observedAt = '2026-11-03T01:00:00.000Z';
   f.amount('app',old,'9',at(1));
   f.amount('app',canonical,'10',observedAt,payer,orgRef,{start:end,end:secondDayEnd});
-  f.sql.prepare(`INSERT INTO budget_rules VALUES ('app',?,?,'USD','resource','daily','6',0,'rule')`).run(old+suffix,sku);
+  f.sql.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('app',?,?,'USD','resource','daily','6',0,'rule')`).run(old+suffix,sku);
   const insert = (table:'observations'|'metric_current') => f.sql.prepare(`INSERT INTO ${table}
     (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at,period_start,period_end)
     VALUES ('app',?,?,'cost',?,'money','USD','api','actual','resource','complete',?,?,?)`);

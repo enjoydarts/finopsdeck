@@ -28,7 +28,7 @@ function canonicalTime(value: string) {
 }
 
 export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, page: CollectionPage,
-  records: readonly CostRecord[], observedAt: string, requestedAt: string) {
+  records: readonly CostRecord[], observedAt: string, requestedAt: string, budgetEvidenceWrites?:D1PreparedStatement[]) {
   const evidence = page.moonshotBillingEvidence;
   if (!evidence || sourceStatus(page,'moonshot-admin-organization') !== 'available' ||
       !historyDate(evidence.reportedDate) || !canonicalTime(requestedAt) || !canonicalTime(observedAt) ||
@@ -49,7 +49,7 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
   if (job.historyDate === undefined) {
     // The organization response identifies the payer even when both financial sources fail.
     // last_collected_at also fences a delayed switch after a newer unchanged identity.
-    writes.push(db.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+    const payerWrite = db.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
       SELECT c.id,?4,?5,?6 FROM connections c
       WHERE c.id=?1 AND c.generation=?2 AND c.lease_token=?3 AND c.provider_id='moonshot' AND c.status<>'paused'
         AND (c.last_collected_at IS NULL OR c.last_collected_at<=?6)
@@ -57,7 +57,9 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
         currency=excluded.currency,observed_at=excluded.observed_at
       WHERE excluded.observed_at>moonshot_forecast_payers.observed_at AND
         (excluded.billing_account_key<>moonshot_forecast_payers.billing_account_key OR excluded.currency<>moonshot_forecast_payers.currency)`)
-      .bind(job.connectionId,job.generation,job.leaseToken,billingAccountKey,currency,observedAt));
+      .bind(job.connectionId,job.generation,job.leaseToken,billingAccountKey,currency,observedAt);
+    writes.push(payerWrite);
+    budgetEvidenceWrites?.push(payerWrite);
     writes.push(revokeMismatchedMoonshotPending(db,job,billingAccountKey,currency,observedAt));
   }
   const balanceRows = page.observations.filter(point => point.metricId === 'moonshot.admin_available_balance');
@@ -99,7 +101,9 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
       !record.reportedCost.startsWith('-') && record.reportedCost === charge.value && record.billedCost === null && record.effectiveCost === null &&
       record.listCost === null && record.contractedCost === null && record.chargePeriodStart === native.periodStart &&
       record.chargePeriodEnd === native.periodEnd) {
-    writes.push(...costRecordWrites(db,job,[record]));
+    const billWrites = costRecordWrites(db,job,[record]);
+    budgetEvidenceWrites?.push(...billWrites);
+    writes.push(...billWrites);
     writes.push(moonshotProductReceiptWrite(db,job,record,prepareMoonshotProductProof(page,record)));
     if (job.historyDate === undefined && reportedDate === moonshotDailyPeriod(observedAt).reportedDate) {
       writes.push(moonshotCostAnomalyPendingWrite(db,job,record));
@@ -114,7 +118,9 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
       estimatedCost:null,manualCost:null,serviceName:null,resourceId:null,metricId:moonshotDailyCharge,grain:'daily',
       scope:'account',completeness:'unknown',observedAt
     };
-    writes.push(...costRecordWrites(db,job,[empty]));
+    const billWrites = costRecordWrites(db,job,[empty]);
+    budgetEvidenceWrites?.push(...billWrites);
+    writes.push(...billWrites);
     writes.push(moonshotProductReceiptWrite(db,job,empty,null));
   }
   return writes;

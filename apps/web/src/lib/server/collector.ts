@@ -20,6 +20,7 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
+import { moonshotCollectionBudgetJoin, reconcileMoonshotBudget, type MoonshotBudgetRule } from './moonshot-budget-alerts.ts';
 import { aimlapiCostAnomalyPendingWrites, discardAimlapiCostAnomalyPending,loadAimlapiCostIncidentAssessment } from './aimlapi-cost-anomaly-tracking.ts';
 import { captureAimlapiForecast } from './aimlapi-cost-forecast.ts';
 import { aimlapiModelCostDayWrites } from './aimlapi-model-cost-days.ts';
@@ -105,6 +106,7 @@ interface CollectionTarget {
   retryCount: number;
   cloudflareDailyBilling: number;
   aimlapiAnomalySelected: number;
+  moonshotBudgetRule: string | null;
   vercelBudgetRevision: string | null;
   vercelBudgetThreshold: string | null;
 }
@@ -464,6 +466,15 @@ async function reconcileCollectedVercelBudget(db:D1Database,job:CollectionJob,ta
     clock === collectionClock ? undefined : clock).catch(()=>console.warn('vercel_budget_reconciliation_failed'));
 }
 
+async function reconcileCollectedMoonshotBudget(db:D1Database,job:CollectionJob,target:CollectionTarget,
+  evidenceWrites:D1PreparedStatement[],writes:D1PreparedStatement[],committed:D1Result[],clock:()=>string) {
+  if (!target.moonshotBudgetRule || !evidenceWrites.some(write=>committed[writes.indexOf(write)]?.meta.changes)) return;
+  // Only a winning payer change, charge or explicit empty response can trigger the derived calculation.
+  const rule = JSON.parse(target.moonshotBudgetRule) as MoonshotBudgetRule;
+  await reconcileMoonshotBudget(db,job,rule,clock===collectionClock ? undefined : clock)
+    .catch(()=>console.warn('moonshot_budget_reconciliation_failed'));
+}
+
 async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget, receiptClock: () => string) {
   const { DB } = env;
   const neon = target.providerId === 'neon';
@@ -586,10 +597,11 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   }
   const cloudflareReceipt = target.providerId === 'cloudflare'
     ? await prepareCloudflareBillingReceipt(job,page,records,receivedAt,cloudflareAccountId) : null;
-  const committed = await DB.batch([
+  const moonshotEvidenceWrites:D1PreparedStatement[]|undefined = target.moonshotBudgetRule ? [] : undefined;
+  const writes = [
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...cloudflareDailyMeterBlockWrites(DB,job,page,receivedAt),
-    ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
+    ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt,moonshotEvidenceWrites) :
       target.providerId === 'vercel' ? vercelDailyCostRecordWrites(DB,job,page,records) : costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
@@ -629,7 +641,11 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       ...(neon ? [status==='pending' && afterResource ? neonDayCoverage : null] : []),job.connectionId,job.historyDate,...lease),
     DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
-  ]);
+  ];
+  const committed = await DB.batch(writes);
+  if (moonshotEvidenceWrites && committed.at(-1)?.meta.changes) {
+    await reconcileCollectedMoonshotBudget(DB,job,target,moonshotEvidenceWrites,writes,committed,receiptClock);
+  }
   if (target.providerId === 'vercel' && committed.at(-1)?.meta.changes) {
     await reconcileCollectedVercelBudget(DB,job,target,page,receiptClock);
   }
@@ -700,8 +716,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
         EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1 AND s.cloudflare_connection_id=c.id
           AND s.cloudflare_daily_billing_enabled=1)
         AND NOT EXISTS (SELECT 1 FROM cloudflare_daily_billing_run r WHERE r.id=1 AND r.charge_date>=?4)
-        ELSE 0 END AS cloudflareDailyBilling, vb.revision AS vercelBudgetRevision, vb.threshold AS vercelBudgetThreshold
-    FROM connections c JOIN credentials k ON k.connection_id = c.id ${vercelCollectionBudgetJoin}
+        ELSE 0 END AS cloudflareDailyBilling, vb.revision AS vercelBudgetRevision, vb.threshold AS vercelBudgetThreshold,
+      CASE WHEN mb.revision IS NOT NULL THEN json_object('revision',mb.revision,'threshold',mb.threshold,
+        'currency',mb.currency,'sourceAccountKey',mb.source_account_key) END AS moonshotBudgetRule
+    FROM connections c JOIN credentials k ON k.connection_id = c.id ${vercelCollectionBudgetJoin} ${moonshotCollectionBudgetJoin}
     WHERE c.id = ?1 AND c.generation = ?2 AND c.lease_token = ?3 AND c.status <> 'paused'
   `).bind(job.connectionId,job.generation,job.leaseToken,job.historyDate ? null : cloudflareDailyBillingDate(now),
     Number(job.historyDate===undefined)).first<CollectionTarget>();
@@ -915,7 +933,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   }
   const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
-  writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
+  const moonshotEvidenceWrites:D1PreparedStatement[]|undefined = target.moonshotBudgetRule ? [] : undefined;
+  writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt,moonshotEvidenceWrites) :
     target.providerId === 'vercel' ? vercelDailyCostRecordWrites(DB,job,page,records) : costRecordWrites(DB,job,records)),
     ...(target.providerId==='aimlapi' && !target.cursor ? [
       ...await aimlapiWalletForecastWrites(DB,job,page,records),
@@ -1096,6 +1115,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   );
   const committed = await DB.batch(writes);
   if (committed.at(-1)?.meta.changes) {
+    if (moonshotEvidenceWrites) {
+      await reconcileCollectedMoonshotBudget(DB,job,target,moonshotEvidenceWrites,writes,committed,snapshotClock);
+    }
     if (aimlapiCapture) {
       await captureAimlapiForecast(DB,job,captureClock).catch(()=>console.warn('aimlapi_forecast_capture_failed'));
     }

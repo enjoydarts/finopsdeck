@@ -16,7 +16,7 @@ const metric = 'moonshot.daily_billed_fee';
 const setupAt = '2026-03-02T22:30:00.000Z';
 const beforeRelease = '2026-03-02T22:59:59.999Z';
 const release = '2026-03-02T23:00:00.000Z';
-const future = Date.parse('2026-04-01T00:00:00Z');
+const future = Date.parse('2026-05-01T00:00:00Z');
 const openedDay = '2026-03-02';
 const usdSpike = '90071992547.40993';
 const slack = 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/moonshot-test-endpoint';
@@ -39,7 +39,7 @@ function workerFixture(entrypoint) {
     function useFixtureClock(db) {
       if (databasesWithClock.has(db)) return;
       const prepare = db.prepare.bind(db);
-      db.prepare = sql => prepare(sql.includes('INSERT INTO issued_forecast_samples') ? sql.replaceAll(
+      db.prepare = sql => prepare(/INSERT INTO issued_forecast_samples|moonshot_budget_/.test(sql) ? sql.replaceAll(
         "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
         "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
       ) : sql);
@@ -111,7 +111,7 @@ function workerFixture(entrypoint) {
   `;
 }
 
-test('Moonshot Cron opens one native bill incident per payer day and recovers from verified consecutive days', {timeout:90_000}, async () => {
+test('Moonshot Cron evaluates organization incidents and monthly budgets from verified billing days', {timeout:90_000}, async () => {
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-moonshot-incidents-'));
   const bundle = join(root,'worker');
@@ -378,6 +378,55 @@ test('Moonshot Cron opens one native bill incident per payer day and recovers fr
     assert.deepEqual(await pending(),[],'changing the monitoring connection cancels the previous candidate');
     await runCron('2026-03-10T23:05:00.000Z');
     assert.equal((await assessed()).find(row=>row.currency==='CNY').last_assessed_day,'2026-03-09');
+
+    await setBill.bind('china','2026-04-01','0').run();
+    await collect('2026-04-01T23:15:00.000Z',china.id);
+    const target = (await browser('/alerts/rules'))
+      .match(/name="target" value="([^"]+)"/g)?.map(field=>field.slice('name="target" value="'.length,-1))
+      .map(value=>JSON.parse(value.replaceAll('&quot;','"'))).find(value=>value[0]===china.id);
+    assert.deepEqual(target?.slice(0,4),[china.id,'account',metric,'CNY']);
+    assert.match(target[4],/^[A-Za-z0-9_-]{43}$/);
+    const readsBeforeBudget=await readCount();
+    await action('/alerts/rules?/saveBudget',{target:JSON.stringify(target),revision:'',threshold:'4',notify:'on'});
+    const aprilBudget = async () => {
+      const page=await browser('/');
+      return page.match(new RegExp('<li\\b[^>]*data-budget-connection="'+china.id+'"[^>]*>[\\s\\S]*?</li>'))?.[0];
+    };
+    const initialBudget=await aprilBudget();
+    assert.match(initialBudget,/data-budget-time-zone="Asia\/Shanghai"/);
+    assert.match(initialBudget,/data-budget-amount="0"/);
+    assert.match(initialBudget,/data-budget-difference="4"/);
+    await setClock('2026-04-02T23:00:00.000Z');
+    const waitingBudget=await aprilBudget();
+    assert.match(waitingBudget,/data-budget-state="waiting"/);
+    assert.doesNotMatch(waitingBudget,/data-budget-amount=/);
+    assert.equal(await readCount(),readsBeforeBudget,'budget configuration and rendering only read stored bills');
+
+    await setBill.bind('china','2026-04-02','625005').run();
+    await collect('2026-04-02T23:10:00.000Z',china.id);
+    const costBudget=await aprilBudget();
+    assert.match(costBudget,/data-budget-state="ready"/);
+    assert.match(costBudget,/data-budget-amount="6\.25005"/);
+    assert.match(costBudget,/data-budget-difference="-2\.25005"/);
+    const [budgetAlert] = await rows(`SELECT id,amount,threshold,currency,period_start,period_end,source_account_key
+      FROM threshold_alerts WHERE connection_id=? AND kind='budget_threshold'`,china.id);
+    assert.deepEqual([budgetAlert.amount,budgetAlert.threshold,budgetAlert.currency,budgetAlert.period_start,budgetAlert.period_end],
+      ['6.25005','4','CNY','2026-03-31T16:00:00.000Z','2026-04-30T16:00:00.000Z']);
+    assert.match(budgetAlert.source_account_key,/^[a-f0-9]{64}$/);
+    const readsThroughCrossing=await readCount();
+    assert.equal(readsThroughCrossing,readsBeforeBudget+7,'budget reconciliation uses the existing organization reads');
+    await runCron('2026-04-02T23:15:00.000Z');
+    assert.equal(await readCount(),readsThroughCrossing,'notification delivery makes no Kimi calls');
+    const messages=await deliveries();
+    assert.equal(messages.length,2);
+    assert.match(messages[1],/Monthly budget reached/);
+    assert.match(messages[1],/6\.25005/);
+    assert.match(messages[1],/April 2026 \(Asia\/Shanghai\)/);
+    assert.deepEqual(await rows('SELECT state FROM notification_outbox WHERE threshold_alert_id=?',budgetAlert.id),[{state:'sent'}]);
+    const budgetAttention='data-attention-id="budget:'+budgetAlert.id+'"';
+    assert.ok((await browser('/')).includes(budgetAttention));
+    await setClock('2026-04-03T23:00:00.000Z');
+    assert.ok(!(await browser('/')).includes(budgetAttention),'Overview hides the crossing once a newly published date is missing');
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

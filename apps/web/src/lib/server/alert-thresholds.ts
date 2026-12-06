@@ -1,3 +1,6 @@
+import { digestToken, isToken } from '../../../../../packages/core/src/security.ts';
+import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { loadMoonshotBudgetEvidence, moonshotBudgetProofCtes, moonshotBudgetProofCurrent } from './moonshot-budget-evidence.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { githubOrganizationSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
@@ -24,7 +27,7 @@ const quotaPairs: Readonly<Record<string, readonly (readonly [string, string])[]
 };
 // Generic daily budget windows require UTC-midnight buckets. Vercel uses its own receipt evidence.
 const actualCost = `kind = 'cost' AND source = 'api' AND quality = 'actual' AND completeness = 'complete' AND unit = 'money'
-  AND metric_id <> '${vercelBilledMetric}'`;
+  AND metric_id NOT IN ('${vercelBilledMetric}','${moonshotDailyCharge}')`;
 const activeBudgetCost = `((${actualCost}) AND (${activeGitHubCostDay()} AND ${activeOpenRouterObservation}))`;
 const providerRevision = 'COALESCE(provider_updated_at, observed_at)';
 
@@ -58,6 +61,7 @@ export async function saveQuotaAlertSettings(
 }
 
 interface BudgetTarget {
+  payerToken?: string;
   connectionId: string;
   resourceId: string;
   metricId: string;
@@ -120,21 +124,22 @@ interface LabeledConnection {
 }
 
 export async function budgetRuleSettings(db: D1Database, now = new Date()) {
-  const [costs, rules, cloudflare, vercel] = await Promise.all([
+  const [costs, rules, cloudflare, vercel, moonshot] = await Promise.all([
     db.prepare(`
       SELECT costs.*, c.label, c.provider_id AS providerId
       FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}) costs
       JOIN connections c ON c.id = costs.connectionId
-      WHERE c.provider_id NOT IN ('cloudflare','vercel')
+      WHERE c.provider_id NOT IN ('cloudflare','vercel','moonshot')
       ORDER BY c.label, c.id, costs.metricId, costs.resourceId, costs.currency
     `).all<CurrentCost & LabeledConnection>(),
     db.prepare(`
-      SELECT rules.*, c.label, c.provider_id AS providerId FROM (SELECT ${ruleColumns} FROM budget_rules) rules
+      SELECT rules.*, c.label, c.provider_id AS providerId FROM (SELECT ${ruleColumns}, source_account_key AS sourceAccountKey FROM budget_rules) rules
       JOIN connections c ON c.id = rules.connectionId
       ORDER BY c.label, c.id, rules.metricId, rules.resourceId, rules.currency
-    `).all<BudgetRule & LabeledConnection>(),
+    `).all<BudgetRule & LabeledConnection & { sourceAccountKey: string | null }>(),
     loadCloudflareBudgetEvidence(db, now),
-    loadVercelBudgetEvidence(db, now)
+    loadVercelBudgetEvidence(db, now),
+    loadMoonshotBudgetEvidence(db, now)
   ]);
   type Setting = LabeledConnection & BudgetTarget & {
     coverage: string; measurement: BudgetRule['measurement']; available: boolean; rule: BudgetRule | null
@@ -165,12 +170,29 @@ export async function budgetRuleSettings(db: D1Database, now = new Date()) {
       ...target, label, providerId: 'vercel', coverage: 'account', measurement: 'daily', available: true, rule: null
     });
   }
+  const candidates = [...moonshot.values()].filter(scope => scope.available && !scope.paused && scope.payer && scope.currency);
+  const allowed = candidates.length ? await db.prepare(`
+    SELECT j.value ->> '$[0]' AS connectionId FROM json_each(?1) j
+    WHERE ${noOtherAlertPayer("j.value ->> '$[0]'", "j.value ->> '$[1]'")}
+  `).bind(JSON.stringify(candidates.map(scope => [scope.connectionId,scope.payer]))).all<{connectionId:string}>() : null;
+  const allowedIds = new Set(allowed?.results.map(row => row.connectionId));
+  const moonshotRules = new Map(rules.results.filter(row => row.metricId === moonshotDailyCharge && row.resourceId === 'account')
+    .map(row => [row.connectionId,row]));
+  for (const {connectionId,label,payer,currency} of candidates) {
+    const existing = moonshotRules.get(connectionId);
+    if (!payer || !currency || !allowedIds.has(connectionId) ||
+      (existing && (existing.sourceAccountKey !== payer || existing.currency !== currency))) continue;
+    const target = {connectionId, resourceId:'account', metricId:moonshotDailyCharge, currency};
+    settings.set(targetKey(target), {...target, label, providerId:'moonshot', coverage:'account', measurement:'daily',
+      payerToken:await moonshotPayerToken(connectionId,payer), available:true, rule:null});
+  }
   for (const row of rules.results) {
-    const { connectionId, label, providerId, resourceId, metricId, currency, measurement, ...stored } = row;
+    const { connectionId, label, providerId, resourceId, metricId, currency, measurement, sourceAccountKey:_payer, ...stored } = row;
     const rule = { connectionId, resourceId, metricId, currency, measurement, ...stored };
     const target = settings.get(targetKey(row));
     settings.set(targetKey(row), {
       connectionId, label, providerId, resourceId, metricId, currency, coverage: row.coverage, measurement,
+      ...(target?.payerToken ? {payerToken:target.payerToken} : {}),
       available: target?.measurement === measurement && target.coverage === row.coverage,
       rule
     });
@@ -186,12 +208,50 @@ export function parseBudgetTarget(input: unknown): BudgetTarget | null {
   if (typeof input !== 'string' || input.length > 1024) return null;
   try {
     const parts: unknown = JSON.parse(input);
-    if (!Array.isArray(parts) || parts.length !== 4 || !parts.every((part) => typeof part === 'string' && part.length > 0) ||
-      !currencies.has(parts[3])) return null;
-    return { connectionId: parts[0], resourceId: parts[1], metricId: parts[2], currency: parts[3] };
+    if (!Array.isArray(parts) || (parts.length !== 4 && parts.length !== 5) || !parts.every((part) => typeof part === 'string' && part.length > 0) ||
+      !currencies.has(parts[3]) || (parts.length === 5 && (parts[2] !== moonshotDailyCharge || !isToken(parts[4])))) return null;
+    return { connectionId: parts[0], resourceId: parts[1], metricId: parts[2], currency: parts[3],
+      ...(parts.length === 5 ? {payerToken: parts[4]} : {}) };
   } catch {
     return null;
   }
+}
+
+function moonshotPayerToken(connectionId: string, payer: string) {
+  return digestToken(JSON.stringify(['moonshot-budget-settings', connectionId, payer]));
+}
+
+function noOtherAlertPayer(connection: string, payer: string) {
+  // Two index seeks avoid walking a long alert history belonging entirely to this payer.
+  return `NOT EXISTS (SELECT 1 FROM threshold_alerts a WHERE a.connection_id = ${connection} AND a.source_account_key < ${payer})
+    AND NOT EXISTS (SELECT 1 FROM threshold_alerts a WHERE a.connection_id = ${connection} AND a.source_account_key > ${payer})`;
+}
+
+async function saveMoonshotBudgetRule(
+  db: D1Database, target: BudgetTarget, revision: string, threshold: string, notify: boolean, now?: Date
+): Promise<'saved' | 'changed'> {
+  if (target.resourceId !== 'account' || !target.payerToken || !['USD','CNY'].includes(target.currency)) return 'changed';
+  const readAt = now ?? new Date();
+  const scope = (await loadMoonshotBudgetEvidence(db,readAt,[target.connectionId])).get(target.connectionId);
+  if (!scope?.available || scope.paused || !scope.payer || scope.currency !== target.currency ||
+    await moonshotPayerToken(target.connectionId,scope.payer) !== target.payerToken) return 'changed';
+
+  // The same statement checks the selected organization, all constituent receipts, and the next Shanghai cutoff.
+  const writeTime = "COALESCE(?10,strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+  const current = `EXISTS (SELECT 1 FROM connections WHERE id=?1 AND provider_id='moonshot' AND status<>'paused'
+    AND ${writeTime}>=?8 AND ${writeTime}<?9 AND (${moonshotBudgetProofCurrent('?7')})
+    AND ${noOtherAlertPayer('?1','?6')})`;
+  const write = revision ? `UPDATE budget_rules SET threshold=?3, notify=?4,
+    revision=CASE WHEN threshold<>?3 OR notify<>?4 THEN ?5 ELSE revision END
+    WHERE connection_id=?1 AND resource_id='account' AND metric_id='${moonshotDailyCharge}' AND currency=?2
+      AND coverage='account' AND measurement='daily' AND source_account_key=?6 AND revision=?11 AND ${current}`
+    : `INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision,source_account_key)
+      SELECT ?1,'account','${moonshotDailyCharge}',?2,'account','daily',?3,?4,?5,?6 WHERE ${current}
+      ON CONFLICT DO NOTHING`;
+  const {meta} = await db.prepare(`WITH ${moonshotBudgetProofCtes('?1','?7')} ${write}`)
+    .bind(target.connectionId,target.currency,threshold,Number(notify),crypto.randomUUID(),scope.payer,
+      scope.proof,readAt.toISOString(),scope.validUntil,now?.toISOString() ?? null,...(revision ? [revision] : [])).run();
+  return meta.changes ? 'saved' : 'changed';
 }
 
 export async function saveBudgetRule(
@@ -203,6 +263,7 @@ export async function saveBudgetRule(
   if (threshold === '0') return 'invalid';
 
   const {connectionId, resourceId, metricId, currency} = target;
+  if (metricId === moonshotDailyCharge) return saveMoonshotBudgetRule(db,target,revision,threshold,notify,now);
   const key = [connectionId, resourceId, metricId, currency];
   let coverage: string;
   let measurement: BudgetRule['measurement'];
@@ -241,7 +302,7 @@ export async function saveBudgetRule(
       SELECT costs.*, c.provider_id AS providerId
       FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeBudgetCost}
         AND (connection_id = ? AND resource_id = ? AND metric_id = ? AND currency = ?)) costs
-      JOIN connections c ON c.id = costs.connectionId WHERE c.provider_id NOT IN ('cloudflare','vercel')
+      JOIN connections c ON c.id = costs.connectionId WHERE c.provider_id NOT IN ('cloudflare','vercel','moonshot')
     `).bind(...key).first<CurrentCost & { providerId: string }>();
     const window = cost && budgetWindow(cost);
     if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
@@ -410,7 +471,7 @@ async function monthToDateCost(db: D1Database, rule: BudgetRule, point: Provider
 async function budgetSamples(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[],
   pendingCosts: readonly CostRecord[], organizationScope?:GitHubOrganizationBudgetScope): Promise<ThresholdSample[]> {
   const costs = points.filter((point): point is ProviderObservation & { currency: string } =>
-    point.kind === 'cost' && point.unit === 'money' && point.metricId !== 'vercel.daily_billed_cost' &&
+    point.kind === 'cost' && point.unit === 'money' && point.metricId !== vercelBilledMetric && point.metricId !== moonshotDailyCharge &&
     typeof point.currency === 'string' && currencies.has(point.currency));
   if (!costs.length) return [];
   const aliasPlan = organizationScope && costs.some(point => point.resourceId === organizationScope.resource ||
@@ -454,7 +515,7 @@ export async function thresholdAlertWrites(
     Object.hasOwn(quotaPairs, providerId) && actual.some((point) => point.kind === 'limit')
       ? quotaAlertSettings(db).then((settings) => quotaSamples(providerId, actual, settings))
       : [],
-    providerId === 'cloudflare' || providerId === 'vercel' ? [] : budgetSamples(db, job, actual, pendingCosts, organizationScope)
+    providerId === 'cloudflare' || providerId === 'vercel' || providerId === 'moonshot' ? [] : budgetSamples(db, job, actual, pendingCosts, organizationScope)
   ]);
   const samples = [...quotas, ...budgets];
   if (!samples.length) return [];

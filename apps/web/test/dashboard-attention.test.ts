@@ -94,7 +94,7 @@ test('verified Cloudflare budget attention survives newer alerts with missing ev
   const metric = 'cloudflare.daily_billed_usage_cost';
   const payer = 'b'.repeat(64);
   f.connect('cf',{providerId:'cloudflare'});
-  const rule = f.sqlite.prepare(`INSERT INTO budget_rules VALUES ('cf','account',?,?,'account','daily','10',0,'fixture')`);
+  const rule = f.sqlite.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('cf','account',?,?,'account','daily','10',0,'fixture')`);
   const alert = f.sqlite.prepare(`INSERT INTO threshold_alerts
     (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
     VALUES (?,'cf','budget_threshold','account',?,?,'money','99','10','10',?,?,?)`);
@@ -535,7 +535,7 @@ test('the first Pacific date shows a verified final-day budget alert with notifi
   using f = fixture();
   const closed = '2026-12-01T08:00:00.000Z';
   f.connect('v',{providerId:'vercel',lastCollectedAt:closed});
-  f.sqlite.prepare("INSERT INTO budget_rules VALUES ('v','account',?,'USD','account','daily','34',0,'initial')").run(vercelBilledMetric);
+  f.sqlite.prepare("INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('v','account',?,'USD','account','daily','34',0,'initial')").run(vercelBilledMetric);
   f.sqlite.prepare(`INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,
       limit_value,threshold,period_start,period_end,created_at)
     VALUES ('nov','v','budget_threshold','account',?,'USD','money','100','34','34','2026-11-01T07:00:00.000Z',?,?)`)

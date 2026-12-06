@@ -6,6 +6,7 @@ import { createToken, decryptCredentials } from '../../../packages/core/src/secu
 import { formatCalendarDate, formatDateTime, t } from '../../../packages/i18n/src/index.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { deliverScheduledWebhook, deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
 import { loadAimlapiOpeningEvidence } from '../src/lib/server/aimlapi-cost-anomaly-tracking.ts';
@@ -125,6 +126,94 @@ test('Vercel anomaly sends the Pacific evidence link only while the opening rema
   }
 });
 
+test('Kimi monthly budget delivery uses only the bound payer and the Shanghai release cutoff',async()=>{
+  const metric='moonshot.daily_billed_fee';
+  const payer=await accountKey('moonshot','china/notice-organization');
+  const different=await accountKey('moonshot','china/new-organization');
+  const periodStart=moonshotReportingDay('2026-03-01').periodStart;
+  const periodEnd=moonshotReportingDay('2026-04-01').periodStart;
+  for (const fixtureCase of ['valid','missing','payer-change','paused','new-rule','correction-race','rollover','expired-lease',
+    'closed-month','await-close'] as const) {
+    const {env,sqlite}=fixture('moonshot');
+    sqlite.limits.exprDepth=100;
+    let now=Date.parse(fixtureCase==='closed-month' ? '2026-03-31T23:05:00.000Z' :
+      fixtureCase==='await-close' ? '2026-03-31T16:05:00.000Z' :
+      fixtureCase==='rollover' ? '2026-03-03T22:59:59.999Z' : '2026-03-03T00:30:00.000Z');
+    try {
+      await saveNotificationChannel(env,'slack','',slack,true);
+      sqlite.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,
+        notify,revision,source_account_key) VALUES ('c','account',?,'CNY','account','daily','10',1,'rule',?)`)
+        .run(metric,fixtureCase==='new-rule' ? different : payer);
+      sqlite.prepare(`INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,
+        threshold,period_start,period_end,created_at,source_account_key)
+        VALUES ('kimi-event','c','budget_threshold','account',?,'CNY','money','9999','10','10',?,?,'2026-03-02T23:00:00.000Z',?)`)
+        .run(metric,periodStart,periodEnd,payer);
+      sqlite.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+        VALUES ('c',?,'CNY','2026-03-03T00:00:00.000Z')`).run(fixtureCase==='payer-change' ? different : payer);
+      const write=sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+        billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,
+        completeness,observed_at) VALUES ('c',?,'moonshot/1','provider_api',
+        'https://platform.kimi.com/docs/admin-api/billing-daily-bills',?,'CNY',?,?,?,?,?,'daily','account','complete',?)`);
+      const days=fixtureCase==='closed-month' || fixtureCase==='await-close' ? 31 : 2;
+      for (let day=1;day<=days;day++) {
+        if (fixtureCase==='missing' && day===2) continue;
+        const date='2026-03-'+String(day).padStart(2,'0');
+        const {periodStart:start,periodEnd:end,readyAt}=moonshotReportingDay(date);
+        const amount=day!==1 ? '0' : fixtureCase==='correction-race' ? '9.1' : '12.34567';
+        write.run(JSON.stringify([metric,payer,date]),payer,start,end,date,amount,metric,readyAt);
+      }
+      if (fixtureCase==='paused') sqlite.exec("UPDATE connections SET status='paused' WHERE id='c'");
+      if (fixtureCase==='rollover' || fixtureCase==='expired-lease') {
+        const prepare=env.DB.prepare.bind(env.DB);
+        env.DB.prepare=sql=>{
+          if (sql.includes('AS evidenceCurrent')) {
+            now=fixtureCase==='rollover' ? Date.parse('2026-03-03T23:00:00.000Z') : now+60_000;
+          }
+          return prepare(sql);
+        };
+      }
+      if (fixtureCase==='correction-race') {
+        const prepare=env.DB.prepare.bind(env.DB);
+        env.DB.prepare=sql=>{
+          if (sql.includes('DELETE FROM notification_outbox')) {
+            sqlite.exec("UPDATE cost_records SET reported_cost='12.34567',observed_at='2026-03-03T00:15:00.000Z' WHERE reported_date='2026-03-01'");
+          }
+          return prepare(sql);
+        };
+      }
+      const messages:string[]=[];
+      const transport:typeof fetch=async(url,init)=>{
+        assert.equal(String(url),slack);
+        messages.push(JSON.parse(String(init?.body)).text);
+        return new Response(null,{status:200});
+      };
+      await drainNotificationOutbox(env,1,transport,()=>now);
+      if (fixtureCase==='await-close') {
+        const state=()=>sqlite.prepare("SELECT state,attempts,due_at FROM notification_outbox WHERE threshold_alert_id='kimi-event'").get();
+        const closesAt=Date.parse('2026-03-31T23:00:00.000Z');
+        assert.deepEqual({...state()},{state:'pending',attempts:0,due_at:closesAt});
+        assert.deepEqual(messages,[]);
+        await drainNotificationOutbox(env,1,transport,()=>closesAt-1);
+        assert.deepEqual(messages,[]);
+        now=closesAt;
+        await drainNotificationOutbox(env,1,transport,()=>now);
+      }
+      const delivered=fixtureCase==='valid' || fixtureCase==='closed-month' || fixtureCase==='await-close';
+      assert.equal(messages.length,delivered ? 1 : 0,fixtureCase);
+      const outbox=sqlite.prepare("SELECT state FROM notification_outbox WHERE threshold_alert_id='kimi-event'").get();
+      assert.equal(outbox?.state,delivered ? 'sent' :
+        fixtureCase==='missing' || fixtureCase==='rollover' || fixtureCase==='expired-lease' || fixtureCase==='correction-race'
+          ? 'pending' : undefined,fixtureCase);
+      if (delivered) {
+        assert.ok(messages[0]?.includes(formatAlertValue('ja','12.34567','CNY','money')));
+        assert.match(messages[0]!,/2026年3月 \(Asia\/Shanghai\)/);
+        assert.match(messages[0]!,/\/dashboards\/moonshot\?connection=c&section=billing&from=2026-03-01/);
+        assert.ok(!messages[0]?.includes(payer));
+      }
+    } finally { sqlite.close(); }
+  }
+});
+
 test('Vercel budget delivery uses the current signed Pacific total and rechecks it before sending',async()=>{
   const periodStart=pacificDay('2026-03-01').periodStart;
   const periodEnd=pacificDay('2026-04-01').periodStart;
@@ -143,7 +232,7 @@ test('Vercel budget delivery uses the current signed Pacific total and rechecks 
     sqlite.limits.exprDepth=100;
     try {
       await saveNotificationChannel(env,'slack','',slack,true);
-      sqlite.prepare("INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')").run(metric);
+      sqlite.prepare("INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')").run(metric);
       sqlite.prepare(`INSERT INTO threshold_alerts
         (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
         VALUES ('event','c','budget_threshold','account',?,'USD','money','19','10','10',?,?,?)`)
@@ -232,7 +321,7 @@ test('Cloudflare budget delivery rechecks the saved charge after a same-payer re
       await saveNotificationChannel(env,'slack','',slack,true);
       sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
         VALUES ('peer','cloudflare','Other fixture credentials','connected','2026-01-01',0)`);
-      sqlite.prepare(`INSERT INTO budget_rules VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')`).run(metric);
+      sqlite.prepare(`INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision) VALUES ('c','account',?,'USD','account','daily','10',1,'test-rule')`).run(metric);
       sqlite.prepare(`INSERT INTO threshold_alerts
         (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
         VALUES ('event','c','budget_threshold','account',?,'USD','money','19','10','10',?,?,'2026-12-02T07:00:00.000Z')`)

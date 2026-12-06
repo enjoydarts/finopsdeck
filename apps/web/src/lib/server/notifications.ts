@@ -1,6 +1,6 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
-import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletCharge, moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
@@ -12,6 +12,8 @@ import { cloudflareBudgetKey, cloudflareBudgetProofCurrent, isCloudflareBudgetMe
   loadCloudflareBudgetEvidence } from './cloudflare-budget-evidence.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import { loadMoonshotBudgetEvidence, moonshotBudgetMonth,
+  moonshotBudgetProofCtes, moonshotBudgetProofCurrent } from './moonshot-budget-evidence.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
 import { loadVercelBudgetEvidence, previousVercelBudgetMonth, vercelBudgetMonth,
   vercelBudgetProofCtes, vercelBudgetProofCurrent } from './vercel-budget-evidence.ts';
@@ -134,6 +136,7 @@ interface ClaimedDelivery {
   thresholdResource: string | null;
   thresholdPeriodStart: string | null;
   thresholdPeriodEnd: string | null;
+  budgetSourceAccountKey: string | null;
   anomalyKind: keyof typeof anomalyLabels | null;
   anomalyDay: string | null;
   anomalyId: string | null;
@@ -202,6 +205,40 @@ async function vercelBudgetDeliveryAmount(db:D1Database,job:ClaimedDelivery,id:n
   if (deliverable.evidenceCurrent!==1) throw new Error('vercel_budget_evidence_pending');
   return subtractDecimal(scope.assessment.amount,threshold).startsWith('-') ? null :
     {amount:scope.assessment.amount,periodStart:scope.periodStart,through:scope.through};
+}
+
+async function moonshotBudgetDeliveryAmount(db:D1Database,job:ClaimedDelivery,id:number,token:string,now:Date) {
+  const {connectionId,metricId,currency,threshold,thresholdResource,thresholdPeriodStart,thresholdPeriodEnd,budgetSourceAccountKey} = job;
+  if (!connectionId || metricId!==moonshotDailyCharge || thresholdResource!=='account' ||
+      (currency!=='USD' && currency!=='CNY') || !threshold || !thresholdPeriodStart || !thresholdPeriodEnd ||
+      !budgetSourceAccountKey) return null;
+  const previous=moonshotBudgetMonth(now).periodStart!==thresholdPeriodStart ? thresholdPeriodStart : undefined;
+  const scope=(await loadMoonshotBudgetEvidence(db,now,[connectionId],previous)).get(connectionId);
+  if (!scope || scope.paused || scope.periodStart!==thresholdPeriodStart || scope.periodEnd!==thresholdPeriodEnd) return null;
+  if (!scope.proof || !scope.payer || !scope.currency) throw new Error('moonshot_budget_evidence_pending');
+  const validUntil=Date.parse(scope.validUntil);
+  const cancellation={kind:'cancel' as const,proof:scope.proof,connectionId,validUntil};
+  if (scope.payer!==budgetSourceAccountKey || scope.currency!==currency) return cancellation;
+
+  const deliverable=await db.prepare(`WITH ${moonshotBudgetProofCtes('?6','?5')}
+    SELECT ${moonshotBudgetProofCurrent('?5')} AS evidenceCurrent,o.due_at AS leaseExpiresAt FROM notification_outbox o
+    JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?3
+    JOIN threshold_alerts v ON v.id=o.threshold_alert_id AND v.connection_id=?6
+      AND v.kind='budget_threshold' AND v.metric_id='${moonshotDailyCharge}' AND v.currency=?9
+      AND v.resource_id='account' AND v.period_start=?7 AND v.period_end=?8 AND v.source_account_key=?10
+    JOIN connections c ON c.id=v.connection_id AND c.provider_id='moonshot' AND c.status<>'paused'
+    JOIN budget_rules r ON r.connection_id=v.connection_id AND r.metric_id=v.metric_id
+      AND r.resource_id=v.resource_id AND r.currency=v.currency AND r.threshold=v.threshold
+      AND r.coverage='account' AND r.measurement='daily' AND r.notify=1 AND r.source_account_key=?10
+    WHERE o.id=?1 AND o.lease_token=?2 AND o.state='pending' AND v.resolved_at IS NULL AND v.threshold=?4`)
+    .bind(id,token,job.revision,threshold,scope.proof,connectionId,scope.periodStart,scope.periodEnd,currency,budgetSourceAccountKey)
+    .first<{evidenceCurrent:number;leaseExpiresAt:number}>();
+  if (!deliverable) return null;
+  if (deliverable.evidenceCurrent!==1) throw new Error('moonshot_budget_evidence_pending');
+  if (previous && scope.through!==scope.periodEnd) return {kind:'defer' as const,until:validUntil};
+  if (!scope.assessment) throw new Error('moonshot_budget_evidence_pending');
+  return subtractDecimal(scope.assessment.amount,threshold).startsWith('-') ? cancellation :
+    {kind:'send' as const,amount:scope.assessment.amount,validUntil,leaseExpiresAt:deliverable.leaseExpiresAt};
 }
 
 function anomalyLink(origin: string, id: string) {
@@ -347,13 +384,15 @@ function deliveryMessage(job: ClaimedDelivery): string {
   const title = quota ? 'alerts.quotaThreshold' : budget ? 'alerts.budgetThreshold'
     : low ? 'alerts.lowBalance' : 'alerts.connectionFailed';
   let href='/alerts';
-  if (budget && job.providerId==='vercel' && job.connectionId && job.thresholdPeriodStart) {
-    const timeZone='America/Los_Angeles';
+  if (budget && (job.providerId==='vercel' || job.providerId==='moonshot') && job.connectionId && job.thresholdPeriodStart) {
+    const moonshot=job.providerId==='moonshot';
+    const timeZone=moonshot ? 'Asia/Shanghai' : 'America/Los_Angeles';
     const period=new Intl.DateTimeFormat(job.locale,{timeZone,year:'numeric',month:'long'});
     details.push(period.format(new Date(job.thresholdPeriodStart)) + ' (' + timeZone + ')');
-    href='/dashboards/vercel?' + new URLSearchParams({
-      connection:job.connectionId,section:'billing',from:job.thresholdPeriodStart.slice(0,10)
-    });
+    const from=moonshot
+      ? new Date(Date.parse(job.thresholdPeriodStart)+8*3_600_000).toISOString().slice(0,10)
+      : job.thresholdPeriodStart.slice(0,10);
+    href='/dashboards/'+job.providerId+'?' + new URLSearchParams({connection:job.connectionId,section:'billing',from});
   }
   return [
     t(job.locale, 'brand.name') + ' · ' + t(job.locale, title),
@@ -370,7 +409,9 @@ export async function drainNotificationOutbox(
   const db = env.DB;
   const { results } = await db.prepare(`
     SELECT id, attempts, lease_token IS NOT NULL AS leased,
-      (scheduled_report_cadence IS NOT NULL OR anomaly_incident_id IS NOT NULL OR oci_dimension_incident_id IS NOT NULL)
+      (scheduled_report_cadence IS NOT NULL OR anomaly_incident_id IS NOT NULL OR oci_dimension_incident_id IS NOT NULL
+        OR EXISTS (SELECT 1 FROM threshold_alerts v WHERE v.id=notification_outbox.threshold_alert_id
+          AND v.kind='budget_threshold' AND v.metric_id='${moonshotDailyCharge}' AND v.source_account_key IS NOT NULL))
         AS requiresConfirmation
     FROM notification_outbox WHERE state = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT ?
   `).bind(clock(), limit).all<{ id: number; attempts: number; requiresConfirmation: number; leased: number }>();
@@ -405,6 +446,7 @@ export async function drainNotificationOutbox(
           COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
           v.unit AS thresholdUnit, v.limit_value AS limitValue,
           v.resource_id AS thresholdResource, v.period_start AS thresholdPeriodStart, v.period_end AS thresholdPeriodEnd,
+          v.source_account_key AS budgetSourceAccountKey,
           i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay, i.id AS anomalyId,
           i.cloudflare_zone_id IS NOT NULL AS cloudflareZone,
           CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
@@ -520,6 +562,30 @@ export async function drainNotificationOutbox(
         const month=current.periodStart===vercelBudget.periodStart ? current : previousVercelBudgetMonth(currentTime);
         if (month.periodStart!==vercelBudget.periodStart || month.through!==vercelBudget.through)
           throw new Error('vercel_budget_evidence_pending');
+      }
+      if (job.alertKind==='budget_threshold' && job.providerId==='moonshot') {
+        const budget=await moonshotBudgetDeliveryAmount(db,job,id,token,new Date(clock()));
+        if (!budget) {
+          await db.prepare("DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'")
+            .bind(id,token).run();
+          continue;
+        }
+        if (budget.kind==='defer') {
+          await db.prepare(`UPDATE notification_outbox SET attempts=attempts-1,due_at=?,lease_token=NULL
+            WHERE id=? AND lease_token=? AND state='pending'`).bind(budget.until,id,token).run();
+          continue;
+        }
+        if (budget.kind==='cancel') {
+          const checkedAt=clock();
+          const {meta}=await db.prepare(`WITH ${moonshotBudgetProofCtes('?3','?4')}
+            DELETE FROM notification_outbox WHERE id=?1 AND lease_token=?2 AND state='pending'
+              AND ?5<?6 AND ?5<due_at AND ${moonshotBudgetProofCurrent('?4')}`)
+            .bind(id,token,budget.connectionId,budget.proof,checkedAt,budget.validUntil).run();
+          if (!meta.changes) throw new Error('moonshot_budget_evidence_pending');
+          continue;
+        }
+        message=deliveryMessage({...job,amount:budget.amount});
+        if (clock()>=Math.min(budget.validUntil,budget.leaseExpiresAt)) throw new Error('moonshot_budget_evidence_pending');
       }
       if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);

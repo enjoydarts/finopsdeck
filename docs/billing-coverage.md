@@ -148,6 +148,10 @@ Use **Import history** to fill gaps or refresh corrected dates. The existing opt
 
 Under **Alerts → Alert rules → Budgets**, choose a Vercel organization or directly billed team with an eligible closed receipt. Overview shows the native USD budget and the sum of signed FOCUS `BilledCost` from the start of the Pacific calendar month through its latest closed date. An explicit zero counts. A missing, withdrawn or conflicting receipt leaves the comparison unavailable. The first Pacific day of the next month gives the existing rule a chance to evaluate the fully closed month. The issued invoice can follow a different cycle or contain additional charges. [Vercel billing audit](audits/vercel.md#pacific-monthly-budgets)
 
+### Kimi Shanghai monthly budgets
+
+In **Alerts → Alert rules → Monthly budgets**, set a native USD or CNY threshold for a verified Kimi organization connection. Overview uses the sum of daily organization usage fees for the Shanghai calendar month. Each day becomes required at 07:00 Shanghai time the following day. Explicit zero counts, while any missing or conflicting required bill leaves the amount unavailable. Use **Import history** to fill gaps and refresh corrected dates. The budget monitors reported usage fees, including usage funded by vouchers. FinOpsDeck preserves the reported-cost axis and uses the existing opt-in for Slack or Discord. [Kimi audit](audits/moonshot.md#monthly-organization-usage-budgets)
+
 ### Month-end forecasts
 
 Costs and Overview estimate the current UTC calendar month's OCI reported consumption costs in each original currency. If there are several saved OCI connections, choose one in the Costs forecast panel. Each currency needs a complete amount for every mature day since the month began, with a minimum of three days. A day matures 48 hours after it ends. Empty, missing, partial and conflicting reports leave gaps. Explicit zeros count as observations, and later revisions can change the estimate. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

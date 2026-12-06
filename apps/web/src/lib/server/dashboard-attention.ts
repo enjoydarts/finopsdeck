@@ -19,6 +19,7 @@ import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { loadMoonshotBudgetEvidence, moonshotBudgetMonth, previousMoonshotBudgetMonth } from './moonshot-budget-evidence.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 import { vercelBilledMetric } from './vercel-billing-coverage.ts';
@@ -48,7 +49,7 @@ type Collector = { connection: Connection; grace: number; createdAt: string | nu
 type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
 type BudgetCandidate = (AlertReading & {receiptProvider:null}) |
-  {connectionId:string;receiptProvider:'cloudflare'|'vercel'};
+  {connectionId:string;receiptProvider:'cloudflare'|'vercel'|'moonshot'};
 type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string };
 
 const dayMs = 86_400_000;
@@ -107,19 +108,25 @@ const publishedAimlapiWallet = `c.provider_id='aimlapi' AND c.status IN ('connec
   AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))
   AND ${aimlapiSourceAvailable(aimlapiWalletBalanceSource)}`;
 
-async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],now:string,closedVercelPeriod?:string) {
+async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],now:string,
+  closedVercelPeriod?:string,closedMoonshotPeriod?:string) {
   const cloudflareIds=candidates.filter(row=>row.receiptProvider==='cloudflare').map(row=>row.connectionId);
   const vercelIds=candidates.filter(row=>row.receiptProvider==='vercel').map(row=>row.connectionId);
+  const moonshotIds=candidates.filter(row=>row.receiptProvider==='moonshot').map(row=>row.connectionId);
   const date=new Date(now);
-  const [cloudflare,vercel]=await Promise.all([
+  const [cloudflare,vercel,moonshot]=await Promise.all([
     cloudflareIds.length ? loadCloudflareBudgetEvidence(db,date,cloudflareIds) : null,
-    vercelIds.length ? loadVercelBudgetEvidence(db,date,vercelIds,closedVercelPeriod) : null
+    vercelIds.length ? loadVercelBudgetEvidence(db,date,vercelIds,closedVercelPeriod) : null,
+    moonshotIds.length ? loadMoonshotBudgetEvidence(db,date,moonshotIds,closedMoonshotPeriod) : null
   ]);
   const keys=[
     ...(cloudflare ? [...cloudflare.values()].flatMap(scope=>[...scope.assessments]
       .map(([key,{amount}])=>[scope.connectionId,...JSON.parse(key) as [string,string],scope.periodStart,scope.periodEnd,'cloudflare',amount])) : []),
     ...(vercel ? [...vercel.values()].flatMap(scope=>scope.assessment && !scope.paused
-      ? [[scope.connectionId,vercelBilledMetric,'USD',scope.periodStart,scope.periodEnd,'vercel',scope.assessment.amount]] : []) : [])
+      ? [[scope.connectionId,vercelBilledMetric,'USD',scope.periodStart,scope.periodEnd,'vercel',scope.assessment.amount]] : []) : []),
+    ...(moonshot ? [...moonshot.values()].flatMap(scope=>scope.assessment && !scope.paused && scope.payer && scope.currency
+      ? [[scope.connectionId,moonshotDailyCharge,scope.currency,scope.periodStart,scope.periodEnd,'moonshot',scope.assessment.amount,
+        scope.payer]] : []) : [])
   ];
   if (!keys.length) return [];
   // Filter incomplete receipts before applying the display cap.
@@ -131,6 +138,9 @@ async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],n
       a.metric_id=r.metric_id AND a.currency=r.currency AND a.threshold=r.threshold AND
       a.kind='budget_threshold' AND a.period_start=eligible.value ->> 3 AND a.period_end=eligible.value ->> 4
       AND a.resolved_at IS NULL AND a.created_at<=?2
+      AND (eligible.value ->> 5<>'moonshot' OR (r.source_account_key=eligible.value ->> 7 AND a.source_account_key=r.source_account_key
+        AND NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=r.connection_id
+          AND (p.billing_account_key<>r.source_account_key OR p.currency<>r.currency))))
     JOIN connections c ON c.id=r.connection_id AND c.provider_id=eligible.value ->> 5 AND c.status<>'paused'
   `).bind(JSON.stringify(keys),now).all<AlertReading & {assessedAmount:string}>();
   return results.flatMap(({assessedAmount:amount,...row}) => {
@@ -149,6 +159,10 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
   const currentPacific = vercelBudgetMonth(date);
   const closedPacific = currentPacific.through === currentPacific.periodStart ? previousVercelBudgetMonth(date) : undefined;
   const pacific = closedPacific ?? currentPacific;
+  const currentShanghai=moonshotBudgetMonth(date);
+  const priorShanghai=currentShanghai.through===currentShanghai.periodStart ? previousMoonshotBudgetMonth(date) : null;
+  const closedShanghai=priorShanghai && priorShanghai.through===priorShanghai.periodEnd ? priorShanghai : null;
+  const shanghai=closedShanghai ?? currentShanghai;
   const [budgets,balances,accounts,dimensions] = await Promise.all([
     db.prepare(`WITH standard AS (
         SELECT ${budgetFields},NULL AS receiptProvider
@@ -157,19 +171,20 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
           WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
           ORDER BY b.created_at DESC,b.id LIMIT ?3)
-        WHERE c.provider_id NOT IN ('cloudflare','vercel')
+        WHERE c.provider_id NOT IN ('cloudflare','vercel','moonshot')
         ORDER BY a.created_at DESC,a.id LIMIT ?3
       )
       SELECT * FROM standard
       UNION ALL
       SELECT NULL,c.id,NULL,NULL,NULL,NULL,NULL,NULL,c.provider_id
       ${eligibleCollectors}
-      WHERE c.provider_id IN ('cloudflare','vercel') AND EXISTS (
+      WHERE c.provider_id IN ('cloudflare','vercel','moonshot') AND EXISTS (
         SELECT 1 FROM threshold_alerts b INDEXED BY dashboard_open_budget
         WHERE b.connection_id=c.id AND b.kind='budget_threshold' AND b.resolved_at IS NULL AND b.created_at<=?2
-          AND b.period_start=CASE c.provider_id WHEN 'vercel' THEN ?6 ELSE ?4 END
-          AND b.period_end=CASE c.provider_id WHEN 'vercel' THEN ?7 ELSE ?5 END AND b.resource_id='account'
-      )`).bind(allowed,now,take,month.periodStart,month.periodEnd,pacific.periodStart,pacific.periodEnd).all<BudgetCandidate>(),
+          AND b.period_start=CASE c.provider_id WHEN 'vercel' THEN ?6 WHEN 'moonshot' THEN ?8 ELSE ?4 END
+          AND b.period_end=CASE c.provider_id WHEN 'vercel' THEN ?7 WHEN 'moonshot' THEN ?9 ELSE ?5 END AND b.resource_id='account'
+      )`).bind(allowed,now,take,month.periodStart,month.periodEnd,pacific.periodStart,pacific.periodEnd,
+        shanghai.periodStart,shanghai.periodEnd).all<BudgetCandidate>(),
     db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,d.metric_id AS metricId,
         NULLIF(d.currency,'') AS currency,'money' AS unit,d.amount,d.threshold AS limitValue
       ${eligibleCollectors}
@@ -329,7 +344,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       ...((vercel || aimlapi) && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
-  const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart);
+  const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart,closedShanghai?.periodStart);
   const verifiedBudgets = [...budgets.results.filter(row => row.receiptProvider === null),...verified]
     .sort((a,b) => compare(b.at,a.at) || compare(a.id,b.id)).slice(0,take);
   return [...verifiedBudgets.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
