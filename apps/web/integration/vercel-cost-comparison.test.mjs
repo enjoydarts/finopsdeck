@@ -248,6 +248,16 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
       const row = forecastPage.match(/<[^>]*data-forecast-provider="vercel"[^>]*>/)?.[0] ?? '';
       assert.ok(row.includes('data-forecast-amount="31"'));
     }
+    const scopedForecastPath = '/?'+new URLSearchParams({connection:team.id,section:'billing',currency:'USD',
+      from:'2026-03-01',to:'2026-03-31'});
+    const nativeScoped = await html(scopedForecastPath);
+    assert.match(nativeScoped,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="ready"/);
+    assert.match(nativeScoped,/data-overview-forecast-time-zone="America\/Los_Angeles"/);
+    assert.match(nativeScoped,/data-overview-forecast-observed-through="2026-03-08"/);
+    assert.match(nativeScoped,/data-overview-forecast-actual="8"/);
+    assert.match(nativeScoped,/data-overview-forecast-remaining="23"/);
+    assert.match(nativeScoped,/data-overview-forecast-estimate="31"/);
+    assert.doesNotMatch(nativeScoped,/data-overview-forecast-combined=/);
 
     const saveForecast = DB.prepare(`INSERT INTO vercel_forecast_samples
       (connection_id,forecast_date,period_start,billing_account_key,captured_at,observed_days,daily_amount,month_end_amount,model_version)
@@ -272,6 +282,10 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
       assert.ok(accuracyPage.includes('data-vercel-month-backtest-actual="52.999999999999999981"'));
       assert.ok(accuracyPage.includes('data-vercel-month-backtest-absolute-error="3.000000000000000019"'));
     }
+    const scopedAccuracy = await html(scopedForecastPath);
+    assert.match(scopedAccuracy,/data-forecast-backtest-provider="vercel"/);
+    assert.match(scopedAccuracy,/data-forecast-backtest-time-zone="America\/Los_Angeles"/);
+    assert.match(scopedAccuracy,/data-forecast-backtest-actual="52\.999999999999999981"/);
 
     const {periodStart:start,periodEnd:end} = march[7];
     await DB.prepare(`UPDATE cost_records SET billed_cost=? WHERE connection_id=? AND source_record_key=?`)
@@ -286,6 +300,9 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.deepEqual(adjusted.coverage.adjustmentDates,['2026-03-08']);
     assert.deepEqual(adjusted.rows.map(({reason,forecast}) => [reason,forecast]),[['adjustments_present',null]]);
     assert.deepEqual(adjusted.rows[0].backtest,{scoredDays:1,meanAbsoluteError:{amount:'2.37500000000000002',currency:'USD'}});
+    const adjustedScoped = await html(scopedForecastPath);
+    assert.match(adjustedScoped,/data-overview-forecast-reason="adjustments_present"/);
+    assert.doesNotMatch(adjustedScoped,/data-overview-forecast-estimate=/);
 
     assert.equal((await request(api(dayArgs))).status, 401);
     const report = await compare(dayArgs);

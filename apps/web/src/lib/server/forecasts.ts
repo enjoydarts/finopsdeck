@@ -5,17 +5,20 @@ import { loadAimlapiCostForecast, loadScopedAimlapiCostForecast, type AimlapiFor
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
 import { loadCloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
-import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
+import { loadMoonshotCostForecast, loadScopedMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
-import { loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
+import { loadScopedVercelCostForecast, loadVercelCostForecast, type VercelForecastCoverage } from './vercel-cost-forecast.ts';
 import { loadUtcForecastSamples, scoreUtcDailyForecasts, scoreUtcMonthEndForecast,
   type UtcForecastSource, type UtcMonthEndBacktest } from './utc-forecast-samples.ts';
 import { openAIForecastScopeKey } from './openai-forecast-samples.ts';
 import { anthropicForecastScopeKey } from './anthropic-forecast-samples.ts';
 import { withScopedUsageBreakdown, type ScopedUsageProjection } from './scoped-usage-projection.ts';
+import type { MonthEndForecastBacktest } from './forecast-sample-model.ts';
 
 export type { ScopedUsageProjection } from './scoped-usage-projection.ts';
-export type ScopedUsageForecastProvider = 'aimlapi' | 'anthropic' | 'openai';
+export const scopedUsageForecastProviders = ['aimlapi','anthropic','oci','openai','moonshot','vercel'] as const;
+export type ScopedUsageForecastProvider = typeof scopedUsageForecastProviders[number];
+export type ScopedForecastTimeZone = 'UTC' | 'Asia/Shanghai' | 'America/Los_Angeles';
 
 interface Series {
   connectionId: string;
@@ -209,10 +212,16 @@ export async function loadScopedUsageForecast(db: D1Database, {providerId,connec
   connectionId: string;
   now?: Date;
 }): Promise<{
-  reportingPeriod: {timeZone:'UTC';periodStart:string;periodEnd:string};
-  coverage: UtcReportedForecastCoverage;
+  reportingPeriod: {timeZone:ScopedForecastTimeZone;periodStart:string;periodEnd:string};
+  coverage: ReportedForecastCoverage & {lastMonthBacktests?:MonthEndForecastBacktest<ScopedForecastTimeZone>[]};
   rows: ScopedUsageProjection[];
 }> {
+  if (providerId==='moonshot') return loadScopedMoonshotCostForecast(db,now,connectionId);
+  if (providerId==='vercel') {
+    const result=await loadScopedVercelCostForecast(db,now,connectionId);
+    const prior=result.coverage.lastMonthBacktest;
+    return {...result,coverage:{...result.coverage,...(prior && {lastMonthBacktests:[prior]})}};
+  }
   const periodStart = isoDate(now).slice(0,7)+'-01';
   const periodEnd = isoDate(new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)));
   const reportingPeriod = {timeZone:'UTC' as const,periodStart,periodEnd};
@@ -225,7 +234,7 @@ export async function loadScopedUsageForecast(db: D1Database, {providerId,connec
   if (providerId==='anthropic') {
     return {reportingPeriod,...await loadScopedAnthropicForecast(db,now,periodStart,periodEnd,connectionId)};
   }
-  const {coverage,scopedRows} = await loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId,true);
+  const {coverage,scopedRows} = await loadReportedForecast(db,providerId,now,periodStart,periodEnd,connectionId,true);
   return {reportingPeriod,coverage,rows:scopedRows ?? []};
 }
 

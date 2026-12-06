@@ -7,7 +7,7 @@ import type { CollectionPage } from '../../../packages/plugin-sdk/src/index.ts';
 import { accountKey, mapCostRecords, moonshotDailyCharge } from '../../../packages/providers/src/cost-mapping.ts';
 import { moonshotBillingWrites } from '../src/lib/server/moonshot-wallet-receipts.ts';
 import { captureMoonshotForecast } from '../src/lib/server/moonshot-forecast-samples.ts';
-import { loadMoonshotCostForecast } from '../src/lib/server/moonshot-cost-forecast.ts';
+import { loadMoonshotCostForecast, loadScopedMoonshotCostForecast } from '../src/lib/server/moonshot-cost-forecast.ts';
 
 const globalBill = 'https://platform.kimi.ai/docs/admin-api/billing-daily-bills';
 const mainlandBill = 'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
@@ -281,4 +281,63 @@ test('regular organization identity survives unavailable wallet and bill sources
   const restored='2024-03-01T03:00:00.000Z';
   await identity('org',restored);
   assert.deepEqual((await f.read(restored)).coverage.lastMonthBacktests,before.coverage.lastMonthBacktests);
+});
+
+test('scoped Moonshot forecasts withhold old-payer totals and accuracy after a midmonth switch',async()=>{
+  using f=fixture();
+  f.connect('selected');
+  const payer=await accountKey('moonshot','global/org');
+  for (let day=1;day<=29;day++) f.receipt('2024-02-'+String(day).padStart(2,'0'),'2',{payer});
+  await f.issue('2024-02-22','USD','2');
+  for (const [day,amount] of [['01','2'],['02','0'],['03','2'],['04','4']] as const) {
+    f.receipt('2024-03-'+day,amount,{payer});
+  }
+  await f.issue('2024-03-03','USD','2');
+  const storeIdentity=f.sql.prepare(`INSERT OR REPLACE INTO moonshot_forecast_payers
+    (connection_id,billing_account_key,currency,observed_at) VALUES ('selected',?,'USD',?)`);
+
+  const at='2024-03-04T23:00:00.000Z';
+  const read=(time:string)=>loadScopedMoonshotCostForecast(f.db,new Date(time),'selected');
+  assert.deepEqual((await read(at)).rows,[]);
+  storeIdentity.run(payer,'2024-02-22T23:00:00.000Z');
+  const original=await read(at);
+  assert.deepEqual(original.rows[0]?.forecast,{amount:'62',currency:'USD'});
+  assert.deepEqual(original.rows[0]?.observedSubtotal,{amount:'8',currency:'USD'});
+  assert.deepEqual(original.rows[0]?.estimatedRemainder,{amount:'54',currency:'USD'});
+  assert.equal(original.rows[0]?.modelObservedThrough,'2024-03-05');
+  assert.equal(original.rows[0]?.backtest?.scoredDays,1);
+  assert.equal(original.coverage.lastMonthBacktests?.length,1);
+
+  const switched='2024-03-05T01:00:00.000Z';
+  storeIdentity.run('b'.repeat(64),switched);
+  const stale=await read(switched);
+  assert.equal(stale.coverage.state,'unavailable');
+  assert.deepEqual(stale.rows,[]);
+  assert.equal(stale.coverage.lastMonthBacktests,undefined);
+});
+
+test('scoped Moonshot accuracy is available as the prior month closes with a proven current organization',async()=>{
+  using f=fixture();
+  f.connect('selected');
+  const payer=await accountKey('moonshot','china/org');
+  for (let day=1;day<=29;day++) {
+    f.receipt('2024-02-'+String(day).padStart(2,'0'),'2',{payer,currency:'CNY'});
+  }
+  await f.issue('2024-02-22','CNY','2');
+
+  const read=(time:string)=>loadScopedMoonshotCostForecast(f.db,new Date(time),'selected');
+  const closing='2024-02-29T23:00:00.000Z';
+  assert.equal((await read(closing)).coverage.lastMonthBacktests,undefined);
+  f.sql.prepare(`INSERT INTO moonshot_wallet_receipts
+    (connection_id,generation,billing_account_key,currency,observed_at,latest_bill_day)
+    VALUES ('selected',0,?,'CNY','2024-02-22T23:00:00.000Z','2024-02-22')`).run(payer);
+
+  assert.equal((await read('2024-02-29T22:59:59.999Z')).coverage.lastMonthBacktests,undefined);
+  const closed=await read(closing);
+  assert.equal(closed.coverage.state,'waiting_for_period');
+  assert.deepEqual(closed.reportingPeriod,{timeZone:'Asia/Shanghai',periodStart:'2024-03-01',periodEnd:'2024-04-01'});
+  assert.deepEqual(closed.rows,[]);
+  assert.deepEqual(closed.coverage.lastMonthBacktests,[{reportingPeriod:february,forecastDate:'2024-02-23',
+    remainingDays:7,issuedAt:'2024-02-22T23:00:00.000Z',forecast:{amount:'58',currency:'CNY'},
+    actual:{amount:'58',currency:'CNY'},absoluteError:{amount:'0',currency:'CNY'}}]);
 });

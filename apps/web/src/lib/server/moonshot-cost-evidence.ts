@@ -9,7 +9,7 @@ interface Receipt {
   connections:number; active:number; id:string|null; label:string|null; total:number;
   payer:string|null; currency:string|null; amount:string|null; date:string|null;
   sourceRecordKey:string; chargeStart:string; chargeEnd:string; observedAt:string;
-  currentPayer?:string|null; currentCurrency?:string|null;
+  currentPayer?:string|null; currentCurrency?:string|null; currentObserved?:string|null;
   walletPayer?:string|null; walletCurrency?:string|null; walletObserved?:string|null;
 }
 
@@ -19,8 +19,8 @@ interface CandidateEvidence {
 }
 
 export async function loadMoonshotCostEvidence(db:D1Database,options:{
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; currentStart?:string; connectionId?:string; candidateDate?:string; forecastIdentity?:boolean;
-}):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence;billingAccountKey?:string|null}> {
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; currentStart?:string; connectionId?:string; candidateDate?:string; forecastIdentity?:true|'scoped';
+}):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence;billingAccountKey?:string|null; billingCurrency?:string}> {
   const {start,end,observedThrough,exclude,connectionId,candidateDate} = options;
   // Seek each requested Shanghai date range separately. Bound the input before
   // validating receipts or probing other credentials for a contrary revision.
@@ -47,6 +47,7 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
     )
     SELECT inventory.connections,a.id,a.label,stats.total,r.*
       ${options.forecastIdentity ? ',w.billing_account_key AS walletPayer,w.currency AS walletCurrency,w.observed_at AS walletObserved,p.billing_account_key AS currentPayer,p.currency AS currentCurrency' : ''}
+      ${options.forecastIdentity==='scoped' ? ',p.observed_at AS currentObserved' : ''}
     FROM inventory CROSS JOIN stats
       LEFT JOIN accounts a ON inventory.connections<=${connectionLimit} LEFT JOIN receipts r ON r.connectionId=a.id
       ${options.forecastIdentity ? `LEFT JOIN moonshot_forecast_payers p ON p.connection_id=a.id AND p.observed_at<=?5
@@ -80,16 +81,31 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
   // On a payer switch a successful organization wallet may precede the first bill
   // for the new payer. Pause/resume rotates the collection lease generation while
   // preserving the connection's evidence, including a wallet that vetoes old bills.
-  const wallet=bills[0];
-  const walletConflict=wallet?.walletObserved && (wallet.walletPayer!==wallet.payer || wallet.walletCurrency!==wallet.currency) &&
-    bills.every(bill=>bill.observedAt<=wallet.walletObserved!);
+  const firstBill=bills[0];
+  const walletConflict=firstBill?.walletObserved && (firstBill.walletPayer!==firstBill.payer || firstBill.walletCurrency!==firstBill.currency) &&
+    bills.every(bill=>bill.observedAt<=firstBill.walletObserved!);
   const current=options.forecastIdentity ? results.find(row=>row.id===connection.id) : undefined;
-  const payerConflict=current?.currentPayer && wallet &&
-    (current.currentPayer!==wallet.payer || current.currentCurrency!==wallet.currency);
-  const billingAccountKey=payerConflict || walletConflict ? null : current?.currentPayer ?? wallet?.payer ?? undefined;
+  const payerConflict=current?.currentPayer && firstBill &&
+    (current.currentPayer!==firstBill.payer || current.currentCurrency!==firstBill.currency);
+  let billingAccountKey=payerConflict || walletConflict ? null : current?.currentPayer ?? firstBill?.payer ?? undefined;
+  let billingCurrency:string|undefined;
+  if (options.forecastIdentity==='scoped') {
+    // A verified dated bill establishes its own payer. Scoped forecasts also require
+    // saved organization or wallet evidence for the selected connection's current payer.
+    const payer=current?.currentPayer ?? current?.walletPayer;
+    const currency=current?.currentCurrency ?? current?.walletCurrency;
+    const observedAt=current?.currentObserved ?? current?.walletObserved;
+    const timestamp=observedAt ? Date.parse(observedAt) : NaN;
+    const proven=payer && /^[a-f0-9]{64}$/.test(payer) && (currency==='USD' || currency==='CNY') &&
+      Number.isFinite(timestamp) && new Date(timestamp).toISOString()===observedAt &&
+      (!firstBill || firstBill.payer===payer && firstBill.currency===currency);
+    billingAccountKey=proven ? payer : null;
+    billingCurrency=proven ? currency : undefined;
+  }
   const report = {state:'ready' as const,connection,rows,currencies:[...currencies],
     ...evidenceWindowCurrencies(options.currentStart,bills),
-    ...(options.forecastIdentity ? {billingAccountKey} : {})};
+    ...(options.forecastIdentity ? {billingAccountKey} : {}),
+    ...(billingCurrency && {billingCurrency})};
   if (candidateDate === undefined) return report;
   const bill = bills.find(row=>row.date===candidateDate);
   const receiptState = !bill ? 'missing' : bill.amount === null ? 'withdrawn' : bill.active ? 'comparable' : 'conflicting';

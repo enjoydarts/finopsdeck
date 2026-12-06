@@ -27,26 +27,30 @@
     stale_history: 'forecast.stale',
     adjustments_present: 'overviewForecast.adjustments'
   } as const;
-  const policies = {
-    aimlapi: 'forecast.aimlapiPolicy',
-    anthropic: 'forecast.anthropicPolicy',
-    openai: 'forecast.openaiPolicy'
-  } as const;
-  const eligibleDayLabels = {
-    aimlapi: 'forecast.aimlapiExpectedDay',
-    anthropic: 'forecast.anthropicExpectedDay',
-    openai: 'forecast.openaiExpectedDay'
+  const sources = {
+    aimlapi: { policy: 'forecast.aimlapiPolicy', eligibleDay: 'forecast.aimlapiExpectedDay',
+      estimate: 'forecast.aimlapiModelCostEstimate' },
+    anthropic: { policy: 'forecast.anthropicPolicy', eligibleDay: 'forecast.anthropicExpectedDay',
+      estimate: 'forecast.reportedCostEstimate' },
+    moonshot: { policy: 'forecast.moonshotPolicy', eligibleDay: 'forecast.moonshotExpectedDay',
+      estimate: 'forecast.reportedCostEstimate' },
+    oci: { policy: 'forecast.ociWaiting', eligibleDay: 'forecast.ociExpectedDay',
+      estimate: 'forecast.reportedCostEstimate' },
+    openai: { policy: 'forecast.openaiPolicy', eligibleDay: 'forecast.openaiExpectedDay',
+      estimate: 'forecast.reportedCostEstimate' },
+    vercel: { policy: 'forecast.vercelPolicy', eligibleDay: 'forecast.vercelExpectedDay',
+      estimate: 'forecast.vercelBilledCostEstimate' }
   } as const;
 
   let period = $derived(report.reportingPeriod);
-  let provider = $derived<keyof typeof policies | null>(
-    report.providerId === 'aimlapi' || report.providerId === 'anthropic' || report.providerId === 'openai'
-    ? report.providerId : null);
+  let provider = $derived(report.providerId && Object.hasOwn(sources, report.providerId)
+    ? report.providerId as keyof typeof sources : null);
+  let source = $derived(provider ? sources[provider] : null);
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }));
   let historical = $derived(report.coverage?.lastMonthBacktests);
 
   function inclusiveEnd(end: string | null | undefined) {
-    return end ? new Date(Date.parse(end) - 86_400_000).toISOString().slice(0, 10) : null;
+    return end ? new Date(Date.parse(end.slice(0, 10)) - 86_400_000).toISOString().slice(0, 10) : null;
   }
 </script>
 
@@ -69,7 +73,7 @@
         </p>
       {/if}
       {#if period}
-        <p><time datetime={period.periodStart.slice(0, 7)}>{monthFormat.format(Date.parse(period.periodStart))}</time>
+        <p><time datetime={period.periodStart.slice(0, 7)}>{monthFormat.format(Date.parse(period.periodStart.slice(0, 10)))}</time>
           · {period.timeZone}</p>
       {/if}
     </div>
@@ -79,8 +83,8 @@
     {@const eligibleDay = inclusiveEnd(report.coverage?.expectedThrough)}
     <div class="panel-empty" role="status">
       <p>{t(locale, states[report.state])}</p>
-      {#if eligibleDay && provider}
-        <p class="secondary source-policy">{t(locale, eligibleDayLabels[provider])} ·
+      {#if eligibleDay && source}
+        <p class="secondary source-policy">{t(locale, source.eligibleDay)} ·
           <time datetime={eligibleDay}>{formatCalendarDate(locale, eligibleDay)}</time>
         </p>
       {/if}
@@ -133,7 +137,7 @@
                 {/if}
                 {#if row.forecast}
                   <div>
-                    <dt>{t(locale, provider === 'aimlapi' ? 'forecast.aimlapiModelCostEstimate' : 'forecast.reportedCostEstimate')}</dt>
+                    <dt>{t(locale, source?.estimate ?? 'forecast.reportedCostEstimate')}</dt>
                     <dd class="estimate" data-overview-forecast-estimate={row.forecast.amount}>{money(row.forecast.amount)}</dd>
                   </div>
                 {/if}
@@ -198,8 +202,11 @@
           </li>
         {/each}
       </ul>
-      {#if provider}
-        <p class="secondary source-policy">{t(locale, policies[provider])}</p>
+      {#if source}
+        <p class="secondary source-policy">
+          {#if provider === 'vercel'}{t(locale, 'scheduledReports.costSourceVercel')} · {/if}
+          {t(locale, source.policy)}
+        </p>
       {/if}
     </div>
   {/if}

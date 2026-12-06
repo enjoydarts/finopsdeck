@@ -4,11 +4,11 @@
   import { providerText } from '$lib/providers';
   import type { MonthEndForecastBacktest } from '$lib/server/forecast-sample-model';
 
-  type Backtest = MonthEndForecastBacktest<'UTC' | 'Asia/Shanghai'>;
+  type Backtest = MonthEndForecastBacktest<'UTC' | 'Asia/Shanghai' | 'America/Los_Angeles'>;
 
   let { locale, provider, backtests = [] }: {
     locale: Locale;
-    provider: 'aimlapi' | 'anthropic' | 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
+    provider: 'aimlapi' | 'anthropic' | 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter' | 'vercel';
     backtests?: readonly Backtest[];
   } = $props();
 
@@ -20,7 +20,8 @@
     moonshot: 'metric.actual',
     oci: 'metric.actual',
     openai: 'metric.actual',
-    openrouter: 'costChanges.openRouterReportedSpend'
+    openrouter: 'costChanges.openRouterReportedSpend',
+    vercel: 'forecast.vercelMonthBacktestActual'
   } as const;
   const headingId = $props.id();
   const dayMilliseconds = 86_400_000;
@@ -33,7 +34,7 @@
   {@const { reportingPeriod, forecastDate } = firstBacktest}
   {@const utc = reportingPeriod.timeZone === 'UTC'}
   {@const start = reportingPeriod.periodStart.slice(0, 10)}
-  {@const end = new Date(Date.parse(reportingPeriod.periodEnd) - dayMilliseconds).toISOString().slice(0, 10)}
+  {@const end = new Date(Date.parse(reportingPeriod.periodEnd.slice(0, 10)) - dayMilliseconds).toISOString().slice(0, 10)}
   <section class="accuracy" aria-labelledby={headingId}>
     <h3 id={headingId}>
       {t(locale, 'forecast.utcMonthAccuracy', { provider: providerText(locale, provider, 'name') })}

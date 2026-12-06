@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCurrentForecasts } from '../src/lib/server/forecasts.ts';
+import { vercelBilledMetric, vercelChargeDocs, vercelTeamScopeChangeVersion } from '../src/lib/server/vercel-billing-coverage.ts';
+import { loadScopedVercelCostForecast } from '../src/lib/server/vercel-cost-forecast.ts';
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
@@ -38,15 +40,86 @@ function fixture() {
       observed_days,daily_amount,month_end_amount,model_version) VALUES(?,?,?,?,?,?,?,?,1)`)
       .run(connection,date,periodStart,await accountKey('vercel',payer),capturedAt,observedDays,dailyAmount,monthEndAmount);
   }
+  async function marker(date:string,at:string,{connection='one',version=vercelTeamScopeChangeVersion,
+    account='team/team_fixture'}={}) {
+    const {periodStart,periodEnd} = pacificDay(date);
+    const payerKey = await accountKey('vercel',account);
+    const sourceKey = JSON.stringify([version,payerKey,periodStart,at]);
+    sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account','unknown',?)`)
+      .run(connection,sourceKey,version,vercelChargeDocs,payerKey,periodStart,periodEnd,'team/team_fixture',vercelBilledMetric,at);
+  }
   function read(at:string,vercelConnectionId?:string|null) {
     return loadCurrentForecasts(db,{now:new Date(at),anthropicConnectionId:null,ociConnectionId:null,openaiConnectionId:null,cloudflareConnectionId:null,
       moonshotConnectionId:null,githubConnectionId:null,openrouterConnectionId:null,vercelConnectionId});
   }
+  function readScoped(at:string,connectionId='one') {
+    return loadScopedVercelCostForecast(db,new Date(at),connectionId);
+  }
   connect('one');
-  return {sql,charge,sample,connect,read,get queries(){return queries;},[Symbol.dispose]:()=>sql.close()};
+  return {sql,charge,sample,marker,connect,read,readScoped,get queries(){return queries;},[Symbol.dispose]:()=>sql.close()};
 }
 
 const usd = (amount:string) => ({amount,currency:'USD'});
+
+test('scoped Pacific forecast uses accepted billed costs for its subtotal and remaining projection',async()=>{
+  using f = fixture();
+  f.connect('two');
+  const payer = 'organization/org_fixture';
+  await f.charge('2026-11-01','0',payer); // 25-hour civil day with explicit zero.
+  await f.charge('2026-11-02','2',payer);
+  await f.charge('2026-11-03','4',payer,'2026-11-04T10:00:00.000Z');
+  await f.charge('2026-11-02','99','organization/org_other',undefined,'two');
+
+  const delayed = await f.readScoped('2026-11-04T09:59:59.999Z');
+  assert.deepEqual(delayed.coverage.missingDates,['2026-11-03']);
+  assert.deepEqual(delayed.rows[0]?.observedSubtotal,usd('2'));
+  assert.equal(delayed.rows[0]?.estimatedRemainder,null);
+
+  const complete = await f.readScoped('2026-11-04T10:00:00.000Z');
+  assert.deepEqual(complete.reportingPeriod,{timeZone:'America/Los_Angeles',periodStart:'2026-11-01',periodEnd:'2026-12-01'});
+  assert.deepEqual(complete.coverage.missingDates,[]);
+  const [row] = complete.rows;
+  assert.equal(row?.connectionId,'one');
+  assert.equal(row?.observedDays,3);
+  assert.equal(row?.modelObservedThrough,'2026-11-04');
+  assert.deepEqual(row?.observedSubtotal,usd('6'));
+  assert.deepEqual(row?.estimatedRemainder,usd('54'));
+  assert.deepEqual(row?.forecast,usd('60'));
+
+  const legacy = await f.read('2026-11-04T10:00:00.000Z','one');
+  assert.ok(legacy.rows[0]);
+  assert.equal('observedSubtotal' in legacy.rows[0],false);
+});
+
+test('scoped Vercel subtotal reflects signed corrections and excludes disputed or withdrawn days',async()=>{
+  using f = fixture();
+  const at = '2026-03-09T09:00:00.000Z';
+  const payer = 'team/team_fixture';
+  for (let day=1;day<=8;day++) await f.charge(`2026-03-0${day}`,'2');
+  const revise = f.sql.prepare('UPDATE cost_records SET billed_cost=?,observed_at=? WHERE reported_date=?');
+  revise.run('-0.5','2026-03-09T08:00:00.000Z','2026-03-08'); // 23-hour civil day.
+  const adjusted = await f.readScoped(at);
+  assert.deepEqual(adjusted.coverage.adjustmentDates,['2026-03-08']);
+  assert.equal(adjusted.rows[0]?.reason,'adjustments_present');
+  assert.deepEqual(adjusted.rows[0]?.observedSubtotal,usd('13.5'));
+  assert.equal(adjusted.rows[0]?.forecast,null);
+  assert.equal(adjusted.rows[0]?.estimatedRemainder,null);
+
+  f.connect('two');
+  await f.charge('2026-03-08','9',payer,at,'two');
+  const conflict = await f.readScoped(at);
+  assert.deepEqual(conflict.coverage.missingDates,['2026-03-08']);
+  assert.deepEqual(conflict.rows[0]?.observedSubtotal,usd('14'));
+  assert.equal(conflict.rows[0]?.reason,'incomplete_history');
+  assert.equal(conflict.rows[0]?.estimatedRemainder,null);
+
+  await f.marker('2026-03-06',at,{connection:'two',version:'vercel/empty-report'});
+  const withdrawn = await f.readScoped(at);
+  assert.deepEqual(withdrawn.coverage.missingDates,['2026-03-06','2026-03-08']);
+  assert.deepEqual(withdrawn.rows[0]?.observedSubtotal,usd('12'));
+});
 
 test('Vercel projects explicit USD charges across Pacific fall-back and applies the Pacific month rollover', async ()=>{
   using f = fixture();
@@ -177,6 +250,11 @@ test('seven-day month-end error uses all prior Pacific days with signed amounts 
     reportingPeriod:{timeZone:'America/Los_Angeles',periodStart:'2026-11-01',periodEnd:'2026-12-01'},
     forecastDate:'2026-11-24',issuedAt,remainingDays:7,forecast:usd('30'),actual:usd('26.75'),absoluteError:usd('3.25')
   });
+  const scoped = await f.readScoped(now);
+  assert.equal(scoped.coverage.state,'waiting_for_period');
+  assert.equal(scoped.reportingPeriod.periodStart,'2026-12-01');
+  assert.deepEqual(scoped.rows,[]);
+  assert.deepEqual(scoped.coverage.lastMonthBacktest,report.vercelCoverage.lastMonthBacktest);
   assert.ok(!JSON.stringify(report).includes(await accountKey('vercel','team/team_fixture')));
   f.sql.exec("UPDATE cost_records SET billed_cost='-2',observed_at='2026-12-01T08:05:00.000Z' WHERE reported_date='2026-11-30'");
   const revision = await f.read('2026-12-01T08:05:00.000Z');
@@ -197,4 +275,62 @@ test('a prior month sample cannot supply a diagnostic after the selected connect
   for (let day = 1; day <= 30; day++) await f.charge('2026-11-' + String(day).padStart(2,'0'),'1');
   await f.charge('2026-12-01','1','team/team_other');
   assert.equal((await f.read('2026-12-02T08:00:00.000Z')).vercelCoverage.lastMonthBacktest,null);
+  const scoped = await f.readScoped('2026-12-02T08:00:00.000Z');
+  assert.equal(scoped.coverage.lastMonthBacktest,null);
+  assert.deepEqual(scoped.rows[0]?.observedSubtotal,usd('1'));
+  await f.charge('2026-12-02','2');
+  const mixed = await f.readScoped('2026-12-03T08:00:00.000Z');
+  assert.equal(mixed.coverage.state,'ambiguous_scope');
+  assert.equal(mixed.coverage.lastMonthBacktest,null);
+  assert.deepEqual(mixed.rows,[]);
+});
+
+test('an organization-billed marker suppresses the scoped team score until direct billing is proven again',async()=>{
+  using f = fixture();
+  await f.sample('2026-11-24','1','30');
+  for (let day=1;day<=30;day++) await f.charge(`2026-11-${String(day).padStart(2,'0')}`,'1');
+  const markerAt = '2026-12-02T08:05:00.000Z';
+  await f.marker('2026-12-01',markerAt);
+  assert.equal((await f.readScoped('2026-12-02T08:04:59.999Z')).coverage.lastMonthBacktest?.forecast.amount,'30');
+  const changed = await f.readScoped(markerAt);
+  assert.equal(changed.coverage.lastMonthBacktest,null);
+  assert.deepEqual(changed.rows,[]);
+  assert.equal((await f.read(markerAt,'one')).vercelCoverage.lastMonthBacktest?.forecast.amount,'30');
+
+  f.connect('peer');
+  await f.charge('2026-12-01','1','team/team_fixture','2026-12-02T08:06:00.000Z','peer');
+  assert.equal((await f.readScoped('2026-12-02T08:06:00.000Z')).coverage.lastMonthBacktest,null);
+  await f.charge('2026-12-01','1','team/team_fixture','2026-12-02T08:07:00.000Z');
+  const restored = await f.readScoped('2026-12-02T08:07:00.000Z');
+  assert.equal(restored.coverage.lastMonthBacktest?.forecast.amount,'30');
+  assert.deepEqual(restored.rows[0]?.observedSubtotal,usd('1'));
+});
+
+test('the latest verified team payer change suppresses older scoped subtotals through later empty reports',async()=>{
+  using f = fixture();
+  await f.charge('2026-12-01','2','team/team_fixture','2026-12-03T09:00:00.000Z'); // Late backfill cannot establish today's payer.
+  await f.marker('2026-12-02','2026-12-03T08:00:00.000Z',{version:'vercel/empty-report'});
+  await f.marker('2026-12-02','2026-12-03T08:05:00.000Z');
+  await f.marker('2026-12-02','2026-12-03T08:10:00.000Z',{version:'vercel/empty-report'});
+  const changed = await f.readScoped('2026-12-03T09:00:00.000Z');
+  assert.deepEqual(changed.rows,[]);
+  assert.equal((await f.read('2026-12-03T09:00:00.000Z','one')).rows[0]?.observedDays,1);
+
+  await f.charge('2026-12-03','4');
+  await f.marker('2026-12-03','2026-12-04T08:05:00.000Z',{account:'team/team_unverified'});
+  const restored = await f.readScoped('2026-12-04T08:05:00.000Z');
+  // The unverifiable revision leaves a date gap. A separate new directly billed date can restore the scope.
+  assert.deepEqual(restored.rows,[]);
+  await f.charge('2026-12-04','8');
+  const samePayer = await f.readScoped('2026-12-05T08:00:00.000Z');
+  assert.deepEqual(samePayer.rows[0]?.observedSubtotal,usd('10'));
+  assert.deepEqual(samePayer.coverage.missingDates,['2026-12-02','2026-12-03']);
+
+  f.connect('peer');
+  const peerAt = '2026-12-06T08:05:00.000Z';
+  await f.marker('2026-12-05',peerAt,{connection:'peer'});
+  await f.marker('2026-12-05',peerAt,{account:'team/team_unverified'});
+  const unproven = await f.readScoped(peerAt);
+  assert.deepEqual(unproven.rows[0]?.observedSubtotal,usd('10'));
+  assert.deepEqual(unproven.coverage.missingDates,['2026-12-02','2026-12-03','2026-12-05']);
 });

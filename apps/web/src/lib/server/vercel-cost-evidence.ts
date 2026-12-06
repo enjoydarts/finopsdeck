@@ -6,7 +6,9 @@ import { resolveVercelBillingScope } from '../../../../../packages/providers/ver
 import { dailyCostReportLimit, evidenceWindowCurrencies, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelBillingDayMarker, vercelChargeDocs, vercelTeamScopeChangeVersion } from './vercel-billing-coverage.ts';
 
-export type VercelEvidence = DailyCostEvidenceReport & {chargeKinds?:Map<string,VercelChargeKind>;billingAccountKey?:string};
+export type VercelEvidence = DailyCostEvidenceReport & {
+  chargeKinds?:Map<string,VercelChargeKind>;billingAccountKey?:string;teamBilledByOrganization?:true;
+};
 
 export interface VercelEvidenceReceipt {
   own:number; version:string; date:string|null; chargeStart:string; chargeEnd:string; observedAt:string;
@@ -45,7 +47,7 @@ function scopeIdentity(row:VercelEvidenceReceipt):string|null {
 }
 
 // A single payer can produce many immutable empty confirmations. The two indexed
-// extremes identify any payer change without returning every confirmation.
+// extremes detect different payer identities without returning every confirmation.
 // activeVercelTeamLedgerDay separately checks withdrawals at the amount's own revision.
 function markerPayer(order:'ASC'|'DESC',through:string) {
   return `(SELECT absent.rowid FROM cost_records absent WHERE absent.connection_id=s.id
@@ -56,7 +58,8 @@ function markerPayer(order:'ASC'|'DESC',through:string) {
 
 // Parameters are trusted SQL expressions. The same bounded receipt set is used by the
 // manual reports, the scheduled assessment, and its in-transaction evidence check.
-export function vercelCostEvidenceCtes(accountScope:string,days:string,through:string,includeChargeKind:boolean) {
+export function vercelCostEvidenceCtes(accountScope:string,days:string,through:string,includeChargeKind:boolean,
+  verifyCurrentTeamPayer = false) {
   // This indexed lookup is needed only for anomalies. A classification describes
   // one exact revision; older receipts remain valid for the other billing reports.
   const classification = includeChargeKind ? `CASE WHEN m.mapping_version='vercel/2' AND m.source_revision IS NULL
@@ -67,6 +70,15 @@ export function vercelCostEvidenceCtes(accountScope:string,days:string,through:s
      WHERE provenance.connection_id=m.connection_id AND provenance.source_record_key=m.source_record_key
        AND provenance.observed_at=m.observed_at AND provenance.billing_account_key=m.billing_account_key
        AND provenance.billed_cost=m.billed_cost) END AS chargeKind,` : '';
+  // Empty reports for the same payer can occupy both indexed extremes. A scoped forecast
+  // also retains explicit payer changes, which a later empty report cannot reverse.
+  const teamChanges = verifyCurrentTeamPayer ? `UNION SELECT receipt FROM (
+      SELECT absent.rowid AS receipt FROM scope s CROSS JOIN days d CROSS JOIN cost_records absent
+      WHERE s.connections=1 AND absent.connection_id=s.id AND absent.mapping_version='${vercelTeamScopeChangeVersion}'
+        AND absent.charge_period_start=d.start AND absent.charge_period_end=d.end
+        AND absent.observed_at BETWEEN d.end AND ${through} AND ${vercelBillingDayMarker('absent')}
+      LIMIT ${dailyCostReportLimit+1}
+    )` : '';
   // Join the indexed charge starts to both true Pacific midnights, including 23/25-hour days.
   // Only the selected connection supplies money. Same-payer peers can contradict a local receipt.
   return `${accountScope},
@@ -85,6 +97,7 @@ export function vercelCostEvidenceCtes(accountScope:string,days:string,through:s
     ), markers AS (
       SELECT DISTINCT CASE side.value WHEN 0 THEN first ELSE last END AS receipt
       FROM marker_days CROSS JOIN json_each('[0,1]') side
+      ${teamChanges}
     ), anchors AS MATERIALIZED (
       SELECT m.billing_account_key AS payer,m.charge_period_start AS start,m.charge_period_end AS end,min(m.observed_at) AS since
       FROM inputs i CROSS JOIN cost_records m WHERE m.rowid=i.receipt AND m.mapping_version='vercel/2'
@@ -130,11 +143,11 @@ export function vercelReceiptSnapshotCtes(connection:string,days:string,through:
 }
 
 export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindow,observedThrough:string,
-  connectionId?:string, options:{includeChargeKind?:boolean;currentStart?:string}={}):Promise<VercelEvidence> {
+  connectionId?:string,options:{includeChargeKind?:boolean;currentStart?:string;verifyCurrentTeamPayer?:boolean}={}):Promise<VercelEvidence> {
   const accountScope=`accounts AS MATERIALIZED (
       SELECT id,label FROM connections WHERE provider_id='vercel' AND ${connectionId===undefined ? '?1 IS NULL' : 'id=?1'} LIMIT 2
     ), scope AS (SELECT count(*) AS connections,min(id) AS id FROM accounts)`;
-  const ctes=vercelCostEvidenceCtes(accountScope,'?2','?3',!!options.includeChargeKind);
+  const ctes=vercelCostEvidenceCtes(accountScope,'?2','?3',!!options.includeChargeKind,options.verifyCurrentTeamPayer);
   const {results}=await db.prepare(`WITH ${ctes}
     SELECT s.connections,a.id AS connectionId,a.label,stats.total,r.*
     FROM scope s CROSS JOIN stats LEFT JOIN accounts a ON s.connections=1 AND a.id=s.id
@@ -147,16 +160,17 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
     const state=!connection ? (first.connections ? 'ambiguous_scope' : 'no_connection') : 'too_many';
     return {state,connection,rows:[],currencies:[]};
   }
-  return resolveVercelEvidenceReceipts(results,connection,!!options.includeChargeKind,options.currentStart);
+  return resolveVercelEvidenceReceipts(results,connection,!!options.includeChargeKind,options.currentStart,options.verifyCurrentTeamPayer);
 }
 
 export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceipt[],connection:{id:string;label:string},
-  includeChargeKind:boolean,currentStart?:string):Promise<VercelEvidence> {
+  includeChargeKind:boolean,currentStart?:string,verifyCurrentTeamPayer = false):Promise<VercelEvidence> {
   const hashes=new Map<string,string>();
   const payers=new Set<string>();
   const witnessed:{date:string;currency:string}[]=[];
   const rows:DailyCostReading[]=[];
   const chargeKinds=includeChargeKind ? new Map<string,VercelChargeKind>() : undefined;
+  let latestTeamChange:VercelEvidenceReceipt|undefined;
   for (const [date,day] of Map.groupBy(results,row=>row.date)) {
     if (!date) continue;
     // Rows are ordered newest first. A partial or conflicting local revision leaves a gap.
@@ -172,6 +186,8 @@ export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceip
       if (row.own && verified) {
         payers.add(identity);
         if (currentStart !== undefined) witnessed.push({date,currency:'USD'});
+        if (verifyCurrentTeamPayer && row.version===vercelTeamScopeChangeVersion && identity.startsWith('team/') &&
+            (!latestTeamChange || row.chargeStart>latestTeamChange.chargeStart)) latestTeamChange=row;
       }
       if (row.observedAt<latest.observedAt) continue;
       if (row.own && (!verified || !row.active)) eligible=false;
@@ -191,6 +207,13 @@ export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceip
     }
   }
   if (payers.size>1) return {state:'ambiguous_scope',connection,rows:[],currencies:[]};
+  // Paired Pacific charge dates take precedence over collection times for different days.
+  // A late backfill of an earlier directly billed day does not establish the current payer.
+  const last = rows.at(-1);
+  if (latestTeamChange && (!last || last.chargeStart<latestTeamChange.chargeStart ||
+      (last.chargeStart===latestTeamChange.chargeStart && last.observedAt<=latestTeamChange.observedAt))) {
+    return {state:'ready',connection,rows:[],currencies:['USD'],teamBilledByOrganization:true};
+  }
   const [payer]=payers;
   return {state:'ready',connection,rows,currencies:['USD'],...evidenceWindowCurrencies(currentStart,witnessed,{implicitCurrentCurrency:'USD'}),...(chargeKinds && {chargeKinds}),...(payer && {billingAccountKey:hashes.get(payer)})};
 }

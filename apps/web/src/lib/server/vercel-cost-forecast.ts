@@ -1,8 +1,9 @@
 import { pacificDay, previousPacificDay, utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { forecastRatio } from '../../../../../packages/pricing/src/decimal.ts';
-import { addDecimal, forecastCost, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
+import { addDecimal, forecastCost, subtractDecimal, type ForecastInput, type Money } from '../../../../../packages/pricing/src/index.ts';
 import type { DailyCostReading } from './daily-cost-evidence.ts';
 import type { Projection, ReportedForecastCoverage } from './forecasts.ts';
+import { withScopedUsageBreakdown, type ScopedUsageProjection } from './scoped-usage-projection.ts';
 import { vercelBilledMetric, vercelChargeDocs } from './vercel-billing-coverage.ts';
 import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 
@@ -105,8 +106,8 @@ async function scoreLastMonth(db:D1Database,connectionId:string,asOf:string,peri
     forecast:usd(sample.monthEndAmount),actual:usd(actual),absoluteError:usd(absoluteDifference(actual,sample.monthEndAmount))};
 }
 
-export async function loadVercelCostForecast(db:D1Database, now:Date, connectionId?:string|null):
-  Promise<{coverage:VercelForecastCoverage;rows:Projection[]}> {
+async function readVercelCostForecast(db:D1Database,now:Date,connectionId?:string|null,verifyCurrentTeamPayer = false):
+  Promise<{coverage:VercelForecastCoverage;rows:Projection[];days?:ForecastInput['days']}> {
   const asOf = now.toISOString();
   // Pacific midnight falls on the same UTC date as the local date it starts.
   const today = previousPacificDay(asOf).periodEnd.slice(0,10);
@@ -116,7 +117,7 @@ export async function loadVercelCostForecast(db:D1Database, now:Date, connection
     unavailableCurrencies:[],missingDates:[],adjustmentDates:[],reportingPeriod,lastMonthBacktest:null};
   if (connectionId === null) return {coverage,rows:[]};
 
-  const evidence = await loadVercelCostEvidence(db,{start:periodStart,end:today},asOf,connectionId)
+  const evidence = await loadVercelCostEvidence(db,{start:periodStart,end:today},asOf,connectionId,{verifyCurrentTeamPayer})
     .catch(()=>{
       console.warn('Vercel month-end forecast evidence unavailable');
       return null;
@@ -125,6 +126,7 @@ export async function loadVercelCostForecast(db:D1Database, now:Date, connection
   coverage.connection = evidence.connection;
   coverage.expectedThrough = evidence.connection && today > periodStart ? today : null;
   if (evidence.state !== 'ready') return {coverage:{...coverage,state:evidence.state},rows:[]};
+  if (evidence.teamBilledByOrganization) return {coverage:{...coverage,state:'unavailable',unavailableCurrencies:['USD']},rows:[]};
 
   const previous = reportingMonth(dateBefore(periodStart,1));
   const monthEndForecastDate = dateBefore(previous.periodEnd,monthEndHorizon);
@@ -172,5 +174,20 @@ export async function loadVercelCostForecast(db:D1Database, now:Date, connection
   const row:Projection = {...model,backtest,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
     providerId:'vercel',metricId:vercelBilledMetric,sourceRef:vercelChargeDocs,currency,coverage:'account',
     resourceId:'account',method:'pacific_daily_billed_cost_run_rate',reportingPeriod,observedThrough,lastObservedAt};
-  return {coverage:{...coverage,state:'ready'},rows:[row]};
+  return {coverage:{...coverage,state:'ready'},rows:[row],days};
+}
+
+export async function loadVercelCostForecast(db:D1Database,now:Date,connectionId?:string|null):
+  Promise<{coverage:VercelForecastCoverage;rows:Projection[]}> {
+  const {coverage,rows} = await readVercelCostForecast(db,now,connectionId);
+  return {coverage,rows};
+}
+
+export async function loadScopedVercelCostForecast(db:D1Database,now:Date,connectionId:string):
+  Promise<{coverage:VercelForecastCoverage;rows:ScopedUsageProjection[];reportingPeriod:VercelForecastPeriod}> {
+  const {coverage,rows,days} = await readVercelCostForecast(db,now,connectionId,true);
+  const modelObservedThrough = coverage.expectedThrough;
+  const scopedRows = days && modelObservedThrough
+    ? rows.map(row=>withScopedUsageBreakdown(row,modelObservedThrough,days.map(day=>day.variable))) : [];
+  return {coverage,reportingPeriod:coverage.reportingPeriod,rows:scopedRows};
 }

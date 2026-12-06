@@ -2,12 +2,12 @@ import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts
 import type { DashboardFilterState } from '../dashboard-filters.ts';
 import { loadScopedForecastFixedCosts, type CombinedFixedCosts } from './fixed-cost-forecast.ts';
 import { shiftForecastDate, type MonthEndForecastBacktest } from './forecast-sample-model.ts';
-import { loadScopedUsageForecast, type ScopedUsageProjection } from './forecasts.ts';
+import { loadScopedUsageForecast, scopedUsageForecastProviders, type ScopedForecastTimeZone, type ScopedUsageProjection } from './forecasts.ts';
 import { overviewSpendSource } from './overview-spend-sources.ts';
 
 type ForecastState = 'ready' | 'choose_connection' | 'no_connection' | 'unsupported_source' | 'unsupported_scope' |
   'unsupported_period' | 'missing_currency' | 'waiting_for_period' | 'ambiguous_scope' | 'too_many' | 'unavailable';
-type ReportingPeriod = {timeZone:'UTC';periodStart:string;periodEnd:string};
+type ReportingPeriod = {timeZone:ScopedForecastTimeZone;periodStart:string;periodEnd:string};
 type ForecastRow = ScopedUsageProjection & {fixedCosts:CombinedFixedCosts|null;fixedCostsUnavailable?:true};
 
 interface OverviewScopedForecast {
@@ -15,7 +15,7 @@ interface OverviewScopedForecast {
   providerId:string|null;
   connection:{id:string;label:string}|null;
   reportingPeriod:ReportingPeriod|null;
-  coverage?:{expectedThrough:string|null;lastMonthBacktests?:MonthEndForecastBacktest<'UTC'>[]};
+  coverage?:{expectedThrough:string|null;lastMonthBacktests?:MonthEndForecastBacktest<ScopedForecastTimeZone>[]};
   rows:ForecastRow[];
 }
 
@@ -32,11 +32,13 @@ Promise<OverviewScopedForecast|null> {
   const connection=selected ? {id:selected.id,label:selected.label} : null;
   const base:OverviewScopedForecast={state:'unavailable',providerId,connection,reportingPeriod:null,rows:[]};
   if (!selected) return {...base,state:accounts.length ? 'choose_connection' : 'no_connection'};
-  if (providerId!=='aimlapi' && providerId!=='anthropic' && providerId!=='openai') return {...base,state:'unsupported_source'};
-  const source=overviewSpendSource(providerId,now);
+  const provider = scopedUsageForecastProviders.find(candidate=>candidate===providerId);
+  if (!provider) return {...base,state:'unsupported_source'};
+  const source=overviewSpendSource(provider,now);
   if (!source) return base;
-  const month=utcCalendarMonth(now.toISOString());
-  const reportingPeriod:ReportingPeriod={timeZone:'UTC',periodStart:month.periodStart.slice(0,10),periodEnd:month.periodEnd.slice(0,10)};
+  const month=utcCalendarMonth(source.today);
+  const reportingPeriod:ReportingPeriod={timeZone:source.timeZone,
+    periodStart:month.periodStart.slice(0,10),periodEnd:month.periodEnd.slice(0,10)};
   const scoped={...base,reportingPeriod};
   if (filters.project || filters.section && filters.section!=='billing') return {...scoped,state:'unsupported_scope'};
 
@@ -45,22 +47,24 @@ Promise<OverviewScopedForecast|null> {
   const {from,to,currency}=filters;
   const {periodStart,periodEnd}=reportingPeriod;
   const earliestThrough=source.readyEnd>periodStart
-    ? shiftForecastDate(source.readyEnd,providerId==='anthropic' ? -2 : -1) : periodStart;
+    ? shiftForecastDate(source.readyEnd,provider==='anthropic' ? -2 : -1) : periodStart;
   const requiredThrough=earliestThrough<periodStart ? periodStart : earliestThrough;
   if ((from && from!==periodStart) || (to && (to<requiredThrough || to>=periodEnd))) return {...scoped,state:'unsupported_period'};
-  if (source.readyEnd<=periodStart) return {...scoped,state:'waiting_for_period'};
-  if (currency && (!nativeCurrencies.has(currency) || (providerId!=='openai' && currency!=='USD'))) {
-    return {...scoped,state:'missing_currency'};
+  if (currency) {
+    const supported=provider==='oci' || provider==='openai' ? nativeCurrencies.has(currency)
+      : currency==='USD' || (provider==='moonshot' && currency==='CNY');
+    if (!supported) return {...scoped,state:'missing_currency'};
   }
 
   try {
-    const forecast=await loadScopedUsageForecast(db,{providerId,connectionId:selected.id,now});
+    // Even before the first current observation, an existing closed-month score can be useful.
+    const forecast=await loadScopedUsageForecast(db,{providerId:provider,connectionId:selected.id,now});
     const {coverage}=forecast;
     if (forecast.reportingPeriod.timeZone!==reportingPeriod.timeZone ||
       forecast.reportingPeriod.periodStart!==reportingPeriod.periodStart ||
       forecast.reportingPeriod.periodEnd!==reportingPeriod.periodEnd) return scoped;
     if ((coverage.connection && coverage.connection.id!==selected.id) || forecast.rows.some(row=>
-      row.connectionId!==selected.id || row.providerId!==providerId)) return {...scoped,state:'ambiguous_scope'};
+      row.connectionId!==selected.id || row.providerId!==provider)) return {...scoped,state:'ambiguous_scope'};
     const exactRows=forecast.rows.filter(row=>nativeCurrencies.has(row.currency) && (!currency || row.currency===currency));
     if (to && exactRows.some(row=>shiftForecastDate(row.modelObservedThrough,-1)>to)) {
       return {...scoped,state:'unsupported_period'};
@@ -78,7 +82,7 @@ Promise<OverviewScopedForecast|null> {
       return {...summary,state:mismatch ? 'missing_currency' : coverage.state==='ready' ? 'unavailable' : coverage.state};
     }
     const rows=await Promise.all(exactRows.map(async (row):Promise<ForecastRow>=>{
-      if (!row.forecast || providerId==='openai') return {...row,fixedCosts:null};
+      if (!row.forecast || (provider!=='aimlapi' && provider!=='anthropic')) return {...row,fixedCosts:null};
       try {
         return {...row,fixedCosts:await loadScopedForecastFixedCosts(db,row,reportingPeriod)};
       } catch {

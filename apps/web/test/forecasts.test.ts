@@ -615,6 +615,32 @@ function canonicalCostKey(metric: string, day: number, currency = 'USD') {
   return JSON.stringify([metric,'account',currency,midnight(day),midnight(day+1)]);
 }
 
+test('scoped OCI retains one tenancy, native currencies and the 48 hour maturity boundary',async()=>{
+  using db=database();
+  ociConnection(db);
+  ociConnection(db,'oci-two');
+  const metric='oci.daily_cost',account='a'.repeat(64);
+  for (const day of [1,2,3]) {
+    for (const [currency,amount] of [['USD','2.25'],['EUR','0']] as const) {
+      ociDay(db,day,currency,amount,{account,key:canonicalCostKey(metric,day,currency)});
+    }
+    ociDay(db,day,'USD','999',{id:'oci-two',account:'b'.repeat(64),key:canonicalCostKey(metric,day)});
+  }
+  const loadScoped = (now:string)=>loadScopedUsageForecast(forecastDb(db),{
+    providerId:'oci',connectionId:'oci-one',now:new Date(now)
+  });
+  const before=await loadScoped('2024-02-05T23:59:59.999Z');
+  assert.equal(before.rows[1]?.reason,'insufficient_days');
+  const ready=await loadScoped('2024-02-06T00:00:00.000Z');
+  assert.equal(ready.coverage.connection?.id,'oci-one');
+  assert.deepEqual(ready.rows.map(row=>[row.currency,row.observedSubtotal?.amount,row.estimatedRemainder?.amount,row.forecast?.amount]),
+    [['EUR','0','0','0'],['USD','6.75','58.5','65.25']]);
+  ociDay(db,3,'USD','8',{account:'c'.repeat(64),receiptDay:6,hour:'01'});
+  const changed=await loadScoped('2024-02-06T02:00:00.000Z');
+  assert.equal(changed.coverage.state,'ambiguous_scope');
+  assert.deepEqual(changed.rows,[]);
+});
+
 test('scoped Anthropic uses a single bounded connection and preserves exact observed precision',async()=>{
   using db=database();
   const metric='anthropic.daily_cost';

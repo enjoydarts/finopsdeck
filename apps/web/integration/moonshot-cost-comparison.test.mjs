@@ -297,6 +297,9 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
       assert.match(section, /datetime="2026-03-31"/);
       assert.match(section, /Asia\/Shanghai/);
     }
+    const waitingNativeScope = await browser('/?'+new URLSearchParams({connection:connectionId,currency:'CNY'}));
+    assert.match(waitingNativeScope,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="waiting_for_period"/);
+    assert.match(waitingNativeScope,/data-overview-forecast-period-start="2026-03-01"/);
     await setClock(beforeRelease);
 
     for (const date of ['2026-02-01', '2026-02-02', ...baselineDates, '2026-02-28', '2026-03-01']) await importDay(date);
@@ -539,6 +542,28 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
       backtest:null, fixedCosts:null
     });
     for (const path of ['/costs','/']) assertForecastRow(await browser(path), projected);
+    const kimiScopedPath = '/?'+new URLSearchParams({connection:connectionId,section:'billing',currency:'CNY',
+      from:'2026-03-01',to:'2026-03-31'});
+    const historyOnly = await browser(kimiScopedPath);
+    assert.match(historyOnly,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="unavailable"/);
+    assert.doesNotMatch(historyOnly,/data-overview-forecast-estimate=/);
+    // Reproduce the organization receipt persisted by a regular collection.
+    await DB.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+      SELECT connection_id,billing_account_key,billing_currency,observed_at FROM cost_records
+      WHERE connection_id=? AND metric_id='moonshot.daily_billed_fee' AND reported_date='2026-03-03'
+        AND completeness='complete' ORDER BY observed_at DESC LIMIT 1`).bind(connectionId).run();
+    try {
+      const kimiScoped = await browser(kimiScopedPath);
+      assert.match(kimiScoped,/id="overview-scoped-forecast"[^>]*data-overview-forecast-state="ready"/);
+      assert.match(kimiScoped,/data-overview-forecast-time-zone="Asia\/Shanghai"/);
+      assert.match(kimiScoped,/data-overview-forecast-observed-through="2026-03-03"/);
+      assert.match(kimiScoped,/data-overview-forecast-actual="9"/);
+      assert.match(kimiScoped,/data-overview-forecast-remaining="84"/);
+      assert.match(kimiScoped,/data-overview-forecast-estimate="93"/);
+      assert.doesNotMatch(kimiScoped,/data-overview-forecast-combined=/);
+    } finally {
+      await DB.prepare('DELETE FROM moonshot_forecast_payers WHERE connection_id=?').bind(connectionId).run();
+    }
     assert.deepEqual(await collectionState(), threeDayState);
 
     await setClock(fourthRelease);

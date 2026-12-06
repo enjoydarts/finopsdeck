@@ -14,7 +14,7 @@ import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler';
 import { formatMoney, formatNumber, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
@@ -2788,11 +2788,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const thisMonthStart = Date.parse(monthStart);
     const matureThrough = Math.max(thisMonthStart,Date.parse(fxDate)-2*dayMilliseconds);
     const matureDays = (matureThrough-thisMonthStart)/dayMilliseconds;
+    const ociForecastPayer = await accountKey('oci','synthetic-overview-forecast-tenancy');
     const entries = Array.from({length:matureDays},(_,index) => {
       const start = thisMonthStart + index * dayMilliseconds;
       const dates = [0,1,3].map(days=>new Date(start + days * dayMilliseconds).toISOString());
       return [['EUR','0'],['USD','2.25']].map(([currency,amount]) =>
-        `('${ociForecastId}','${currency}/${index}','oci/1','provider_api','${ociCostAnalysisRef}','oci-forecast-payer',
+        `('${ociForecastId}','${JSON.stringify(['oci.daily_cost','account',currency,dates[0],dates[1]])}',
+          'oci/1','provider_api','${ociCostAnalysisRef}','${ociForecastPayer}',
           '${currency}','${dates[0]}','${dates[1]}','${amount}','oci.daily_cost','daily','account','complete','${dates[2]}')`);
     }).flat();
     await writeFile(ociForecastFixture,`
@@ -2839,6 +2841,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(ociForecastHtml.includes('data-oci-forecast-state="'+expectedCoverage.state+'"'));
     assert.match(ociForecastHtml,/name="forecastConnection"/);
     if (matureDays) assert.match(ociForecastHtml,/data-forecast-method="utc_daily_reported_cost_run_rate"/);
+    const ociOverview = await request('/?'+new URLSearchParams({connection:ociForecastId,section:'billing',currency:'EUR'}));
+    assert.equal(ociOverview.status,200);
+    const ociScopedForecast = (await ociOverview.text()).match(/<section\b[^>]*id="overview-scoped-forecast"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(ociScopedForecast);
+    assert.match(ociScopedForecast,/data-overview-forecast-time-zone="UTC"/);
+    const ociOverviewState = matureDays>=3 ? 'ready' : matureDays ? 'unavailable' : 'waiting_for_period';
+    assert.ok(ociScopedForecast.includes('data-overview-forecast-state="'+ociOverviewState+'"'));
+    if (matureDays) assert.match(ociScopedForecast,/data-overview-forecast-actual="0"/);
+    if (matureDays>=3) {
+      assert.match(ociScopedForecast,/data-overview-forecast-remaining="0"/);
+      assert.match(ociScopedForecast,/data-overview-forecast-estimate="0"/);
+    } else {
+      assert.doesNotMatch(ociScopedForecast,/data-overview-forecast-estimate=/);
+    }
+    assert.doesNotMatch(ociScopedForecast,/data-overview-forecast-currency="USD"|data-overview-forecast-combined=/);
     const conflictingForecastHtml = await (await request('/costs?forecastConnection='+ociForecastId+
       '&forecastConnection='+ociConnection)).text();
     assert.match(conflictingForecastHtml,/data-oci-forecast-state="no_connection"/);
