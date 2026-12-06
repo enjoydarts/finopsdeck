@@ -1862,7 +1862,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(azureImportPath,{authenticated:false})).status,303);
     assert.match(await (await request(importPath)).text(),/href="\/costs\/imports\/azure"/);
     assert.equal((await request(azureImportPath+'?/preview',{body:azureUpload(azureParts.slice(0,1))})).status,422);
-    assert.equal((await request(azureImportPath+'?/preview',{body:azureUpload(),headers:{origin:'https://unrelated.example'}})).status,403);
+    // The origin check can reject the request before Undici finishes streaming multipart data.
+    const rejectedAzureBody = new Response(azureUpload());
+    assert.equal((await request(azureImportPath+'?/preview',{
+      body:await rejectedAzureBody.arrayBuffer(),
+      headers:{'content-type':rejectedAzureBody.headers.get('content-type'),origin:'https://unrelated.example'}
+    })).status,403);
     const azurePreview = await request(azureImportPath+'?/preview',{body:azureUpload(azureParts.toReversed()),headers:{accept:'text/html'}});
     assert.equal(azurePreview.status,200);
     const azurePreviewHtml = await azurePreview.text();
