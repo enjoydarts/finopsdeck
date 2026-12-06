@@ -2,6 +2,7 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { formatDateTime, t, type Locale } from '$lib/i18n';
   import type { PageData } from './$types';
+  import GcpBillingCostDrivers from './GcpBillingCostDrivers.svelte';
 
   interface Props {
     locale: Locale;
@@ -9,13 +10,16 @@
     before: string | null;
     page: number;
     open: boolean;
+    driversOpen: boolean;
     comparison: PageData['monthComparison'];
   }
 
-  let { locale, batchId, before, page, open, comparison }: Props = $props();
+  let { locale, batchId, before, page, open, driversOpen, comparison }: Props = $props();
+  const incompleteMonths = $derived(comparison?.incompleteMonths ?? []);
 
   const timeZone = 'UTC';
   const comparisonId = 'gcp-billing-month-comparison';
+  const driversId = 'gcp-billing-cost-drivers';
   const batchHeading = 'gcp-billing-batch';
   const monthFormatter = $derived(new Intl.DateTimeFormat(locale, {
     timeZone, calendar: 'gregory', year: 'numeric', month: 'long'
@@ -37,12 +41,13 @@
     inconsistent: 'gcpBilling.comparisonInconsistent'
   } as const;
 
-  function batchHref(id: string, rowPage = 1, compare = false) {
+  function batchHref(id: string, rowPage = 1, view: 'batch' | 'compare' | 'drivers' = 'batch') {
     const query = new URLSearchParams({ batch: id });
     if (before) query.set('before', before);
     if (rowPage > 1) query.set('page', String(rowPage));
-    if (compare) query.set('compare', '1');
-    return '?' + query + '#' + (compare ? comparisonId : batchHeading);
+    if (view !== 'batch') query.set('compare', '1');
+    if (view === 'drivers') query.set('drivers', '1');
+    return '?' + query + '#' + (view === 'drivers' ? driversId : view === 'compare' ? comparisonId : batchHeading);
   }
 </script>
 
@@ -67,7 +72,14 @@
         <h3 id={comparisonId + '-title'}>{t(locale, 'gcpBilling.comparisonTitle')}</h3>
         <p>{t(locale, 'gcpBilling.comparisonBasis')}</p>
       </div>
-      <a class="button button-secondary" href={batchHref(batchId, page)}>{t(locale, 'gcpBilling.comparisonHide')}</a>
+      <div class="comparison-actions">
+        {#if !driversOpen && !incompleteMonths.length && comparison?.comparisons.length}
+          <a class="button button-secondary" href={batchHref(batchId, page, 'drivers')} data-sveltekit-preload-data="off">
+            {t(locale, 'gcpBilling.driverAction')}
+          </a>
+        {/if}
+        <a class="button button-secondary" href={batchHref(batchId, page)}>{t(locale, 'gcpBilling.comparisonHide')}</a>
+      </div>
     </div>
     {#if comparison}
       <div class="comparison-scope">
@@ -94,7 +106,12 @@
           {/if}
         </dl>
       </div>
-      {#if comparison.previous}
+      {#if incompleteMonths.length}
+        <p class="comparison-note" data-gcp-billing-incomplete-months={incompleteMonths.join(',')}>
+          {t(locale, incompleteMonths.length === 2 ? 'gcpBilling.comparisonIncompleteBoth' : incompleteMonths[0] === 'current'
+            ? 'gcpBilling.comparisonIncompleteCurrent' : 'gcpBilling.comparisonIncompletePrevious')}
+        </p>
+      {:else if comparison.previous}
         {#each comparison.comparisons as row (row.currency)}
           {@const heading = comparisonId + '-' + row.currency}
           <section class="currency-comparison" aria-labelledby={heading} data-gcp-billing-month-comparison-currency={row.currency}>
@@ -177,16 +194,36 @@
         {#if !comparison.comparisons.length && !comparison.gaps.length}
           <p class="comparison-note">{t(locale, 'gcpBilling.comparisonUnavailable')}</p>
         {/if}
-      {:else}
+      {/if}
+      {#if !comparison.previous}
         <p class="comparison-note">{t(locale, 'gcpBilling.comparisonNoPrevious')}</p>
       {/if}
     {:else}
       <p class="comparison-note">{t(locale, 'gcpBilling.comparisonUnavailable')}</p>
     {/if}
+    {#if driversOpen && !incompleteMonths.length}
+      <section class="cost-drivers" id={driversId} aria-labelledby={driversId + '-title'}>
+        <div class="comparison-heading">
+          <div>
+            <h4 id={driversId + '-title'}>{t(locale, 'gcpBilling.driverTitle')}</h4>
+            <p>{t(locale, 'gcpBilling.driverBasis')}</p>
+          </div>
+          <a class="button button-secondary" href={batchHref(batchId, page, 'compare')}>{t(locale, 'gcpBilling.driverHide')}</a>
+        </div>
+        {#if comparison?.comparisons.length}
+          {#each comparison.comparisons as row (row.currency)}
+            <GcpBillingCostDrivers {locale} {invoiceMonth} currentMonth={comparison.current.invoiceMonth}
+              previousMonth={comparison.previousMonth} currency={row.currency} drivers={row.drivers ?? null} />
+          {/each}
+        {:else}
+          <p class="comparison-note">{t(locale, 'gcpBilling.driverUnavailable')}</p>
+        {/if}
+      </section>
+    {/if}
   </section>
 {:else}
   <div class="comparison-action">
-    <a class="button button-secondary" href={batchHref(batchId, page, true)}>{t(locale, 'gcpBilling.comparisonAction')}</a>
+    <a class="button button-secondary" href={batchHref(batchId, page, 'compare')}>{t(locale, 'gcpBilling.comparisonAction')}</a>
   </div>
 {/if}
 
@@ -198,7 +235,8 @@
   }
 
   .month-comparison,
-  .currency-comparison {
+  .currency-comparison,
+  .cost-drivers {
     display: grid;
     gap: 0.75rem;
     min-inline-size: 0;
@@ -210,6 +248,21 @@
     justify-content: space-between;
     align-items: start;
     gap: 0.75rem 1rem;
+  }
+
+  .comparison-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .cost-drivers {
+    padding-block-start: 0.75rem;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .comparison-heading h4 {
+    margin: 0;
   }
 
   .comparison-heading p,

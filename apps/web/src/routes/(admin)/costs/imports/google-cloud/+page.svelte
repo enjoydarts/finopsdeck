@@ -10,7 +10,8 @@
   {#snippet batchComparison()}
     {#if data.batch}
       <GcpBillingMonthComparison locale={data.locale} batchId={data.batch.batch.id} before={data.history.before}
-        page={data.batch.page} open={data.comparisonOpen} comparison={data.monthComparison} />
+        page={data.batch.page} open={data.comparisonOpen} driversOpen={data.driversOpen}
+        comparison={data.monthComparison} />
     {/if}
   {/snippet}
 </GcpBillingImportPage>

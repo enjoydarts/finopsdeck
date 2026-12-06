@@ -95,6 +95,8 @@ export const messageParamNames = {
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
   "gcpBilling.capturedAtHelp": ["format"],
+  "gcpBilling.driverResidual": ["count"],
+  "gcpBilling.driverUnknownRows": ["current","previous"],
   "gcpBilling.limits": ["parts","rows","size"],
   "gcpFocus.capturedAtHelp": ["format"],
   "gcpFocus.prepareScope": ["table"],

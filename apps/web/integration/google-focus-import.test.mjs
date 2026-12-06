@@ -6,6 +6,7 @@ import {basename,dirname,join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
+import {digestToken} from '../../../packages/core/src/security.ts';
 
 const workspace = fileURLToPath(new URL('..',import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
@@ -38,7 +39,7 @@ function upload(data,at,count,invoiceMonth='2026-10') {
   return form;
 }
 
-test('Google Cloud FOCUS archives native usage, isolates Standard, and restores the prior batch on undo', {timeout:90_000},async () => {
+test('Google Cloud billing archives separate FOCUS and Standard and expose Standard drivers on demand', {timeout:90_000},async () => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-gcp-focus-'));
@@ -162,11 +163,11 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
     assert.equal((await post(focus+'?/undo',new URLSearchParams({batchId:priorFocus}))).status,303);
     assert.match(await (await request(focusCompare)).text(),/data-gcp-focus-month-comparison-state="missing_previous"/);
 
-    const saveStandard = async (invoiceMonth,rows) => {
-      const body=content(rows.map(([cost_type,currency,cost,credit])=>({billing_account_id:account,
+    const saveStandard = async (invoiceMonth,rows,capturedAt=instant) => {
+      const body=content(rows.map(([cost_type,currency,cost,credit,fields])=>({billing_account_id:account,
         invoice:{month:invoiceMonth.replace('-','')},cost_type,currency,cost,credits:credit?[{amount:credit}]:[],
-        usage_start_time:'2026-09-30T22:00:00Z',usage_end_time:'2026-09-30T23:00:00Z',export_time:'2026-11-02T00:00:00Z'})));
-      const preview=await post(standard+'?/preview',upload(body,instant,rows.length,invoiceMonth));
+        usage_start_time:'2026-09-30T22:00:00Z',usage_end_time:'2026-09-30T23:00:00Z',export_time:'2026-11-02T00:00:00Z',...fields})));
+      const preview=await post(standard+'?/preview',upload(body,capturedAt,rows.length,invoiceMonth));
       assert.equal(preview.status,200);
       const confirmation=(await preview.text()).match(/name="preview"\s+value="([^"]+)"/)?.[1];
       assert.ok(confirmation);
@@ -174,8 +175,20 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
       assert.equal(confirmed.status,303);
       return new URL(confirmed.headers.get('location'),base).searchParams.get('batch');
     };
-    const olderId=await saveStandard('2026-09',[['regular','USD','6','-2'],['tax','USD','0.5']]);
-    const newerId=await saveStandard('2026-10',[['regular','USD','10','-1'],['tax','USD','1.5'],['regular','JPY','0']]);
+    const dimensions=(id,description)=>({service:{id:'service-'+id,description},sku:{id:'shared-sku',description},
+      project:{id:'project-'+id,name:description}});
+    const rawMarker='synthetic-raw-only-marker';
+    const olderId=await saveStandard('2026-09',[
+      ['regular','USD','4','-2',dimensions('alpha','Previous synthetic label')],
+      ['regular','USD','2',null,dimensions('beta','Shared synthetic label')],
+      ['tax','USD','0.5']
+    ]);
+    const newerId=await saveStandard('2026-10',[
+      ['regular','USD','7','-1',{...dimensions('alpha','Shared synthetic label'),labels:[{key:'fixture',value:rawMarker}]}],
+      ['regular','USD','3',null,dimensions('beta','Shared synthetic label')],
+      ['tax','USD','1.5'],
+      ['regular','JPY','0']
+    ]);
     const compare=standard+'?batch='+newerId+'&compare=1';
     assert.equal((await request(compare,{})).status,303);
     const ordinary=await request(standard+'?batch='+newerId);
@@ -191,12 +204,75 @@ test('Google Cloud FOCUS archives native usage, isolates Standard, and restores 
     assert.match(comparedHtml,/USD\s+4\.50/);
     assert.match(comparedHtml,/USD\s+6\.00/);
     assert.match(comparedHtml,new RegExp(olderId));
+    const driverSection=/id="gcp-billing-cost-drivers"/;
+    assert.doesNotMatch(comparedHtml,driverSection);
+    const drivers=compare+'&drivers=1';
+    assert.equal((await request(drivers,{})).status,303);
+    for (const path of [standard+'?batch='+newerId+'&drivers=1',drivers+'&drivers=1',drivers+'&compare=1',
+      focus+'?batch='+first+'&compare=1&drivers=1']) {
+      const response=await request(path);
+      assert.equal(response.status,200);
+      assert.doesNotMatch(await response.text(),driverSection,path);
+    }
+
+    const viewer=token();
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES ('gcp-drivers-viewer','viewer','active','en','UTC','USD',?)`).bind(new Date().toISOString()),
+      DB.prepare(`INSERT INTO workspace_member_sessions(token_hash,member_id,expires_at)
+        VALUES (?,'gcp-drivers-viewer',?)`).bind(await digestToken(viewer),Date.now()+60*60_000)
+    ]);
+    const viewerHeaders={cookie:'finopsdeck_session='+viewer,accept:'text/html'};
+    const driverResponse=await request(drivers,viewerHeaders);
+    assert.equal(driverResponse.status,200);
+    assert.match(driverResponse.headers.get('cache-control'),/no-store/);
+    const driverHtml=await driverResponse.text();
+    assert.match(driverHtml,driverSection);
+    for (const dimension of ['services','skus','projects']) {
+      assert.ok(driverHtml.includes('data-gcp-billing-driver-dimension="'+dimension+'"'),dimension);
+    }
+    for (const id of ['service-alpha','service-beta','project-alpha','project-beta']) {
+      assert.equal([...driverHtml.matchAll(new RegExp('data-gcp-billing-driver-id="'+id+'"','g'))].length,1,id);
+    }
+    const alpha=driverHtml.match(/<tr\b[^>]*data-gcp-billing-driver-id="service-alpha"[^>]*>[\s\S]*?<\/tr>/)?.[0];
+    assert.ok(alpha);
+    const alphaAmounts=[...alpha.replace(/<!--[\s\S]*?-->/g,'')
+      .matchAll(/<bdi\b[^>]*>\s*USD(?:\s|&nbsp;|&#160;|&#xA0;)+([\d.]+)\s*<\/bdi>/gi)].map(match=>match[1]);
+    assert.deepEqual(alphaAmounts,
+      ['6.00','2.00','4.00','3.00','1.00'],'the renamed service retains its prior net and signed credit change');
+    const skuIds=[...driverHtml.matchAll(/data-gcp-billing-driver-id="([^"]*shared-sku[^"]*)"/g)].map(match=>match[1]);
+    assert.equal(new Set(skuIds).size,2,'the same SKU ID is separate under each service ID');
+    assert.ok(!driverHtml.includes(rawMarker),'driver data excludes unrelated raw source fields');
+    assert.equal((await request(standard+'/'+newerId+'/export?part='+filename,viewerHeaders)).status,403);
+
     assert.doesNotMatch(await (await request(focus+'?batch='+first+'&compare=1')).text(),/data-gcp-billing-month-comparison/);
     assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_billing_batches').first('n'),2);
+
+    const revision=await saveStandard('2026-09',[['regular','USD','4.5',null,dimensions('replacement','Revision label')]],nextInstant);
+    const revisedHtml=await (await request(drivers)).text();
+    assert.match(revisedHtml,/data-gcp-billing-driver-id="service-replacement"/);
+    assert.equal((await post(standard+'?/undo',new URLSearchParams({batchId:revision}))).status,303);
+    const restoredHtml=await (await request(drivers)).text();
+    assert.match(restoredHtml,driverSection);
+    assert.doesNotMatch(restoredHtml,/data-gcp-billing-driver-id="service-replacement"/);
+
+    const openMonthId=await saveStandard('2026-11',[
+      ['regular','USD','7','-1',dimensions('alpha','Open month label')]
+    ],'2026-11-05T12:00:00Z');
+    for (const flag of ['', '&drivers=1']) {
+      const response=await request(standard+'?batch='+openMonthId+'&compare=1'+flag);
+      assert.equal(response.status,200);
+      const openMonthHtml=await response.text();
+      assert.match(openMonthHtml,/data-gcp-billing-incomplete-months="current"/);
+      assert.doesNotMatch(openMonthHtml,/data-gcp-billing-month-comparison-currency="USD"|data-gcp-billing-driver-id=/);
+    }
+
     assert.equal((await post(standard+'?/undo',new URLSearchParams({batchId:olderId}))).status,303);
-    const withoutEarlier=await request(compare);
+    const withoutEarlier=await request(drivers);
     assert.equal(withoutEarlier.status,200);
-    assert.doesNotMatch(await withoutEarlier.text(),/data-gcp-billing-month-comparison-currency="USD"/);
+    const withoutEarlierHtml=await withoutEarlier.text();
+    assert.doesNotMatch(withoutEarlierHtml,/data-gcp-billing-month-comparison-currency="USD"/);
+    assert.doesNotMatch(withoutEarlierHtml,/data-gcp-billing-driver-id=/);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

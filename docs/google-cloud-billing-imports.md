@@ -41,7 +41,17 @@ with Path('billing.ndjson').open('x', encoding='utf-8', newline='\n') as output:
 
 Open the active batch for a billing account and use the invoice-month comparison. FinOpsDeck compares it with the active batch for the immediately previous invoice month. It shows both capture dates and keeps each currency separate. If the prior month or a currency is missing, the comparison leaves that amount unavailable. Explicit zero amounts participate in the comparison.
 
+FinOpsDeck shows changes only when both active snapshots were captured at or after midnight on the first day of their respective following months in US Pacific time. If either capture is earlier, the comparison identifies which month needs a new export. Refresh that month with a complete result from a new BigQuery snapshot taken after the cutoff. The cutoff is a FinOpsDeck eligibility rule. An issued invoice requires separate evidence, and late usage or corrections can change the export after the cutoff. [Cloud Billing Reports time range](https://docs.cloud.google.com/billing/docs/how-to/reports#time-range) · [Standard export invoice and correction semantics](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage#differences-between-exported-data-and-invoices)
+
 Review the change in costs before credits, signed credits, and net costs. The cost-type breakdown reconciles regular cost, tax, adjustments and rounding against the saved net difference. Google assigns a billing line to its invoice month, which can follow the month when the usage occurred. The comparison reads the two Standard exports and uses their saved totals and validated monetary rows. It makes no requests to BigQuery. [Google Cloud invoice-month examples](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage#query-examples)
+
+### Review cost change drivers
+
+Open **Cost change drivers** inside the invoice-month comparison to see the contributions by service, SKU, and project. The detail uses the same two active Standard snapshots for the same Cloud Billing account and adjacent invoice months. Each dimension shows the exact signed changes in costs before credits, credits, and net costs in the original currency. Each dimension independently reconciles to the same invoice-month change.
+
+Services match by `service.id`, SKUs by the pair `service.id` and `sku.id`, and projects by `project.id`. Descriptions are display labels. A rename keeps the same group, and two IDs can have the same description. A residual accounts for costs with missing IDs and groups beyond the display limit. [Standard billing schema](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage) · [Google Cloud service and SKU identifiers](https://docs.cloud.google.com/billing/v1/how-tos/catalog-api)
+
+The ordinary invoice-month comparison keeps its single bounded D1 read. Opening the driver detail asks D1 for a compact set of identifiers, display labels, and row positions from the original Standard files, including past imports. FinOpsDeck matches these by file part and row to the exact monetary amounts validated during import and saved in the same confirmed snapshots. Driver detail requires complete, matching rows in the selected account and invoice-month scope. It adds no schema migration, Google API requests, or recurring work. Google Cloud account reconciliation remains **Experimental** pending a comparison with authorized live invoice evidence.
 
 ## Amounts and verification
 

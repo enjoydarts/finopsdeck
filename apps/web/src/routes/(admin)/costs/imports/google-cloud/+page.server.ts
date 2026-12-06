@@ -12,8 +12,13 @@ export const load = (async ({locals,url}) => {
   const loaded = await page.load({locals,url});
   const batch = loaded.batch?.batch;
   const comparisonOpen = batch?.active === true && url.searchParams.get('compare') === '1';
-  const monthComparison = comparisonOpen ? await loadGcpBillingMonthComparison(locals.env.DB,batch.id) : null;
-  return {...loaded,comparisonOpen,monthComparison};
+  const drivers = url.searchParams.getAll('drivers');
+  const driversOpen = comparisonOpen && url.searchParams.getAll('compare').length === 1 &&
+    drivers.length === 1 && drivers[0] === '1';
+  const monthComparison = comparisonOpen
+    ? await loadGcpBillingMonthComparison(locals.env.DB,batch.id,{drivers:driversOpen})
+    : null;
+  return {...loaded,comparisonOpen,driversOpen,monthComparison};
 }) satisfies PageServerLoad;
 export const actions: typeof page.actions = {
   preview:page.actions.preview,confirm:page.actions.confirm,undo:page.actions.undo

@@ -65,7 +65,7 @@ function fixture(observeRead?:(result:unknown)=>void) {
   function migrateFocus() {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/0084_gcp_focus_imports.sql',import.meta.url),'utf8'));
   }
-  return {db,key,tryPreview,confirm,preview,save,migrateFocus,[Symbol.dispose]:() => sql.close()};
+  return {db,key,sql,tryPreview,confirm,preview,save,migrateFocus,[Symbol.dispose]:() => sql.close()};
 }
 
 function focusSnapshot(n:number,service = 'Compute') {
@@ -336,4 +336,279 @@ test('Google Cloud loads only bounded monetary fields from two large active arch
   assert.equal(result?.comparisons[0]?.net.delta,'0');
   assert.equal(reads,1);
   assert.ok(bytes<32*1024,`two months returned ${bytes} bytes of monetary data`);
+  assert.equal(Object.hasOwn(result!.comparisons[0]!,'drivers'),false);
+});
+
+type PostedRow = {
+  service?:{id?:string;description?:string} | null;
+  sku?:{id?:string;description?:string} | null;
+  project?:{id?:string;name?:string} | null;
+  currency?:string;cost?:string;credits?:{amount:string}[];cost_type?:string;
+};
+
+function driverSnapshot(n:number,month:string,groups:PostedRow[][],payer=account) {
+  const input=snapshot(n,undefined,month);
+  const row=JSON.parse(input.parts[0]!.text.trim());
+  return {...input,accountId:payer,expectedRows:groups.flat().length,parts:groups.map((rows,i)=>({
+    name:'export-'+i+'.ndjson',
+    text:(i===0?'\uFEFF':'')+rows.map(fields=>JSON.stringify({...row,billing_account_id:payer,
+      service:null,sku:null,project:null,cost:'0',credits:[],...fields})).join('\r\n')+(i===0?'\r\n':'')
+  }))};
+}
+
+test('Google Cloud drivers join original stable IDs across renamed labels and distinguish duplicate labels and SKU IDs',async()=>{
+  using f=fixture();
+  const service={id:'s1',description:'Renamed'};
+  const sku={id:'meter',description:'Meter'};
+  const project={id:'project-1',name:'Renamed project'};
+  const prior=await f.save(driverSnapshot(1,'202510',[[{service:{...service,description:'Before'},sku,
+    project:{...project,name:'Before'},cost:'3.000000001',credits:[{amount:'-1'}]}],
+    [{service:{id:'s2',description:'Renamed'},sku,project:{id:'project-2',name:'Renamed project'},cost:'3'},
+      {currency:'JPY',cost:'0'},{currency:'EUR',cost:'6'}]]));
+  const current=await f.save(driverSnapshot(2,'202511',[
+    [{service,sku,project,cost:'8.000000001',credits:[{amount:'-4'}]},
+      {service,sku,project,cost_type:'tax',cost:'1.5'}],
+    [{service,sku,project,cost_type:'adjustment',cost:'-0.5',credits:[{amount:'1'}]},
+      {service:{id:'s2',description:'Renamed'},sku,project:{id:'project-2',name:'Renamed project'},cost:'1'},
+      {service:{description:'Display only'},sku:{description:'Display only'},currency:'USD',cost:'2'},
+      {currency:'JPY',cost:'1'}]
+  ]));
+  const result=await loadGcpBillingMonthComparison(f.db,current,{drivers:true});
+  assert.equal(result?.previous?.id,prior);
+  assert.deepEqual(result?.gaps,[{currency:'EUR',missing:'current'}]);
+  const jpy=result?.comparisons.find(row=>row.currency==='JPY');
+  assert.deepEqual(jpy?.drivers?.services.residual.net,{current:'1',previous:'0',delta:'1'});
+  const usd=result?.comparisons.find(row=>row.currency==='USD')?.drivers;
+  assert.ok(usd);
+  assert.deepEqual(usd.services.items,[
+    {id:'s1',label:'Renamed',currentAttributed:true,previousAttributed:true,gross:{current:'9.000000001',previous:'3.000000001',delta:'6'},
+      credits:{current:'-3',previous:'-1',delta:'-2'},net:{current:'6.000000001',previous:'2.000000001',delta:'4'}},
+    {id:'s2',label:'Renamed',currentAttributed:true,previousAttributed:true,gross:{current:'1',previous:'3',delta:'-2'},
+      credits:{current:'0',previous:'0',delta:'0'},net:{current:'1',previous:'3',delta:'-2'}}
+  ]);
+  assert.deepEqual(usd.skus.items.map(({id,serviceId,net})=>[id,serviceId,net.delta]),[
+    ['meter','s1','4'],['meter','s2','-2']
+  ]);
+  assert.deepEqual(usd.projects.items.map(({id,label})=>[id,label]),[
+    ['project-1','Renamed project'],['project-2','Renamed project']
+  ]);
+  for (const dimension of Object.values(usd)) {
+    assert.equal(dimension.otherCount,0);
+    assert.deepEqual(dimension.unattributedRows,{current:1,previous:0});
+    assert.deepEqual(dimension.residual.net,{current:'2',previous:'0',delta:'2'});
+  }
+});
+
+test('Google Cloud drivers rank exact deltas and reconcile unchanged, hidden and ID-less rows in residual',async()=>{
+  using f=fixture();
+  const rows=Array.from({length:13},(_,i)=>({service:{id:'s'+i},cost:i===0?'9007199254740992.000000001':
+    i===1?'9007199254740992.000000002':'1'}));
+  await f.save(driverSnapshot(1,'202510',[[{service:{id:'unchanged'},cost:'7'},{service:{id:'gone'},cost:'4'}]]));
+  const current=await f.save(driverSnapshot(2,'202511',[[...rows,{service:{id:'unchanged'},cost:'7'},
+    {service:{id:'balanced'},cost:'10',credits:[{amount:'-10'}]},{cost:'2'}]]));
+  const services=(await loadGcpBillingMonthComparison(f.db,current,{drivers:true}))?.comparisons[0]?.drivers?.services;
+  assert.ok(services);
+  assert.equal(services.items.length,12);
+  assert.deepEqual(services.items.slice(0,3).map(({id,net})=>[id,net.delta]),[
+    ['s1','9007199254740992.000000002'],['s0','9007199254740992.000000001'],['gone','-4']
+  ]);
+  assert.deepEqual(services.items.slice(0,3).map(({currentAttributed,previousAttributed})=>[currentAttributed,previousAttributed]),
+    [[true,false],[true,false],[false,true]]);
+  assert.equal(services.otherCount,4);
+  assert.deepEqual(services.unattributedRows,{current:1,previous:0});
+  assert.deepEqual(services.residual,{
+    gross:{current:'21',previous:'7',delta:'14'},credits:{current:'-10',previous:'0',delta:'-10'},
+    net:{current:'11',previous:'7',delta:'4'}
+  });
+});
+
+test('Google Cloud drivers fall back to monetary comparison when an archive part or source row cannot be verified',async()=>{
+  using f=fixture();
+  const source=driverSnapshot(1,'202510',[[{service:{id:'s1',description:'Same'},cost:'2'}],[{cost:'1'}]]);
+  const previous=await f.save(source);
+  const current=await f.save(driverSnapshot(2,'202511',[[{service:{id:'s1',description:'Same'},cost:'10'}]]));
+  const read=()=>loadGcpBillingMonthComparison(f.db,current,{drivers:true});
+  assert.ok((await read())?.comparisons[0]?.drivers);
+  const update=f.sql.prepare('UPDATE gcp_billing_batches SET source_parts=? WHERE id=?');
+  for (const parts of [[source.parts[0]], [source.parts[0],source.parts[0]],
+    [{...source.parts[0],text:'invalid NDJSON'},source.parts[1]],
+    [{...source.parts[0],text:source.parts[0]!.text.replace(account,'AAAAAA-BBBBBB-CCCCCC')},source.parts[1]],
+    [{...source.parts[0],text:source.parts[0]!.text.replace('"Same"','"Mismatched"')},source.parts[1]],
+    [{...source.parts[0],text:source.parts[0]!.text.replace('"cost":"2"','"cost":"3"')},source.parts[1]]]) {
+    update.run(JSON.stringify(parts),previous);
+    const row=(await read())?.comparisons[0];
+    assert.equal(row?.net.delta,'7');
+    assert.equal(row?.drivers,null);
+  }
+  update.run(JSON.stringify(source.parts),previous);
+  f.sql.prepare("UPDATE gcp_billing_batches SET report=json_set(report,'$.rows[1].row',2) WHERE id=?").run(previous);
+  assert.equal((await read())?.comparisons[0]?.drivers,null);
+  assert.equal((await loadGcpBillingMonthComparison(f.db,current))?.comparisons[0]?.net.delta,'7');
+  f.sql.prepare("UPDATE gcp_billing_batches SET report=json_set(report,'$.rows[1].file','export-0.ndjson','$.rows[1].row',1) WHERE id=?")
+    .run(previous);
+  assert.equal((await read())?.comparisons[0]?.drivers,null);
+});
+
+test('Google Cloud driver reads keep revision selection and detail in one snapshot across undo and restore',async()=>{
+  let reads=0;
+  let undoAfterRead:string|undefined;
+  using f=fixture(()=>{
+    reads++;
+    if (undoAfterRead) {
+      f.sql.prepare("UPDATE gcp_billing_batches SET undone_at=?,source_parts=NULL,report=NULL WHERE id=?")
+        .run(now.replace('.000Z','.000000Z'),undoAfterRead);
+      undoAfterRead=undefined;
+    }
+  });
+  const service={id:'s1'};
+  const previous=await f.save(driverSnapshot(1,'202510',[[{service,cost:'2'}]]));
+  await f.save(driverSnapshot(2,'202510',[[{service,cost:'99'}]],'AAAAAA-BBBBBB-CCCCCC'));
+  const current=await f.save(driverSnapshot(3,'202511',[[{service,cost:'5'}]]));
+  const revised=await f.save(driverSnapshot(4,'202510',[[{service,cost:'3'}]]));
+  assert.equal(await loadGcpBillingMonthComparison(f.db,previous,{drivers:true}),null);
+  const read=()=>loadGcpBillingMonthComparison(f.db,current,{drivers:true});
+  reads=0;
+  undoAfterRead=revised;
+  const selected=await read();
+  assert.equal(reads,1);
+  assert.equal(selected?.previous?.id,revised);
+  assert.equal(selected?.comparisons[0]?.drivers?.services.items[0]?.net.delta,'2');
+  const restored=await read();
+  assert.equal(restored?.previous?.id,previous);
+  assert.equal(restored?.comparisons[0]?.drivers?.services.items[0]?.net.delta,'3');
+});
+
+for (const rowCount of [200,1000]) test(`Google Cloud driver reads stay bounded for two ${rowCount}-row archives`,async t=>{
+  let read:unknown,reads=0,readFinished=0;
+  using f=fixture(result=>{readFinished=performance.now();read=result;reads++;});
+  const rows=Array.from({length:rowCount},(_,i)=>({
+    service:{id:'service-'+i,description:'Service'},sku:{id:'sku',description:'Native SKU'},
+    project:{id:'project-'+i,name:'Project'},cost:String(i),credits:[{amount:'-0.001'}]
+  }));
+  const older=driverSnapshot(1,'202510',[rows.map(row=>({...row,cost:'0'}))]);
+  const newer=driverSnapshot(2,'202511',[rows]);
+  // This fixture exercises both limits. Keep metadata compact enough for 1,000 native rows,
+  // then fill the remaining source byte budget with a valid unrecognized column.
+  for (const source of [older,newer]) {
+    const part=source.parts[0]!;
+    part.text=part.text.replaceAll('"description":"Service"','"description":"S"')
+      .replaceAll('"description":"Native SKU"','"description":"K"').replaceAll('"name":"Project"','"name":"P"')
+      .replaceAll('"service-','"s').replaceAll('"project-','"p');
+    if (rowCount===1000) {
+      const padding=393200-Buffer.byteLength(part.text)-11;
+      assert.ok(padding > 0,`source fixture requires ${-padding} fewer bytes`);
+      part.text=part.text.replace('}', ',"extra":"'+'x'.repeat(padding)+'"}');
+      assert.equal(Buffer.byteLength(part.text),393200);
+    }
+  }
+  await f.save(older);
+  const current=await f.save(newer);
+  const readDrivers=()=>loadGcpBillingMonthComparison(f.db,current,{drivers:true});
+  await readDrivers();
+  const fetchTimes:number[]=[], modelTimes:number[]=[];
+  let result:Awaited<ReturnType<typeof readDrivers>>;
+  for (let i=0;i<5;i++) {
+    reads=0;
+    const start=performance.now();
+    result=await readDrivers();
+    fetchTimes.push(readFinished-start);
+    modelTimes.push(performance.now()-readFinished);
+    assert.equal(reads,1);
+  }
+  const bytes=Buffer.byteLength(JSON.stringify(read));
+  const median=(times:number[])=>times.sort((a,b)=>a-b)[2]!.toFixed(1);
+  assert.equal(result?.comparisons[0]?.drivers?.services.items.length,12);
+  assert.equal(result?.comparisons[0]?.drivers?.projects.otherCount,rowCount-12);
+  assert.ok(bytes<(rowCount===1000 ? 512 : 128)*1024,`two ${rowCount}-row months returned ${bytes} bytes`);
+  t.diagnostic(`${bytes} serialized bytes, ${median(fetchTimes)} ms SQLite + ${median(modelTimes)} ms model (median of five warm local runs)`);
+});
+
+test('Google Cloud does not infer zero if saved monetary rows have missing or duplicate currency totals',async()=>{
+  using f=fixture();
+  await f.save(comparisonSnapshot(1,'202510',[['regular','JPY','2']]));
+  const id=await f.save(comparisonSnapshot(2,'202511',[['regular','USD','6']]));
+  const corrupt=f.sql.prepare("UPDATE gcp_billing_batches SET report=json_set(report,'$.totals',json(?)) WHERE id=?");
+  for (const totals of [null,[],Array(2).fill({currency:'USD',gross:'6',credits:'0',net:'6'}),
+    [{currency:'USD',gross:'bad',credits:'0',net:'6'}]]) {
+    corrupt.run(JSON.stringify(totals),id);
+    const result=await loadGcpBillingMonthComparison(f.db,id,{drivers:true});
+    assert.deepEqual(result?.comparisons,[]);
+    assert.deepEqual(result?.gaps,[{currency:'JPY',missing:'current'},{currency:'USD',missing:'inconsistent'}]);
+  }
+});
+
+test('Google Cloud driver projection preserves raw exact amount tokens and omits a structured project name',async()=>{
+  using f=fixture();
+  const service={id:'svc',description:'Service'};
+  const project={id:'project-1'};
+  const prior=driverSnapshot(1,'202510',[[{service,project,cost:'0'}]]);
+  const current=driverSnapshot(2,'202511',[[{service,project,cost:'9007199254740992.000000001',
+    credits:[{amount:'-9007199254740992'},{amount:'-0.000000002'}]}]]);
+  const part=current.parts[0]!;
+  part.text=part.text.replace('"9007199254740992.000000001"','9007199254740992.000000001')
+    .replace('"-9007199254740992"','-9007199254740992').replace('"-0.000000002"','-2e-9')
+    .replace('"id":"project-1"','"id":"project-1","name":{"privateMarker":"do not display"}');
+  await f.save(prior);
+  const id=await f.save(current);
+  const result=await loadGcpBillingMonthComparison(f.db,id,{drivers:true});
+  const item=result?.comparisons[0]?.drivers?.projects.items[0];
+  assert.equal(item?.label,'project-1');
+  assert.equal(item?.previousAttributed,true);
+  assert.deepEqual(item?.net,{current:'-0.000000001',previous:'0',delta:'-0.000000001'});
+  assert.doesNotMatch(JSON.stringify(result),/privateMarker|do not display/);
+});
+
+function timedDriverSnapshot(invoiceMonth:string,capturedAt:string,cost:string) {
+  const source=driverSnapshot(1,invoiceMonth,[[{service:{id:'s1'},cost}]]);
+  const part=source.parts[0]!;
+  part.text=part.text.replace('"export_time":"2026-12-01T00:00:00Z"',
+    '"export_time":"'+capturedAt+'"');
+  return {...source,capturedAt};
+}
+
+test('Google Cloud withholds both monetary and driver deltas until the active June export reaches Pacific midnight',async()=>{
+  using f=fixture();
+  const prior=await f.save(timedDriverSnapshot('202605','2026-06-01T07:00:00Z','10'));
+  const juneOpen=await f.save(timedDriverSnapshot('202606','2026-07-01T06:59:59.999999Z','12'));
+  for (const options of [undefined,{drivers:true}]) {
+    const result=await loadGcpBillingMonthComparison(f.db,juneOpen,options);
+    assert.deepEqual(result?.incompleteMonths,['current']);
+    assert.deepEqual([result?.current.id,result?.previous?.id],[juneOpen,prior]);
+    assert.deepEqual(result?.comparisons,[]);
+  }
+  const juneClosed=await f.save(timedDriverSnapshot('202606','2026-07-01T07:00:00Z','15'));
+  assert.equal(await loadGcpBillingMonthComparison(f.db,juneOpen,{drivers:true}),null);
+  const closed=await loadGcpBillingMonthComparison(f.db,juneClosed,{drivers:true});
+  assert.deepEqual(closed?.incompleteMonths,[]);
+  assert.equal(closed?.comparisons[0]?.net.delta,'5');
+  assert.equal(closed?.comparisons[0]?.drivers?.services.items[0]?.net.delta,'5');
+  await undoGcpBillingImport(f.db,juneClosed,now);
+  assert.deepEqual((await loadGcpBillingMonthComparison(f.db,juneOpen))?.incompleteMonths,['current']);
+});
+
+test('Google Cloud checks the preceding active capture at its own winter Pacific boundary',async()=>{
+  using f=fixture();
+  const december=await f.save(timedDriverSnapshot('202512','2026-01-01T07:59:59.999999Z','20'));
+  const januaryOpen=await f.save(timedDriverSnapshot('202601','2026-02-01T07:59:59.999999Z','25'));
+  const both=await loadGcpBillingMonthComparison(f.db,januaryOpen,{drivers:true});
+  assert.deepEqual(both?.incompleteMonths,['current','previous']);
+  assert.deepEqual([both?.previous?.id,both?.comparisons],[december,[]]);
+  const january=await f.save(timedDriverSnapshot('202601','2026-02-01T08:00:00Z','30'));
+  const open=await loadGcpBillingMonthComparison(f.db,january,{drivers:true});
+  assert.deepEqual(open?.incompleteMonths,['previous']);
+  assert.deepEqual([open?.previous?.id,open?.comparisons],[december,[]]);
+  await f.save(timedDriverSnapshot('202512','2026-01-01T08:00:00Z','24'));
+  const closed=await loadGcpBillingMonthComparison(f.db,january,{drivers:true});
+  assert.deepEqual(closed?.incompleteMonths,[]);
+  assert.equal(closed?.comparisons[0]?.net.delta,'6');
+});
+
+test('Google Cloud preserves a missing adjacent month when the requested capture precedes its month end',async()=>{
+  using f=fixture();
+  for (const month of ['202606','999912']) {
+    const current=await f.save(timedDriverSnapshot(month,'2026-06-30T00:00:00Z','7'));
+    const result=await loadGcpBillingMonthComparison(f.db,current,{drivers:true});
+    assert.deepEqual(result?.incompleteMonths,['current']);
+    assert.deepEqual([result?.previous,result?.comparisons,result?.gaps],[null,[],[{currency:'USD',missing:'previous'}]]);
+  }
 });
