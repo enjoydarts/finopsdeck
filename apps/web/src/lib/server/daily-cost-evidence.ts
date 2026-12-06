@@ -1,6 +1,7 @@
 import { minimumBaselineDays } from '../../../../../packages/pricing/src/anomalies.ts';
 import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { projectRulesAt, uniqueAimlapiProjectCharge } from './project-history.ts';
 import { activeOpenRouterLedgerDay, isOpenRouterLedgerAmount, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
@@ -94,14 +95,20 @@ type DailyCostProvider = 'oci' | 'anthropic' | 'openai' | 'openrouter';
 // Both the account review and the scheduled write guard must rank all native currencies before
 // deciding which receipt is comparable. The caller supplies scope(count,id) and SQL expressions.
 export function dailyCostLedgerCtes(provider:DailyCostProvider,
-  {metric,start,through,end,mapping,ref,exclude='',canonicalObservedAt,boundedForecast}: {
+  {metric,start,through,end,mapping,ref,exclude='',canonicalObservedAt,boundedForecast,openAiComparison}: {
     metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string;canonicalObservedAt?:true;
-    boundedForecast?:true
+    boundedForecast?:true;openAiComparison?:true
   }) {
   const oci = provider === 'oci', openai = provider === 'openai', openrouter = provider === 'openrouter';
   // Lexical as-of comparisons and revision ranks require the persisted UTC representation.
   const canonicalTime = (alias:'m'|'absent') => canonicalObservedAt
     ? `AND ${alias}.observed_at = strftime('%Y-%m-%dT%H:%M:%fZ',${alias}.observed_at,'+0 days')` : '';
+  // Only comparison consumers require a mature OpenAI receipt. Keep this in the
+  // winning-value gate so a newer incomplete or tied receipt still holds its rank.
+  const openAiMaturity = openAiComparison
+    ? `AND m.charge_period_start = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+0 days')
+      AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+${utcDailyReportedCostSources.openai.maturityDays} days') <= m.observed_at`
+    : '';
   const reportGate = oci
     ? `m.billing_account_key IS NOT NULL
       AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
@@ -111,6 +118,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
           AND empty.observed_at BETWEEN m.observed_at AND ${through})`
     : openai ? `m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
       AND COUNT(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) = 1
+      ${openAiMaturity}
       AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
         WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
           AND absent.observed_at BETWEEN m.observed_at AND ${through} ${canonicalTime('absent')})`
@@ -154,12 +162,24 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
     )`;
 }
 
-export async function loadDailyCostEvidence(db: D1Database, options: {
+type LedgerOptions = {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
   canonicalObservedAt?: true; limitReportedAmount?: true; limitInput?: true;
   exclude?: {start: string; end: string}; currentStart?: string; includeProjects?: boolean; connectionId?: string; projectId?: string;
   includeReportedForecastIdentity?: true; includeLatestChargeEnd?: true;
-}): Promise<DailyCostEvidenceReport> {
+};
+
+export async function loadDailyCostEvidence(db: D1Database, options:LedgerOptions):Promise<DailyCostEvidenceReport> {
+  return readDailyCostEvidence(db,options);
+}
+
+export async function loadOpenAiComparisonEvidence(db:D1Database,options:Omit<LedgerOptions,'provider'>):Promise<DailyCostEvidenceReport> {
+  const evidence = await readDailyCostEvidence(db,{...options,provider:'openai',canonicalObservedAt:true,limitReportedAmount:true},true);
+  // Retain currencies witnessed by ineligible receipts for gap reporting.
+  return {...evidence,rows:evidence.rows.filter(({amount})=>/^-?\d+(?:\.\d+)?$/.test(amount))};
+}
+
+async function readDailyCostEvidence(db:D1Database,options:LedgerOptions,openAiComparison?:true):Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId,includeReportedForecastIdentity} = options;
   const oci = provider === 'oci';
   const openai = provider === 'openai';
@@ -185,7 +205,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
-      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:limitInput,
+      canonicalObservedAt:options.canonicalObservedAt,boundedForecast:limitInput,openAiComparison,
       exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
       ${openai || limitInput && (oci || provider==='anthropic') ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,

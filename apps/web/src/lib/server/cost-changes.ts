@@ -3,8 +3,9 @@ import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.
 import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
   type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadAimlapiCostEvidence, type AimlapiCostEvidence } from './aimlapi-cost-evidence.ts';
-import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
@@ -94,6 +95,11 @@ function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date
     const today = new Date(Date.parse(date) + dayMs);
     return {windows:getCostChangeWindows(period,today),reportingTimeZone:vercelTimeZone};
   }
+  if (provider === 'openai') {
+    // The previous full month stays fixed while its last day is still publishing.
+    const lag = period === 'month' ? 0 : utcDailyReportedCostSources.openai.maturityDays;
+    return {windows:getCostChangeWindows(period,now,lag)};
+  }
   if (provider !== 'moonshot') {
     // OCI reports can take up to 48 hours to appear.
     return {windows:getCostChangeWindows(period,now,provider === 'oci' ? 2 : 0)};
@@ -118,6 +124,7 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
     const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubOverviewCostEvidence;
     return loadGitHub(db,{...range,includeProjects,connectionId});
   }
+  if (provider === 'openai') return loadOpenAiComparisonEvidence(db,{...range,connectionId,includeProjects});
   if (provider !== 'cloudflare' && provider !== 'moonshot' && provider !== 'vercel') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
 

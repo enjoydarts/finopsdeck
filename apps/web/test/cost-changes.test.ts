@@ -8,6 +8,7 @@ import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } 
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 import { loadDashboardProjectCosts } from '../src/lib/server/dashboard-project-costs.ts';
 import { loadDashboardFilterState } from '../src/lib/server/dashboard-filters.ts';
+import { loadOverviewScopedSpend } from '../src/lib/server/overview-scoped-spend.ts';
 import { uniqueAimlapiProjectCharge } from '../src/lib/server/project-history.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
@@ -549,12 +550,13 @@ test('OpenAI daily comparison uses closure, original signed amounts and saved lo
   using f = fixture('openai');
   f.connect();
   f.reading({date:'2026-12-04',amount:'0',currency:'EUR'});
-  f.reading({date:'2026-12-05',amount:'-1.000000000000000005',currency:'EUR'});
+  f.reading({date:'2026-12-05',amount:'-1.000000000000000005',currency:'EUR',observedAt:'2026-12-07T00:00:00.000Z'});
   f.reading({date:'2026-12-06',amount:'900',currency:'EUR'});
   f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
     VALUES ('one','p','Project',5000,'2026-12-05')`);
 
-  const report = await loadCostChanges(f.db,{provider:'openai',period:'day',now});
+  const asOf = new Date('2026-12-07T15:00:00.000Z');
+  const report = await loadCostChanges(f.db,{provider:'openai',period:'day',now:asOf});
   assert.equal(report.state,'ready');
   assert.deepEqual(report.connection,{id:'one',label:'one'});
   assert.deepEqual(report.comparisons.map(row=>[row.currency,row.previous,row.current,row.delta]),
@@ -566,34 +568,90 @@ test('OpenAI daily comparison uses closure, original signed amounts and saved lo
 
   f.connect('another');
   f.reading({id:'another',date:'2026-12-05',amount:'110',currency:'EUR'});
-  assert.equal((await loadCostChanges(f.db,{provider:'openai',period:'day',now})).state,'ambiguous_scope');
-  assert.deepEqual(await loadCostChanges(f.db,{provider:'openai',period:'day',now,connectionId:'one'}),report);
-  const missing = await loadCostChanges(f.db,{provider:'openai',period:'day',now,connectionId:'no-such-scope'});
+  assert.equal((await loadCostChanges(f.db,{provider:'openai',period:'day',now:asOf})).state,'ambiguous_scope');
+  assert.deepEqual(await loadCostChanges(f.db,{provider:'openai',period:'day',now:asOf,connectionId:'one'}),report);
+  const missing = await loadCostChanges(f.db,{provider:'openai',period:'day',now:asOf,connectionId:'no-such-scope'});
   assert.equal(missing.state,'no_connection');
+});
+
+test('OpenAI waits for the exact UTC receipt maturity boundary without hiding early raw evidence',async()=>{
+  using f=fixture('openai');
+  f.connect();
+  const currency='EUR';
+  f.reading({date:'2026-12-03',amount:'5',currency,observedAt:'2026-12-05T00:00:00.000Z'});
+  f.reading({date:'2026-12-04',amount:'0',currency,observedAt:'2026-12-06T00:00:00.000Z'});
+  f.reading({date:'2026-12-05',amount:'99',currency,observedAt:'2026-12-06T00:00:00.001Z'});
+  const early='2026-12-06T00:00:00.001Z';
+  const read=(at:string,period:'day'|'week'|'monthToDate'='day')=>
+    loadCostChanges(f.db,{provider:'openai',period,now:new Date(at),connectionId:'one'});
+  const before=await read(early);
+  assert.deepEqual(before.windows,{current:{start:'2026-12-04',end:'2026-12-05'},previous:{start:'2026-12-03',end:'2026-12-04'}});
+  assert.deepEqual(before.comparisons.map(({previous,current,delta})=>[previous,current,delta]),[['5','0','-5']]);
+  assert.deepEqual((await read(early,'week')).windows,{current:{start:'2026-11-28',end:'2026-12-05'},
+    previous:{start:'2026-11-21',end:'2026-11-28'}});
+  const raw=await loadDailyCostEvidence(f.db,{provider:'openai',connectionId:'one',start:'2026-12-05',end:'2026-12-06',observedThrough:early});
+  assert.deepEqual(raw.rows.map(({amount})=>amount),['99']);
+  const cutoff='2026-12-07T00:00:00.000Z';
+  const awaiting=await read(cutoff);
+  assert.equal(awaiting.windows?.current.start,'2026-12-05');
+  assert.deepEqual(awaiting.gaps,[{currency,currentObservedDays:0,previousObservedDays:1}]);
+  f.reading({date:'2026-12-05',key:'one-ms-early',amount:'88',currency,observedAt:'2026-12-06T23:59:59.999Z'});
+  f.reading({date:'2026-12-05',key:'future',amount:'77',currency,observedAt:'2026-12-07T00:00:00.001Z'});
+  assert.equal((await read(cutoff)).state,'unavailable');
+  f.reading({date:'2026-12-05',key:'boundary',amount:'-1.000000000000000005',currency,observedAt:cutoff});
+  const mature=await read(cutoff);
+  assert.deepEqual(mature.comparisons.map(({previous,current,delta})=>[previous,current,delta]),
+    [['0','-1.000000000000000005','-1.000000000000000005']]);
+  assert.equal((await read('2026-12-07T00:00:00.001Z')).comparisons[0]?.current,'77');
+});
+
+test('OpenAI keeps the recently completed UTC month and withholds its comparison until the last day matures',async()=>{
+  using f=fixture('openai');
+  f.connect();
+  const from=Date.parse('2026-10-01');
+  const end=Date.parse('2026-12-01');
+  for (let at=from;at<end;at+=86_400_000) {
+    const date=new Date(at).toISOString().slice(0,10);
+    const observedAt=date==='2026-11-30'?'2026-12-01T00:00:00.001Z':new Date(at+2*86_400_000).toISOString();
+    f.reading({date,amount:'1',observedAt});
+  }
+  const compare=(period:'month'|'monthToDate',at:string)=>loadCostChanges(f.db,{provider:'openai',period,now:new Date(at)});
+  const waiting=await compare('month','2026-12-01T03:00:00.000Z');
+  assert.deepEqual(waiting.windows,{current:{start:'2026-11-01',end:'2026-12-01'},previous:{start:'2026-10-01',end:'2026-11-01'}});
+  assert.deepEqual(waiting.gaps,[{currency:'USD',currentObservedDays:29,previousObservedDays:31}]);
+  assert.equal((await compare('monthToDate','2026-12-02T00:00:00.000Z')).windows,null);
+  assert.equal((await loadDashboardCostComparison(f.db,{connections:[{providerId:'openai'}],
+    now:new Date('2026-12-02T00:00:00.000Z')}))[0]?.state,'waiting_for_period');
+  assert.equal((await compare('month','2026-12-02T00:00:00.000Z')).state,'unavailable');
+
+  f.reading({date:'2026-11-30',key:'mature',amount:'0',observedAt:'2026-12-02T00:00:00.000Z'});
+  const ready=await compare('month','2026-12-02T00:00:00.000Z');
+  assert.deepEqual(ready.windows,waiting.windows);
+  assert.deepEqual(ready.comparisons.map(({current,previous})=>[current,previous]),[['29','31']]);
 });
 
 test('OpenAI omits superseded currencies and withholds tied, incomplete or absent latest evidence', async () => {
   using f = fixture('openai');
   f.connect();
-  const options = {provider:'openai',period:'day',now} as const;
+  const options = {provider:'openai',period:'day',now:new Date('2026-12-07T15:00:00.000Z')} as const;
   f.reading({date:'2026-12-04',amount:'0',currency:'EUR'});
-  f.reading({date:'2026-12-05',key:'early',amount:'500',currency:'USD',observedAt:'2026-12-06T02:00:00.000Z'});
-  f.reading({date:'2026-12-05',key:'latest',amount:'2.01',currency:'EUR',observedAt:'2026-12-06T03:00:00.000Z'});
-  f.reading({date:'2026-12-05',key:'future',amount:'600',currency:'EUR',observedAt:'2026-12-06T16:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'early',amount:'500',currency:'USD',observedAt:'2026-12-07T02:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'latest',amount:'2.01',currency:'EUR',observedAt:'2026-12-07T03:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'future',amount:'600',currency:'EUR',observedAt:'2026-12-07T16:00:00.000Z'});
   let report = await loadCostChanges(f.db,options);
   assert.deepEqual(report.comparisons.map(row=>[row.currency,row.current]),[['EUR','2.01']]);
   assert.deepEqual(report.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:0}]);
 
-  f.reading({date:'2026-12-05',key:'tie',amount:'2.01',currency:'USD',observedAt:'2026-12-06T03:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'tie',amount:'2.01',currency:'USD',observedAt:'2026-12-07T03:00:00.000Z'});
   assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
-  f.reading({date:'2026-12-05',key:'incomplete',amount:'4',currency:'EUR',completeness:'partial',observedAt:'2026-12-06T05:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'incomplete',amount:'4',currency:'EUR',completeness:'partial',observedAt:'2026-12-07T05:00:00.000Z'});
   assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
 
   const receipt = f.sql.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)');
-  receipt.run('one','2026-12-05','2026-12-06T06:00:00.000Z');
-  f.reading({date:'2026-12-05',key:'same-time',amount:'0',currency:'EUR',observedAt:'2026-12-06T06:00:00.000Z'});
+  receipt.run('one','2026-12-05','2026-12-07T06:00:00.000Z');
+  f.reading({date:'2026-12-05',key:'same-time',amount:'0',currency:'EUR',observedAt:'2026-12-07T06:00:00.000Z'});
   assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
-  f.reading({date:'2026-12-05',key:'recovered',amount:'0',currency:'EUR',observedAt:'2026-12-06T07:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'recovered',amount:'0',currency:'EUR',observedAt:'2026-12-07T07:00:00.000Z'});
   report = await loadCostChanges(f.db,options);
   assert.deepEqual(report.comparisons.map(row=>[row.currency,row.current]),[['EUR','0']]);
 });
@@ -601,13 +659,14 @@ test('OpenAI omits superseded currencies and withholds tied, incomplete or absen
 test('OpenAI previous-month comparisons use matching UTC dates and a single indexed overview read', async () => {
   using f = fixture('openai');
   f.connect();
-  const monthNow = new Date('2026-12-04T13:00:00.000Z');
+  const monthNow = new Date('2026-12-05T13:00:00.000Z');
   const observedAt = monthNow.toISOString();
   for (const day of ['01','02','03']) {
     f.reading({date:'2026-11-'+day,amount:'0.1',observedAt});
     f.reading({date:'2026-12-'+day,amount:'0.2',observedAt});
   }
   f.reading({date:'2026-11-04',amount:'100',observedAt});
+  f.reading({date:'2026-12-04',amount:'900',observedAt});
 
   const options = {provider:'openai',period:'monthToDate',now:monthNow} as const;
   const [overview] = await loadDashboardCostComparison(f.db,{now:monthNow,connections:[{providerId:'openai'}]});
@@ -619,6 +678,10 @@ test('OpenAI previous-month comparisons use matching UTC dates and a single inde
   assert.equal(direct.comparisons[0]?.previous,'0.3');
   assert.equal(direct.comparisons[0]?.current,'0.6');
   assert.equal(overview.comparisons[0]?.delta,direct.comparisons[0]?.delta);
+  const scoped = await loadOverviewScopedSpend(f.db,{active:true,invalid:false,sections:[],projects:[],
+    accounts:[{id:'one',label:'one',providerId:'openai'}],filters:{connection:'one',currency:'USD'}},monthNow);
+  assert.equal(scoped?.series[0]?.total,direct.comparisons[0]?.current);
+  assert.equal(scoped?.comparison?.series[0]?.delta,direct.comparisons[0]?.delta);
   const focused = await loadFocusedCostChanges(f.db,{...options,currency:'USD',dimension:'projects',connectionId:'one'});
   assert.equal(focused.detailState,'ready');
   assert.equal(focused.comparisons[0]?.delta,'0.3');
@@ -631,11 +694,11 @@ test('OpenAI stops on raw receipt overflow even when ranking would normally coll
   f.reading({date:'2026-12-04',amount:'0'});
   for (let index = 0; index < 511; index++) {
     f.reading({date:'2026-12-05',key:String(index),amount:'1',
-      observedAt:new Date(Date.parse(now)-1000+index).toISOString()});
+      observedAt:new Date(Date.parse('2026-12-07T01:00:00.000Z')+index).toISOString()});
   }
-  const options = {provider:'openai',period:'day',now} as const;
+  const options = {provider:'openai',period:'day',now:new Date('2026-12-07T15:00:00.000Z')} as const;
   assert.equal((await loadCostChanges(f.db,options)).state,'ready');
-  f.reading({date:'2026-12-05',key:'overflow',amount:'999'});
+  f.reading({date:'2026-12-05',key:'overflow',amount:'999',observedAt:options.now.toISOString()});
   const exceeded = await loadCostChanges(f.db,options);
   assert.equal(exceeded.state,'too_many');
   assert.deepEqual(exceeded.comparisons,[]);

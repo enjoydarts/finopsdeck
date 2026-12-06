@@ -20,12 +20,12 @@ const connectionId = 'e9000000-0000-4000-8000-000000000007';
 const otherId = 'e9000000-0000-4000-8000-000000000008';
 const fixtureNow = '2026-12-05T16:00:00.000Z';
 
-function dailyCost(db,id,day,amount,receipt,currency = 'USD') {
+function dailyCost(db,id,day,amount,receipt,currency = 'USD',completeness = 'complete') {
   return db.prepare(`INSERT INTO cost_records
     (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,charge_period_end,
       reported_cost,metric_id,grain,scope,completeness,observed_at)
-    VALUES (?,?,'openai/1','provider_api',?,?,?,?,?,'openai.daily_cost','daily','account','complete',?)`)
-    .bind(id,currency+':'+day+':'+receipt,openaiOrganizationCostRef,currency,day,new Date(Date.parse(day)+dayMs).toISOString(),amount,receipt);
+    VALUES (?,?,'openai/1','provider_api',?,?,?,?,?,'openai.daily_cost','daily','account',?,?)`)
+    .bind(id,currency+':'+day+':'+receipt,openaiOrganizationCostRef,currency,day,new Date(Date.parse(day)+dayMs).toISOString(),amount,completeness,receipt);
 }
 
 test('OpenAI daily cost comparisons and month-end forecasts agree across the dashboard, REST and MCP', {timeout:30_000}, async () => {
@@ -38,14 +38,28 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
   await cp(dirname(built),bundle,{recursive:true});
   const fixture = join(bundle,'fixed-clock.mjs');
   await writeFile(fixture,`
-    export { default } from ${JSON.stringify('./' + basename(config.main))};
+    import worker from ${JSON.stringify('./' + basename(config.main))};
     const ActualDate = Date;
     const offset = ActualDate.parse(${JSON.stringify(fixtureNow)}) - ${Date.now()};
+    let requestClock;
+    const now = () => requestClock ?? ActualDate.now() + offset;
     globalThis.Date = class extends ActualDate {
-      constructor(...args) { super(...(args.length ? args : [ActualDate.now() + offset])); }
-      static now() { return ActualDate.now() + offset; }
+      constructor(...args) { super(...(args.length ? args : [now()])); }
+      static now() { return now(); }
     };
     globalThis.fetch = async () => { throw new Error('Unexpected upstream fetch in OpenAI ledger integration'); };
+    export default {
+      ...worker,
+      async fetch(request,env,ctx) {
+        const time = ActualDate.parse(request.headers.get('x-fixture-time'));
+        requestClock = Number.isFinite(time) ? time : undefined;
+        try {
+          return await worker.fetch(request,env,ctx);
+        } finally {
+          requestClock = undefined;
+        }
+      }
+    };
   `);
   config.main = fixture;
   const setupToken = token();
@@ -68,7 +82,7 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     const browser = path => request(path,{headers:{cookie,accept:'text/html'}});
     const issued = await request('/settings?/createToken',{method:'POST',
       headers:{origin:base,cookie,'x-sveltekit-action':'true',accept:'application/json'},
-      body:new URLSearchParams({label:'Worker integration',days:'1'})});
+      body:new URLSearchParams({label:'Worker integration',days:'7'})});
     assert.equal(issued.status,200);
     const action = await issued.json();
     assert.equal(action.type,'success');
@@ -77,15 +91,17 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     assert.match(readToken,/^[A-Za-z0-9_-]{43}$/);
     const bearer = {authorization:'Bearer '+readToken};
 
+    await assertComparisonMaturity(DB,request,{cookie,bearer});
+
     const midnight = Date.parse(fixtureNow.slice(0,10));
     const observedAt = fixtureNow;
     const periodAsOf = new Date(observedAt);
-    const previous = new Date(midnight-2*dayMs).toISOString();
-    const current = new Date(midnight-dayMs).toISOString();
-    const previousReceipt = new Date(midnight).toISOString();
+    const previous = new Date(midnight-3*dayMs).toISOString();
+    const current = new Date(midnight-2*dayMs).toISOString();
+    const earlierReceipt = new Date(midnight-dayMs).toISOString();
     const exact = '6.250000000000000001';
     const readings = new Map([[previous,'0'],[current,exact]]);
-    const month = getCostChangeWindows('monthToDate',periodAsOf);
+    const month = getCostChangeWindows('monthToDate',periodAsOf,1);
     for (const window of month ? [month.current,month.previous] : []) {
       for (let day = Date.parse(window.start); day < Date.parse(window.end); day += dayMs) {
         const iso = new Date(day).toISOString();
@@ -96,7 +112,7 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
       VALUES (?,'openai','Synthetic OpenAI cost coverage','paused',?,0)`).bind(id,observedAt);
     const insertReading = (day,amount,receipt = observedAt,currency = 'USD') => dailyCost(DB,connectionId,day,amount,receipt,currency);
     await DB.batch([insertConnection(connectionId),...Array.from(readings,([day,value])=>insertReading(day,value)),
-      insertReading(current,'9921',previousReceipt,'EUR')]);
+      insertReading(current,'9921',earlierReceipt,'EUR')]);
 
     const changes = '/costs/changes?provider=openai&period=day';
     const api = '/api/v1/cost-changes?provider=openai&period=day';
@@ -149,6 +165,105 @@ test('OpenAI daily cost comparisons and month-end forecasts agree across the das
     await rm(root,{recursive:true,force:true});
   }
 });
+
+async function assertComparisonMaturity(db,request,{cookie,bearer}) {
+  const beforeCutoff = '2026-12-06T23:59:59.999Z';
+  const cutoff = '2026-12-07T00:00:00.000Z';
+  const nextReceipt = '2026-12-07T00:00:00.001Z';
+  const partialReceipt = '2026-12-07T00:00:00.002Z';
+  const restoredAt = '2026-12-07T00:00:00.003Z';
+  const exact = '-1.000000000000000005';
+  const chargeDay = '2026-12-05T00:00:00.000Z';
+  const archiveId = '16d3343f-3901-41af-b9d6-6d8a5641852e';
+  const archiveSnapshot = [['2026-12-04','0'],['2026-12-05','99']].map(([day,total])=>({
+    day,currency:'EUR',total,groupedTotal:total,savedTotal:total,savedObservedAt:day==='2026-12-04' ? '2026-12-06T00:00:00.000Z' : beforeCutoff,
+    groups:[{name:'early-archive-project',amount:total,quantity:null,quantityUnit:null}]
+  }));
+  const read = (path,at,options={}) => request(path,{...options,headers:{...options.headers,'x-fixture-time':at}});
+  const apiPath = '/api/v1/cost-changes?provider=openai&connectionId='+connectionId;
+  const api = async (at,period='day') => {
+    const response = await read(apiPath+'&period='+period,at,{headers:bearer});
+    assert.equal(response.status,200);
+    return (await response.json()).data;
+  };
+  const costs = '/costs/changes?provider=openai&connectionId='+connectionId;
+  const native = report => report.comparisons.map(({currency,current,previous,delta})=>[currency,current,previous,delta]);
+  const eur = (day,amount,observedAt=cutoff) => dailyCost(db,connectionId,day+'T00:00:00.000Z',amount,observedAt,'EUR');
+  await db.batch([
+    db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'openai','Synthetic maturity boundary','connected','2026-11-01T00:00:00.000Z',0)`).bind(connectionId),
+    db.prepare("INSERT INTO credentials (connection_id,encrypted) VALUES (?,'fixture-unused')").bind(connectionId),
+    db.prepare(`INSERT INTO openai_cost_breakdown_archives
+      (id,connection_id,generation,grouping,from_day,to_day,read_at,matched_count,snapshot)
+      VALUES (?,?,0,'project_id','2026-12-04','2026-12-05',?,2,?)`)
+      .bind(archiveId,connectionId,beforeCutoff,JSON.stringify(archiveSnapshot)),
+    ...Array.from({length:5},(_,index)=>eur('2026-11-0'+(index+1),'1',beforeCutoff)),
+    eur('2026-12-01','3',beforeCutoff),eur('2026-12-02','1',beforeCutoff),eur('2026-12-03','2',beforeCutoff),
+    eur('2026-12-04','0','2026-12-06T00:00:00.000Z'),eur('2026-12-05','99',beforeCutoff)
+  ]);
+  const early = await api(beforeCutoff);
+  assert.deepEqual(native(early),[['EUR','0','2','-2']],
+    'A receipt one millisecond before maturity cannot replace the last comparable UTC day');
+  assert.deepEqual(early.windows,{previous:{start:'2026-12-03',end:'2026-12-04'},current:{start:'2026-12-04',end:'2026-12-05'}});
+  const stillEarly = await api(cutoff);
+  assert.deepEqual(stillEarly.windows,{previous:{start:'2026-12-04',end:'2026-12-05'},current:{start:'2026-12-05',end:'2026-12-06'}});
+  assert.deepEqual(native(stillEarly),[]);
+  assert.deepEqual(stillEarly.gaps,[{currency:'EUR',currentObservedDays:0,previousObservedDays:1}]);
+  const readArchive = async () => {
+    const response = await read(apiPath+'&period=day&openAiArchiveId='+archiveId,cutoff,{headers:{cookie}});
+    assert.equal(response.status,200);
+    return (await response.json()).data.openAiArchive;
+  };
+  assert.deepEqual(await readArchive(),{state:'unavailable'});
+  await db.batch([
+    eur('2026-12-05',exact),dailyCost(db,connectionId,chargeDay,'7',nextReceipt),
+    dailyCost(db,connectionId,chargeDay,'8',partialReceipt,'JPY','partial')
+  ]);
+  const matured = await api(cutoff);
+  assert.equal(matured.state,'ready');
+  assert.deepEqual(native(matured),[['EUR',exact,'0',exact]]);
+  assert.deepEqual(matured.gaps,[]);
+  assert.deepEqual((await readArchive()).series,[{state:'incomplete',currency:'EUR',missingDates:[],changedDates:['2026-12-05']}]);
+  const mcp = await read('/mcp',cutoff,{method:'POST',headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:9,method:'tools/call',params:{name:'get_cost_changes',
+      arguments:{provider:'openai',period:'day',connectionId}}})});
+  assert.equal(mcp.status,200);
+  assert.deepEqual((await mcp.json()).result.structuredContent.data,matured);
+  assert.deepEqual((await api(cutoff,'week')).windows,{
+    previous:{start:'2026-11-22',end:'2026-11-29'},current:{start:'2026-11-29',end:'2026-12-06'}
+  });
+
+  const month = await api(cutoff,'monthToDate');
+  assert.deepEqual(month.windows,{previous:{start:'2026-11-01',end:'2026-11-06'},current:{start:'2026-12-01',end:'2026-12-06'}});
+  const total = '4.999999999999999995';
+  const delta = '-0.000000000000000005';
+  assert.deepEqual(native(month),[['EUR',total,'5',delta]]);
+  const browser = async path => {
+    const response = await read(path,cutoff,{headers:{cookie,accept:'text/html'}});
+    assert.equal(response.status,200);
+    return response.text();
+  };
+  const global = await browser('/');
+  assert.match(global,/data-comparison-provider="openai" data-comparison-state="ready"/);
+  assert.ok(global.includes(`data-comparison-currency="EUR" data-comparison-delta="${delta}"`));
+  const scoped = await browser('/?provider=openai&currency=EUR&from=2026-12-01&to=2026-12-05&connection='+connectionId);
+  assert.match(scoped,/id="overview-scoped-spend" data-overview-spend-state="ready"/);
+  assert.ok(scoped.includes(`data-overview-spend-comparison-current="${total}"`));
+  assert.ok(scoped.includes(`data-overview-spend-comparison-previous="5"`));
+  assert.ok(scoped.includes(`data-overview-spend-comparison-delta="${delta}"`));
+  assert.ok((await browser(costs+'&period=day')).includes(formatAlertValue('ja',exact,'EUR','money')));
+
+  const switched = await api(nextReceipt);
+  assert.deepEqual(native(switched),[]);
+  assert.deepEqual(switched.gaps,[{currency:'EUR',currentObservedDays:0,previousObservedDays:1},
+    {currency:'USD',currentObservedDays:1,previousObservedDays:0}]);
+  const partial = await api(partialReceipt);
+  assert.deepEqual(native(partial),[]);
+  assert.ok(partial.gaps.every(({currentObservedDays})=>currentObservedDays===0));
+  await eur('2026-12-05','0',restoredAt).run();
+  assert.deepEqual(native(await api(restoredAt)),[['EUR','0','0','0']]);
+  await db.prepare('DELETE FROM connections WHERE id=?').bind(connectionId).run();
+}
 
 async function assertMatureForecastAccuracy(db,request,browser,bearer) {
   const ociId='e9000000-0000-4000-8000-000000000015';

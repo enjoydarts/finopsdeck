@@ -3,6 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { OpenAiCostGroup, OpenAiCostGrouping } from '../../../packages/providers/openai/cost-breakdown.ts';
+import { openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { loadCostChanges } from '../src/lib/server/cost-changes.ts';
 import type { DailyCostReading } from '../src/lib/server/daily-cost-evidence.ts';
 import { loadOpenAiArchivedCostChanges } from '../src/lib/server/openai-archive-comparison.ts';
 
@@ -71,6 +73,39 @@ test('matches only the two selected UTC windows, retaining signed, zero, quantit
         quantityEffect:'0',averageCostEffect:'3',residual:'0'
       }}]}
   ]);
+});
+
+test('Costs gives a matching archive no comparison while its dated ledger receipt is immature',async()=>{
+  const previous='2026-02-01';
+  const current='2026-03-01';
+  const cutoff='2026-03-03T00:00:00.000Z';
+  const early='2026-03-02T12:00:00.000Z';
+  const priorAt='2026-02-03T00:00:00.000Z';
+  using f=fixture([{...partition(previous,'USD','0'),savedObservedAt:priorAt},
+    {...partition(current,'USD','9'),savedObservedAt:early}],{from:previous,to:current,at:early});
+  const receipt=f.sql.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,charge_period_end,
+      reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('one',?,'openai/1','provider_api',?,'USD',?,?,?,'openai.daily_cost','daily','account','complete',?)`);
+  const save=(date:string,key:string,amount:string,at:string)=>{
+    const {chargeStart,chargeEnd}=ledger(date,'USD',amount);
+    receipt.run(key,openaiOrganizationCostRef,chargeStart,chargeEnd,amount,at);
+  };
+  save(previous,'prior','0',priorAt);
+  save(current,'early','9',early);
+  const read=()=>loadCostChanges(f.db,{provider:'openai',period:'monthToDate',now:new Date(cutoff),connectionId:'one',
+    openAiArchiveId:'selected'});
+  const withheld=await read();
+  assert.equal(withheld.state,'unavailable');
+  assert.deepEqual('openAiArchive' in withheld && withheld.openAiArchive,{state:'unavailable'});
+
+  save(current,'mature','9',cutoff);
+  const ready=await read();
+  assert.equal(ready.state,'ready');
+  assert.equal(ready.comparisons[0]?.current,'9');
+  const archive='openAiArchive' in ready && ready.openAiArchive;
+  assert.ok(archive && archive.state==='ready');
+  assert.equal(archive.series[0]?.state,'ready');
 });
 
 test('reports offsetting daily revisions and missing or duplicate readings without substituting another snapshot',async()=>{
