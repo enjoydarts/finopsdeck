@@ -194,6 +194,23 @@ test('OpenRouter collection powers the conditional wallet projection in Costs, O
     const overview = await browser('/');
     assert.match(overview, new RegExp(`data-resource-state="projected" data-resource-connection="${connectionId}"`));
     assert.match(overview, /datetime="2026-03-09T12:06:00.000Z" data-resource-projection/);
+    const walletRow = new RegExp(`<li\\b(?=[^>]*data-resource-connection="${connectionId}")[^>]*>[\\s\\S]*?<\\/li>`);
+    const observedBalance = /USD\s+14\.000000000000000007/;
+    assert.match(overview.match(walletRow)?.[0] ?? '', observedBalance);
+    const scope = { connection: connectionId, section: 'balance', currency: 'USD' };
+    const scopedOverview = filters => browser('/?' + new URLSearchParams({ ...scope, ...filters }));
+    const selectedWallet = await scopedOverview();
+    assert.ok(selectedWallet.includes('id="dashboard-resource-outlook"'), 'the selected USD wallet retains resource outlook');
+    const selectedRow = selectedWallet.match(walletRow)?.[0] ?? '';
+    assert.match(selectedRow, observedBalance);
+    assert.match(selectedRow, /datetime="2026-03-09T12:06:00.000Z" data-resource-projection/);
+
+    await DB.prepare("INSERT INTO projects (id, name) VALUES ('wallet-project', 'Synthetic wallet project')").run();
+    for (const filters of [{ currency: 'EUR' }, { project: 'wallet-project' }, { from: archivedDay, to: archivedDay }]) {
+      const row = (await scopedOverview(filters)).match(walletRow)?.[0] ?? '';
+      assert.doesNotMatch(row, observedBalance);
+      assert.doesNotMatch(row, /data-resource-projection/);
+    }
 
     await advance(60_000, 'normal');
     assert.deepEqual(await importDay(archivedDay), { status: 'completed', last_error: null });

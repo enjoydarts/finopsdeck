@@ -7,6 +7,7 @@ import { allowanceForecastMetricKeysSql, allowanceForecastRuleForMetric, allowan
 import { scopedAllowanceSampleWrites } from './scoped-allowance-samples.ts';
 import { loadCloudflareWorkersAllowanceForecastEvidence,
   type CloudflareWorkersAllowanceForecastCandidate } from './cloudflare-workers-allowance-forecast.ts';
+import { quotaObservationFilters, type QuotaObservationScope } from './quota-windows.ts';
 
 export { allowanceForecastProviders, allowanceForecastRuleForMetric, allowanceForecastRules,
   cloudflareWorkersAllowanceForecastRules, cloudflareWorkersAllowancePricingUrl, tursoAllowanceQuotaSource
@@ -192,7 +193,7 @@ function sampleHistory(table:'allowance_forecast_samples'|'scoped_allowance_fore
   ))`;
 }
 
-export async function loadAllowanceForecasts(db: D1Database, options: {
+export async function loadAllowanceForecasts(db: D1Database, options: QuotaObservationScope & {
   now?: Date; connectionId?: string;
   preview?: { connectionIds: readonly string[]; cloudflareConnectionIds?: readonly string[]; limit: number };
 } = {}) {
@@ -201,6 +202,9 @@ export async function loadAllowanceForecasts(db: D1Database, options: {
   const connectionFilter = options.connectionId === undefined ? '' : 'AND c.id=?5';
   const previewFilter = options.preview ? "AND c.status <> 'paused' AND c.id IN (SELECT value FROM json_each(?6))" : '';
   const limit = options.preview?.limit ?? reportLimit;
+  const args = [ruleParameters,periodStart,periodEnd,now,options.connectionId ?? null,
+    options.preview ? JSON.stringify(options.preview.connectionIds) : null,limit + 1];
+  const selection = quotaObservationFilters(options, value => `?${args.push(value)}`);
   const calendar = options.preview?.connectionIds.length === 0 ? {results:[]} : db.prepare(`
     WITH rules AS MATERIALIZED (
       SELECT value ->> '$[0]' AS providerId,value ->> '$[1]' AS metricId,value ->> '$[2]' AS scope,
@@ -219,7 +223,7 @@ export async function loadAllowanceForecasts(db: D1Database, options: {
         AND q.window_id='start:' || ?2 AND q.window_start=?2 AND q.reset_at=?3 AND q.window_end=q.reset_at
         AND q.observed_at>=q.window_start AND q.observed_at<=?4 AND q.observed_at<q.reset_at
         AND (c.provider_id='turso' OR NOT ${hasNewerAllowanceWindow('?4')})
-        ${connectionFilter} ${previewFilter}
+        ${connectionFilter} ${previewFilter} ${selection.metrics} ${selection.dates}
       ORDER BY c.id,q.metric_key,q.scope_id LIMIT ?7
     )
     SELECT q.connectionId,q.connectionLabel,q.connectionStatus,q.providerId,q.scopeId,resource.name AS scopeLabel,
@@ -240,10 +244,9 @@ export async function loadAllowanceForecasts(db: D1Database, options: {
       AND (s.plan_signature ->> '$[1]')=q."limit"
       AND (length(s.used)<length(q.used) OR length(s.used)=length(q.used) AND s.used<=q.used)
     ORDER BY q.connectionId,q.metricId,q.scopeId
-  `).bind(ruleParameters,periodStart,periodEnd,now,options.connectionId ?? null,
-    options.preview ? JSON.stringify(options.preview.connectionIds) : null,limit + 1)
-    .all<CurrentAllowance>();
+  `).bind(...args).all<CurrentAllowance>();
   const workers = loadCloudflareWorkersAllowanceForecastEvidence(db,{
+    sectionMetrics:options.sectionMetrics, observedFrom:options.observedFrom, observedTo:options.observedTo,
     now, connectionId:options.connectionId, previewIds:options.preview?.cloudflareConnectionIds ?? options.preview?.connectionIds,
     limit:limit + 1
   });

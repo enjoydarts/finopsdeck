@@ -38,6 +38,8 @@ Costs, Overview, REST and MCP use a current Admin API balance observation tied t
 
 When routine collection confirms an organization or regional currency change, the saved payer checkpoint starts a new period of wallet evidence. Current balances, forecast inputs and balance-rule eligibility require an exact wallet receipt for the confirmed payer, original currency and current connection generation, observed at or after that checkpoint. The default provider chart shows the observation matched by that receipt. An account read failure during a switch leaves the current balance unavailable. Switching back requires a new wallet receipt. Explicitly dated balance reads, charts and exports retain the recorded historical observations. Automated balance-rule evaluation checks the same wallet evidence before opening or resolving an episode.
 
+Routine collection requires a newer observation before replacing the saved administrator wallet amount. A conflicting response at the same timestamp therefore leaves the amount and its existing payer receipt aligned. Explicitly dated imports keep their own historical evidence rules.
+
 ### Low-balance alerts across payer changes
 
 A Kimi organization wallet alert records the payer checkpoint it used to open. When collection confirms a different organization or native currency, the same database transaction closes the former active alert and cancels its pending deliveries, even if the replacement wallet read fails. The saved threshold and alert history remain available. A fresh, verified balance in the rule's original currency can open a new alert. A temporary account read failure for the same payer preserves its existing alert.

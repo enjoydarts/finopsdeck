@@ -5,6 +5,7 @@ import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src
 import { cloudflareWorkersAllowanceForecastRules as meters } from './allowance-forecast-sources.ts';
 import { verifiedCloudflareWorkersPaidQuotaWindow } from './cloudflare-allowance-evidence.ts';
 import { cloudflareBillingSourceRef } from './cloudflare-cost-evidence.ts';
+import { quotaObservationFilters, type QuotaObservationScope } from './quota-windows.ts';
 
 // SQLite matches the ordered IN-list in the partial index predicate from migration 0126.
 const metricKeys = meters.map(({metricId})=>`'${metricId}'`).sort().join(',');
@@ -141,7 +142,7 @@ function validQuotaQuantity(column: 'q.used' | 'q.quota_limit') {
     AND (instr(${column},'.')=0 OR (q.unit='ms' AND substr(${column},-1) GLOB '[1-9]'))`;
 }
 
-export async function loadCloudflareWorkersAllowanceForecastEvidence(db: D1Database, options: {
+export async function loadCloudflareWorkersAllowanceForecastEvidence(db: D1Database, options: QuotaObservationScope & {
   now: string; connectionId?: string; previewIds?: readonly string[]; limit: number;
 }): Promise<CloudflareWorkersAllowanceForecastCandidate[]> {
   if (!Number.isSafeInteger(options.limit) || options.limit <= 0 || options.previewIds?.length===0) return [];
@@ -149,6 +150,9 @@ export async function loadCloudflareWorkersAllowanceForecastEvidence(db: D1Datab
     options.connectionId === undefined ? '' : 'AND c.id=?3',
     options.previewIds === undefined ? '' : 'AND c.id IN (SELECT value FROM json_each(?4))'
   ].join(' ');
+  const args = [instant(options.now),cloudflareBillingSourceRef,options.connectionId ?? null,
+    options.previewIds === undefined ? null : JSON.stringify(options.previewIds),options.limit];
+  const selection = quotaObservationFilters(options,value=>`?${args.push(value)}`);
   // The quota may be refreshed several times on the same UTC day without changing the receipt.
   const matchingReceipt = `r.window_start=q.window_start AND r.window_end=q.window_end AND r.used=q.used
     AND r.quota_limit=q.quota_limit AND r.observed_at<=q.observed_at
@@ -163,13 +167,11 @@ export async function loadCloudflareWorkersAllowanceForecastEvidence(db: D1Datab
     FROM connections c INDEXED BY connections_cloudflare_report_scope CROSS JOIN meters m
     JOIN quota_windows q ON q.rowid=${latestQuota('c.id','m.metric_key','m.unit','AND q.observed_at<=?1')}
     LEFT JOIN cloudflare_workers_allowance_forecasts r ON r.connection_id=c.id AND r.metric_key=q.metric_key
-    WHERE c.provider_id='cloudflare' AND c.status<>'paused' ${filters}
+    WHERE c.provider_id='cloudflare' AND c.status<>'paused' ${filters} ${selection.metrics} ${selection.dates}
       AND (r.connection_id IS NULL OR r.generation=c.generation)
       AND ${verifiedCurrentQuota} AND q.window_start<=?1 AND ?1<q.reset_at
       AND ${validQuotaQuantity('q.used')} AND ${validQuotaQuantity('q.quota_limit')}
     ORDER BY c.id,q.metric_key LIMIT ?5
-  `).bind(instant(options.now),cloudflareBillingSourceRef,options.connectionId ?? null,
-    options.previewIds === undefined ? null : JSON.stringify(options.previewIds),options.limit)
-    .all<CloudflareWorkersAllowanceForecastCandidate>();
+  `).bind(...args).all<CloudflareWorkersAllowanceForecastCandidate>();
   return results;
 }

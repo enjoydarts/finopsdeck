@@ -5,7 +5,9 @@ import test from 'node:test';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { cloudflareWorkersAllowanceForecastWrites } from '../src/lib/server/cloudflare-workers-allowance-forecast.ts';
 import { loadDashboardResourceOutlook } from '../src/lib/server/dashboard-resource-outlook.ts';
+import { loadOverviewScopedResourceOutlook } from '../src/lib/server/overview-scoped-resource-outlook.ts';
 import { listQuotaWindows, quotaWindowWrites, type QuotaWindowView } from '../src/lib/server/quota-windows.ts';
+import type { DashboardFilterState } from '../src/lib/dashboard-filters.ts';
 
 const observedAt = '2028-02-04T12:00:00.000Z';
 const now = new Date('2028-02-04T12:10:00.000Z');
@@ -56,6 +58,11 @@ function database() {
           queries.push({ sql, count: results.length });
           return { results };
         },
+        first: async () => {
+          const result=sqlite.prepare(sql).get(...args) ?? null;
+          queries.push({sql,count:result ? 1 : 0});
+          return result;
+        },
         run: () => sqlite.prepare(sql).run(...args)
       };
     } };
@@ -69,6 +76,62 @@ function database() {
   const close = { [Symbol.dispose]: () => sqlite.close() };
   return { db, close, connect, addBalance, addAllowance, queries, sqlite };
 }
+
+function filterScope(filters:DashboardFilterState['filters'],accounts:DashboardFilterState['accounts']):DashboardFilterState {
+  return {filters,accounts,active:true,invalid:false,projects:[],sections:[]};
+}
+
+test('scoped resource outlook distinguishes historical, unauthenticated and project scopes before database reads',async()=>{
+  const {db,close,queries}=database();
+  using _close=close;
+  const accounts=[{id:'wallet',label:'Wallet',providerId:'matmul_cloud'}];
+  const options={now,timeZone:'America/Los_Angeles',authenticated:true};
+  const read=(filter:DashboardFilterState['filters'],overrides:Partial<typeof options>={})=>
+    loadOverviewScopedResourceOutlook(db,filterScope(filter,accounts),{...options,...overrides});
+  assert.equal(await read({connection:'wallet'},{authenticated:false}),null);
+  assert.equal((await read({connection:'wallet',to:'2028-02-03'}))?.scope.state,'unsupported_period');
+  assert.equal((await read({connection:'wallet',from:'2028-02-05'}))?.scope.state,'unsupported_period');
+  assert.equal((await read({connection:'wallet',project:'project'}))?.scope.state,'unsupported_scope');
+  assert.equal((await loadOverviewScopedResourceOutlook(db,filterScope({currency:'USD'},[
+    ...accounts,{id:'other',label:'Other',providerId:'matmul_cloud'}
+  ]),options))?.scope.state,'choose_connection');
+  assert.deepEqual(queries,[]);
+});
+
+test('scoped overview presents one forecast wallet and preserves separately observed balances in the selected civil period',async()=>{
+  const {db,close,connect,addBalance,sqlite}=database();
+  using _close=close;
+  const forecast=connect('forecast','matmul_cloud');
+  addBalance(forecast.id,'12.00');
+  const raw=connect('raw','digitalocean');
+  const insert=sqlite.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at) VALUES (?,'account','digitalocean.account_balance','balance',?,
+    'money',?,'api','actual','account','complete',?)`);
+  insert.run(raw.id,'0','USD',observedAt);
+  insert.run(raw.id,'77','EUR',observedAt);
+  const options={now,timeZone:'America/Los_Angeles',authenticated:true};
+  const accounts=[{...forecast,label:'Forecast'},{...raw,label:'Raw'}];
+  const load=(connection:string,currency='USD',from='2028-02-04')=>loadOverviewScopedResourceOutlook(db,
+    filterScope({connection,currency,from,to:'2028-02-04'},accounts),options);
+  const projected=await load(forecast.id);
+  assert.ok(projected);
+  assert.equal(projected.scope.state,'ready');
+  assert.deepEqual(projected.outlook.balances?.rows.map(row=>row.balance?.amount),['12']);
+  assert.deepEqual(projected.scope.observedBalances?.rows,[]);
+  assert.deepEqual(projected.scope.kinds,{balance:true,allowance:false,quotas:false});
+  const observed=await load(raw.id);
+  assert.ok(observed);
+  assert.deepEqual(observed.outlook.balances?.rows,[]);
+  assert.deepEqual(observed.scope.observedBalances?.rows.map(({connectionId,value,currency,observedAt:at})=>
+    [connectionId,value,currency,at]),[[raw.id,'0','USD',observedAt]]);
+  assert.deepEqual((await load(raw.id,'CNY'))?.scope.kinds,{balance:false,allowance:false,quotas:false});
+
+  sqlite.prepare("UPDATE metric_current SET observed_at='2028-02-04T07:59:59.999Z' WHERE connection_id=? AND currency='USD'").run(raw.id);
+  assert.deepEqual((await load(raw.id))?.scope.observedBalances?.rows,[],'same UTC date but outside selected PST date');
+  assert.equal((await load(raw.id,'USD','2028-02-03'))?.scope.observedBalances?.rows[0]?.value,'0');
+  sqlite.prepare("UPDATE connections SET status='paused' WHERE id=?").run(raw.id);
+  assert.equal((await load(raw.id))?.scope.state,'paused');
+});
 
 test('keeps exact quota usage and ranks close ratios before capping the preview', async () => {
   const { db, queries, close } = database();

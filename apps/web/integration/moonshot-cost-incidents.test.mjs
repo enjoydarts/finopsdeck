@@ -220,6 +220,9 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
     };
     const collect = async (at,id,manual = false,expectedError = null) => {
       const due = DB.prepare('UPDATE connections SET due_at=? WHERE id=?');
+      const jobs = DB.prepare(`SELECT count(*) AS total FROM fixture_jobs
+        WHERE connection_id=? AND observed_at=? AND history_date IS NULL`).bind(id,at);
+      const before = await jobs.first('total');
       if (manual) {
         await setClock(at);
         await action('/connections?/collect',{connectionId:id});
@@ -227,9 +230,8 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
         await due.bind(Date.parse(at),id).run();
         await runCron(at);
       }
-      const job = DB.prepare(`SELECT 1 FROM fixture_jobs WHERE connection_id=? AND observed_at=? AND history_date IS NULL`).bind(id,at);
-      for (let attempt=0;attempt<80 && !await job.first();attempt++) await delay(100);
-      assert.ok(await job.first(),'Routine collection finished at '+at);
+      for (let attempt=0;attempt<80 && await jobs.first('total')===before;attempt++) await delay(100);
+      assert.equal(await jobs.first('total'),before+1,'Routine collection finished at '+at);
       assert.deepEqual(await DB.prepare(`SELECT status,last_error,last_collected_at FROM connections WHERE id=?`).bind(id).first(),
         {status:expectedError ? 'partial' : 'connected',last_error:expectedError,last_collected_at:at});
       await due.bind(future,id).run();
@@ -635,6 +637,18 @@ test('Moonshot Cron evaluates organization and product incidents and monthly bud
     const newMessages=(await deliveries()).slice(noticesBeforeSwitch);
     assert.equal(newMessages.filter(message=>message.includes('1.25001')).length,1);
     assert.ok(newMessages.every(message=>!message.includes('10.00125')),'former balance is absent from delivered notices');
+
+    // Two accepted collection jobs can contend at the same observation timestamp.
+    await changeWallet.bind(china.id,'tied-fixture-org',77700000).run();
+    await DB.prepare('UPDATE connections SET last_attempt_at=NULL WHERE id=?').bind(china.id).run();
+    await collect(recoveredAt,china.id,true);
+    const authorizedWallet={value:'1.25001',currency:'CNY',observedAt:recoveredAt};
+    assert.deepEqual(await balances(),[authorizedWallet],'a tied response from a different payer cannot replace the verified balance');
+    assert.deepEqual(await balances({from:recoveredAt,to:'2026-04-22T02:00:00.000Z'}),[authorizedWallet]);
+    const selectedWallet=await browser('/?connection='+china.id+'&section=balance&currency=CNY');
+    assert.match(overviewWallet(selectedWallet),/1\.25001/);
+    assert.doesNotMatch(overviewWallet(selectedWallet),/777/);
+    assert.deepEqual(await balanceEpisodes(),[past,replacement],'a tied response leaves the active alert in its existing payer scope');
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

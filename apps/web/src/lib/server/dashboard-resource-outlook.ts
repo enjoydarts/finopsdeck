@@ -1,10 +1,11 @@
 import { quotaUtilizationPercent } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { parseDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
+import { findProvider, providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { allowanceForecastProviders, allowanceForecastRuleForMetric, cloudflareWorkersAllowanceForecastRules, loadAllowanceForecasts,
   type AllowanceForecastRow } from './allowance-forecasts.ts';
 import { balanceForecastProviders, loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
-import type { QuotaWindowView } from './quota-windows.ts';
+import { loadScopedResourceBalances, type Metric } from './data.ts';
+import { listQuotaWindows, type QuotaWindowView } from './quota-windows.ts';
 
 type ForecastPreview<Row> = { rows: Row[]; truncated: boolean; more: boolean };
 type AllowancePreviewRow = AllowanceForecastRow & { utilizationPercent: string | null };
@@ -14,8 +15,19 @@ type Utilization = { percent: string; numerator: bigint; denominator: bigint };
 export interface DashboardResourceOutlook {
   balances: ForecastPreview<BalanceForecastRow> | null;
   allowances: ForecastPreview<AllowancePreviewRow> | null;
-  freeQuotas: { rows: QuotaWindowView[]; more: boolean };
+  freeQuotas: { rows: QuotaWindowView[]; more: boolean; unavailable?: boolean };
 }
+
+interface ResourceScope {
+  currency?: string;
+  sectionMetrics?: { ids: readonly string[]; other: boolean };
+  observedFrom?: string;
+  observedTo?: string;
+}
+
+export const emptyDashboardResourceOutlook:DashboardResourceOutlook = {
+  balances:null,allowances:null,freeQuotas:{rows:[],more:false}
+};
 
 const displayLimit = 6;
 // Rank a bounded set of candidates. The extra database row only detects overflow.
@@ -49,10 +61,11 @@ function highestUtilization(a: Utilization | null, b: Utilization | null) {
 
 const emptyPreview = <Row>(): ForecastPreview<Row> => ({ rows: [], truncated: false, more: false });
 
-async function balancePreview(db: D1Database, now: Date, connectionIds: string[]) {
+async function balancePreview(db: D1Database, now: Date, connectionIds: string[], scope?:ResourceScope) {
   if (!connectionIds.length) return emptyPreview<BalanceForecastRow>();
   try {
-    const { rows, truncated } = await loadBalanceForecasts(db, { now, preview: { connectionIds, limit: forecastCandidateLimit } });
+    const { rows, truncated } = await loadBalanceForecasts(db, { now, preview: { connectionIds, limit: forecastCandidateLimit },
+      ...(scope && {scope,connectionId:connectionIds[0]}) });
     rows.sort((a, b) => Number(b.reason === 'nonpositive_balance') - Number(a.reason === 'nonpositive_balance') ||
       earliest(a.exhaustionAt, b.exhaustionAt) || Number(a.balance === null) - Number(b.balance === null) ||
       compare(b.observedAt ?? '', a.observedAt ?? '') || compare(a.connectionId, b.connectionId));
@@ -63,11 +76,13 @@ async function balancePreview(db: D1Database, now: Date, connectionIds: string[]
   }
 }
 
-async function allowancePreview(db: D1Database, now: Date, connectionIds: string[], cloudflareConnectionIds: string[]) {
+async function allowancePreview(db: D1Database, now: Date, connectionIds: string[], cloudflareConnectionIds: string[],
+  scope?:ResourceScope) {
   if (!connectionIds.length && !cloudflareConnectionIds.length) return emptyPreview<AllowancePreviewRow>();
   try {
     const { rows, truncated } = await loadAllowanceForecasts(db, {
-      now, preview: { connectionIds, cloudflareConnectionIds, limit: forecastCandidateLimit }
+      now, preview: { connectionIds, cloudflareConnectionIds, limit: forecastCandidateLimit },
+      ...(scope && {...scope,connectionId:connectionIds[0] ?? cloudflareConnectionIds[0]})
     });
     const ranked = rows.filter(row => row.providerId !== 'cloudflare' || row.usageThrough !== undefined)
       .map(row => ({ row, usage: utilization(row.used, row.limit) }));
@@ -146,4 +161,82 @@ export async function loadDashboardResourceOutlook(db: D1Database, options: {
     balancePreview(db, now, wallets), allowancePreview(db, now, includedAllowances, workersAllowances)
   ]);
   return { balances, allowances, freeQuotas: freeQuotaPreview(eligible, windows, allowances?.rows ?? [], now.getTime()) };
+}
+
+function walletSlot(row:Pick<Metric,'connectionId'|'providerId'|'resourceId'|'metricId'|'currency'>) {
+  return JSON.stringify([row.connectionId,row.providerId,row.resourceId,row.metricId,row.currency]);
+}
+
+export async function loadScopedDashboardResourceOutlook(db:D1Database,options:{
+  connection:Connection;
+  now:Date;
+  authenticated:boolean;
+  scope:ResourceScope;
+}) {
+  const {connection:{id,providerId},now,authenticated,scope}=options;
+  const provider=findProvider(providerId);
+  if (!provider || provider.synthetic) return {outlook:emptyDashboardResourceOutlook,observedBalances:null,
+    kinds:{balance:false,allowance:false,quotas:false}};
+  const section=scope.sectionMetrics;
+  const relevantMetric=(id:string)=>!section || section.ids.includes(id)!==section.other;
+  const canReadBalances=provider.metrics.some(metric=>metric.kind==='balance' && relevantMetric(metric.id)) ||
+    (!section || section.other) && provider.capabilities.includes('balance');
+  const calendarAllowances=!scope.currency && allowanceProviders.has(providerId) ? [id] : [];
+  const cloudflareAllowances=!scope.currency && providerId==='cloudflare' &&
+    cloudflareWorkersAllowanceForecastRules.some(rule=>relevantMetric(rule.metricId)) ? [id] : [];
+  const canReadQuotas=provider.capabilities.includes('quota') || allowanceProviders.has(providerId) || providerId==='cloudflare';
+
+  async function readWallets() {
+    const forecast=await balancePreview(db,now,canReadBalances && balanceProviders.has(providerId) ? [id] : [],scope);
+    if (!canReadBalances) return {forecast,rawBalances:[]};
+    // A selected connection has at most one forecast wallet. Allow one raw overlap and a lookahead.
+    const rawBalanceLimit=displayLimit+2;
+    const options={...scope,connectionId:id,providerId,now};
+    try {
+      const rawBalances=await loadScopedResourceBalances(db,{...options,limit:rawBalanceLimit});
+      if (providerId!=='moonshot' || !forecast?.rows[0]?.balance) return {forecast,rawBalances};
+      // Kimi's current payer can change between these reads. Retain the forecast only
+      // when its exact wallet is also authorized by the later observation read.
+      const wallet=forecast.rows[0];
+      const sameSlot=rawBalances.find(row=>walletSlot(row)===walletSlot(wallet));
+      if (sameSlot?.observedAt===wallet.observedAt) return {forecast,rawBalances};
+      if (!sameSlot && rawBalances.length===rawBalanceLimit && wallet.observedAt) {
+        // A legitimate wallet may rank below the raw preview. Recheck just that slot.
+        const [point]=await loadScopedResourceBalances(db,{...options,currency:wallet.currency,resourceId:wallet.resourceId,
+          sectionMetrics:{ids:[wallet.metricId],other:false},observedFrom:wallet.observedAt,
+          observedTo:new Date(Date.parse(wallet.observedAt)+1).toISOString(),limit:1});
+        if (point?.observedAt===wallet.observedAt) return {forecast,rawBalances};
+      }
+      return {forecast:{...forecast,rows:[]},rawBalances};
+    } catch {
+      console.warn('dashboard_scoped_observed_balances_unavailable');
+      return {forecast:providerId==='moonshot' ? null : forecast,rawBalances:null};
+    }
+  }
+  const [{forecast,rawBalances},allowances,windows]=await Promise.all([
+    readWallets(),
+    allowancePreview(db,now,calendarAllowances,cloudflareAllowances,scope),
+    canReadQuotas ? listQuotaWindows(db,{...scope,authenticated,connectionId:id,asOf:now.toISOString(),onlyIncluded:true})
+      .catch(() => {
+        console.warn('dashboard_scoped_quota_windows_unavailable');
+        return null;
+      }) : []
+  ]);
+  const latestRaw=new Map(rawBalances?.map(row=>[walletSlot(row),row.observedAt]) ?? []);
+  // A refresh between the independent reads can invalidate the displayed projection.
+  const balances=forecast && {...forecast,rows:forecast.rows.filter(row=>
+    (latestRaw.get(walletSlot(row)) ?? '')<=(row.observedAt ?? ''))};
+  const covered=new Set(balances?.rows.filter(row=>row.balance || row.reason==='inconsistent_credits')
+    .map(walletSlot));
+  const remaining=rawBalances?.filter(row=>!covered.has(walletSlot(row)));
+  const rawLimit=displayLimit-(balances?.rows.length ?? 0);
+  const observedBalances=remaining ? {rows:remaining.slice(0,rawLimit),more:remaining.length>rawLimit} : null;
+  const freeQuotas:DashboardResourceOutlook['freeQuotas']=windows===null ? {rows:[],more:false,unavailable:true}
+    : freeQuotaPreview(new Map([[id,providerId]]),windows,allowances?.rows ?? [],now.getTime());
+  const kinds={
+    balance:!balances || !observedBalances || Boolean(balances.rows.length || balances.more || observedBalances.rows.length || observedBalances.more),
+    allowance:!allowances || Boolean(allowances.rows.length || allowances.more),
+    quotas:freeQuotas.unavailable===true || Boolean(freeQuotas.rows.length || freeQuotas.more)
+  };
+  return { outlook:{balances,allowances,freeQuotas},observedBalances,kinds };
 }

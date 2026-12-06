@@ -8,7 +8,7 @@ import { loadDashboardCostComparison } from '$lib/server/cost-changes';
 import { listQuotaWindows } from '$lib/server/quota-windows';
 import { loadDashboardAttention } from '$lib/server/dashboard-attention';
 import { loadDashboardBudget } from '$lib/server/dashboard-budget';
-import { loadDashboardResourceOutlook, type DashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
+import { emptyDashboardResourceOutlook, loadDashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
 import { loadDashboardLayout } from '$lib/server/dashboard-layouts';
 import { dashboardLayoutQuery, saveDashboardLayout } from '$lib/server/dashboard-layout-action';
 import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
@@ -18,11 +18,11 @@ import type { DashboardWidgetId } from '$lib/dashboard-layout';
 import { findProvider } from '$lib/providers';
 import { loadOverviewScopedBudget } from '$lib/server/overview-scoped-budget';
 import { loadOverviewScopedForecast } from '$lib/server/overview-scoped-forecast';
+import { loadOverviewScopedResourceOutlook } from '$lib/server/overview-scoped-resource-outlook';
 import { loadOverviewScopedSpend } from '$lib/server/overview-scoped-spend';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 
 const target = {kind:'overview'} as const;
-const emptyOutlook:DashboardResourceOutlook = {balances:null,allowances:null,freeQuotas:{rows:[],more:false}};
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
@@ -36,7 +36,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const aimlapiForecastScope = readForecastScope(url.searchParams,'aimlapiForecastConnection');
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
   const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts,
-    scopedSpend, scopedForecast, scopedBudget] = await Promise.all([
+    scopedSpend, scopedForecast, scopedBudget, scopedResources] = await Promise.all([
     dashboard(DB,{
       metrics:shows('financialSummary','overviewFacts','trendAndSources','observations'),
       history:shows('trendAndSources'),
@@ -63,7 +63,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       ? loadDashboardProjectCosts(DB,filters,url.searchParams,locals.settings.timeZone,now,{preserveDateFilters:true}) : null,
     visible.has('financialSummary') && filters.active ? loadOverviewScopedSpend(DB,filters,now) : null,
     visible.has('monthOutlook') && filters.active ? loadOverviewScopedForecast(DB,filters,now) : null,
-    visible.has('budgets') && filters.active ? loadOverviewScopedBudget(DB,filters,now) : null
+    visible.has('budgets') && filters.active ? loadOverviewScopedBudget(DB,filters,now) : null,
+    visible.has('resourceOutlook') && filters.active ? loadOverviewScopedResourceOutlook(DB,filters,{
+      now,timeZone:locals.settings.timeZone,authenticated:locals.authenticated
+    }) : null
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
   for (const window of shows('connectionHealth') ? windows : []) {
@@ -85,14 +88,14 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       console.warn('dashboard_comparison_unavailable');
       return null;
     }) : null,
-    shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyOutlook
+    shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyDashboardResourceOutlook
   ]);
   return {
     ...data, monthEndForecast, vercelForecastScope, aimlapiForecastScope, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedForecast, scopedBudget,
+    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts, scopedSpend, scopedForecast, scopedBudget, scopedResources,
     layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
     layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };

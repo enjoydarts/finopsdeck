@@ -20,6 +20,7 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
+import { moonshotAdminWalletMetric } from './moonshot-wallet-visibility.ts';
 import { moonshotCollectionBudgetJoin, reconcileMoonshotBudget, type MoonshotBudgetRule } from './moonshot-budget-alerts.ts';
 import { aimlapiCostAnomalyPendingWrites, discardAimlapiCostAnomalyPending,loadAimlapiCostIncidentAssessment } from './aimlapi-cost-anomaly-tracking.ts';
 import { captureAimlapiForecast } from './aimlapi-cost-forecast.ts';
@@ -314,6 +315,16 @@ const inputMetric = `
   WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
 `;
 
+// Kimi binds its wallet receipt and payer checkpoint to a strictly newer snapshot.
+const incomingObservedAt = `(entry.value ->> '$[${metricColumns.indexOf('observed_at') - 1}]')`;
+const snapshotInputMetric = `${inputMetric}
+  AND (c.provider_id <> 'moonshot' OR (entry.value ->> '$[1]') <> '${moonshotAdminWalletMetric}' OR (
+    (c.last_collected_at IS NULL OR c.last_collected_at < ${incomingObservedAt})
+    AND NOT EXISTS (SELECT 1 FROM metric_current wallet WHERE wallet.connection_id = c.id
+      AND wallet.resource_id = (entry.value ->> '$[0]') AND wallet.metric_id = '${moonshotAdminWalletMetric}'
+      AND wallet.observed_at >= ${incomingObservedAt})
+  ))`;
+
 // The write to history runs before the current row is replaced. Active costs keep
 // their observation timestamps because project allocation rules can change during a billing period.
 const compactableSnapshot = `(
@@ -324,7 +335,7 @@ const compactableSnapshot = `(
 )`;
 
 const insertObservation = `
-  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric}), latest AS (
+  WITH incoming (${metricColumns.join(', ')}) AS (${snapshotInputMetric}), latest AS (
     SELECT ${metricColumns.map((column) => 'm.' + column).join(', ')}
     FROM incoming JOIN metric_current m USING (${metricKey.join(', ')})
   )
@@ -346,9 +357,9 @@ const insertObservation = `
   ON CONFLICT DO NOTHING
 `;
 
-function insertArchived(guard = '') {
+function insertArchived(guard = '', input = inputMetric) {
   return `
-  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric} ${guard})
+  WITH incoming (${metricColumns.join(', ')}) AS (${input} ${guard})
   INSERT INTO observations (${metricColumns.join(', ')})
   SELECT s.* FROM incoming s WHERE ${ledgerRevision} OR NOT EXISTS (
     SELECT 1 FROM observations p
@@ -363,12 +374,13 @@ function insertArchived(guard = '') {
 `;
 }
 const insertSnapshotHistory = insertArchived();
+const insertSeriesHistory = insertArchived('', snapshotInputMetric);
 const insertBackfillHistory = insertArchived(`AND EXISTS (
   SELECT 1 FROM connection_backfills h WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?
 )`);
 
 const upsertMetric = `
-  INSERT INTO metric_current (${metricColumns.join(', ')}) ${inputMetric}
+  INSERT INTO metric_current (${metricColumns.join(', ')}) ${snapshotInputMetric}
   ON CONFLICT (${metricKey.join(', ')}) DO UPDATE SET
     kind = excluded.kind, value = excluded.value, unit = excluded.unit,
     observed_at = excluded.observed_at, quality = excluded.quality,
@@ -377,6 +389,8 @@ const upsertMetric = `
     provider_updated_at = excluded.provider_updated_at, reset_at = excluded.reset_at
   WHERE excluded.observed_at > metric_current.observed_at
     OR (excluded.observed_at = metric_current.observed_at
+      AND (excluded.metric_id <> '${moonshotAdminWalletMetric}' OR NOT EXISTS (
+        SELECT 1 FROM connections c WHERE c.id = excluded.connection_id AND c.provider_id = 'moonshot'))
       AND COALESCE(excluded.period_end, '') >= COALESCE(metric_current.period_end, ''))
 `;
 
@@ -435,7 +449,8 @@ function persistMetrics(db: D1Database, job: CollectionJob, points: readonly Pro
   for (const encoded of batches) {
     const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
     if (job.historyDate) statements.push(db.prepare(insertBackfillHistory).bind(...args,job.historyDate));
-    else statements.push(db.prepare(mode === 'snapshot' ? insertObservation : insertSnapshotHistory).bind(...args));
+    else statements.push(db.prepare(mode === 'snapshot' ? insertObservation :
+      mode === 'series' ? insertSeriesHistory : insertSnapshotHistory).bind(...args));
     if (mode !== 'archive') statements.push(db.prepare(upsertMetric).bind(...args));
   }
   return statements;

@@ -299,6 +299,53 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
   return result.results;
 }
 
+/** Read the selected connection's current balances, including providers without a depletion forecast. */
+export async function loadScopedResourceBalances(db: D1Database, options: {
+  connectionId: string;
+  providerId: string;
+  now: Date;
+  currency?: string;
+  sectionMetrics?: MetricQuery['sectionMetrics'];
+  observedFrom?: string;
+  observedTo?: string;
+  resourceId?: string;
+  limit?: number;
+}): Promise<Metric[]> {
+  const limit = Math.min(options.limit ?? 8,13);
+  if (!Number.isSafeInteger(limit) || limit < 1) return [];
+  const filters = ["m.connection_id = ?", "c.provider_id = ?", "c.provider_id <> 'fixture'", "c.status <> 'paused'",
+    "m.kind = 'balance'", "m.source = 'api'", 'm.observed_at <= ?', activeMoonshotWalletObservation()];
+  const args: Array<string | number> = [options.connectionId,options.providerId,options.now.toISOString()];
+  if (options.currency !== undefined) {
+    filters.push('m.currency = ?');
+    args.push(options.currency);
+  }
+  if (options.resourceId !== undefined) {
+    filters.push('m.resource_id = ?');
+    args.push(options.resourceId);
+  }
+  if (options.sectionMetrics !== undefined) {
+    const {ids,other} = options.sectionMetrics;
+    filters.push(`m.metric_id ${other ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(?))`);
+    args.push(JSON.stringify(ids));
+  }
+  if (options.observedFrom !== undefined) {
+    filters.push('m.observed_at >= ?');
+    args.push(options.observedFrom);
+  }
+  if (options.observedTo !== undefined) {
+    filters.push('m.observed_at < ?');
+    args.push(options.observedTo);
+  }
+  const {results} = await db.prepare(`SELECT ${metricColumns('m.reported_date')} FROM metric_current m
+    JOIN connections c ON c.id = m.connection_id
+    LEFT JOIN collection_resources r ON r.connection_id = m.connection_id AND r.resource_id = m.resource_id
+    WHERE ${filters.join(' AND ')}
+    ORDER BY m.observed_at DESC, m.resource_id, m.metric_id, m.currency LIMIT ?`)
+    .bind(...args,limit).all<Metric>();
+  return results;
+}
+
 export function metrics(db: D1Database, connectionId?: string, history = false, limit = 500): Promise<Metric[]> {
   return queryMetrics(db, { connectionId, history, limit });
 }

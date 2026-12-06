@@ -254,6 +254,26 @@ test('withholds a newer unknown reset, then restarts continuity when a known ema
   assert.deepEqual((await forecast(resetAt,'resend')).rows,[]);
 });
 
+test('scoped calendar allowances filter candidates before the cap and do not revive an older reset', async () => {
+  const {db,collect,collectEmail,close} = fixture();
+  using _close = close;
+  collect(at(4),'10');
+  collect(at(4),'20',{bytes:true});
+  collect(at(4),'30',{id:'other'});
+  collectEmail('resend',at(4),'40');
+  const bytes = await forecasts.loadAllowanceForecasts(db,{
+    now:new Date(at(4,'00:15')),preview:{connectionIds:['other','resend','turso'],limit:1},
+    sectionMetrics:{ids:['turso.organization_bytes_synced'],other:false},observedFrom:at(4),observedTo:at(4,'00:11')
+  });
+  assert.deepEqual(bytes.rows.map(row=>[row.connectionId,row.metricId,row.used]),[['turso','turso.organization_bytes_synced','20']]);
+  assert.equal(bytes.truncated,false);
+
+  const email = {connectionId:'resend',sectionMetrics:{ids:[],other:true},observedTo:at(4,'00:30')};
+  assert.deepEqual((await forecasts.loadAllowanceForecasts(db,{...email,now:new Date(at(4,'00:20'))})).rows.map(row=>row.used),['40']);
+  collectEmail('resend',at(4,'01:10'),'45',{bounded:false});
+  assert.deepEqual((await forecasts.loadAllowanceForecasts(db,{...email,now:new Date(at(4,'01:11'))})).rows,[]);
+});
+
 test('a same-day quota update without corresponding sample cannot reuse the previous cap or lower counter',async()=>{
   const {sqlite,collect,collectEmail,forecast,close} = fixture();
   using _close = close;

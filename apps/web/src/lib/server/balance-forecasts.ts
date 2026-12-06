@@ -235,14 +235,57 @@ function openRouterCreditCounter(alias:string, metric:string) {
     AND ${alias}.period_start IS NULL AND ${alias}.period_end IS NULL AND ${alias}.observed_at=b.observed_at`;
 }
 
+const walletMetric = `CASE c.provider_id ${Object.entries(walletDefinitions)
+  .map(([provider,{metricId}])=>`WHEN '${provider}' THEN '${metricId}'`).join(' ')} END`;
+
+function currentWallet(reading: string, currency: string, proofAt: string) {
+  return `${reading}.connection_id=c.id AND ${reading}.resource_id='account' AND ${reading}.metric_id=${walletMetric}
+    AND ${reading}.currency=${currency} AND (${proofAt} IS NULL OR ${reading}.observed_at=${proofAt})
+    AND ${reading}.kind='balance' AND ${reading}.unit='money' AND ${reading}.source='api' AND ${reading}.quality='actual'
+    AND ${reading}.coverage='account' AND ${reading}.completeness='complete' AND ${reading}.reported_date IS NULL
+    AND ${reading}.period_start IS NULL AND ${reading}.period_end IS NULL AND ${reading}.observed_at<=clock.evaluatedAt`;
+}
+
+interface BalanceForecastScope {
+  currency?: string;
+  sectionMetrics?: {ids: readonly string[]; other: boolean};
+  observedFrom?: string;
+  observedTo?: string;
+}
+
 export async function loadBalanceForecasts(db: D1Database, options: {
-  now?: Date; connectionId?: string; preview?: { connectionIds: readonly string[]; limit: number };
+  now?: Date; connectionId?: string; preview?: { connectionIds: readonly string[]; limit: number }; scope?: BalanceForecastScope;
 } = {}) {
   const now = options.now ?? new Date();
   const filter = options.connectionId === undefined ? '' : 'AND c.id = ?';
   const previewIds = options.preview ? 'preview_ids AS MATERIALIZED (SELECT value AS id FROM json_each(?)),' : '';
   const previewFilter = options.preview ? "AND c.status <> 'paused' AND c.id IN (SELECT id FROM preview_ids)" : '';
   const limit = options.preview?.limit ?? walletLimit;
+  const {scope} = options;
+  const candidateCurrency = "COALESCE(p.currency,'USD')";
+  const scopeFilters: string[] = [];
+  const scopeArgs: string[] = [];
+  if (scope?.currency !== undefined) {
+    scopeFilters.push(`AND ${candidateCurrency} = ?`);
+    scopeArgs.push(scope.currency);
+  }
+  if (scope?.sectionMetrics !== undefined) {
+    const {ids,other} = scope.sectionMetrics;
+    scopeFilters.push(`AND (${walletMetric}) ${other ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(?))`);
+    scopeArgs.push(JSON.stringify(ids));
+  }
+  if (scope?.observedFrom !== undefined || scope?.observedTo !== undefined) {
+    const dates = [currentWallet('bounded_wallet',candidateCurrency,'COALESCE(p.observed_at,a.observed_at)')];
+    if (scope.observedFrom !== undefined) {
+      dates.push('bounded_wallet.observed_at >= ?');
+      scopeArgs.push(scope.observedFrom);
+    }
+    if (scope.observedTo !== undefined) {
+      dates.push('bounded_wallet.observed_at < ?');
+      scopeArgs.push(scope.observedTo);
+    }
+    scopeFilters.push(`AND EXISTS (SELECT 1 FROM metric_current bounded_wallet WHERE ${dates.join(' AND ')})`);
+  }
   // Both lookups can stop at the first indexed receipt for this payer. If every wallet is
   // unavailable, the newest receipt still explains the gap to the caller.
   const newestReceipt = (condition: string) => `(SELECT peer.connection_id FROM payer_receipts peer
@@ -278,7 +321,7 @@ export async function loadBalanceForecasts(db: D1Database, options: {
       LEFT JOIN aimlapi_wallet_forecast_receipts a ON c.provider_id='aimlapi' AND a.connection_id=c.id AND a.generation=c.generation
         AND a.observed_at<=clock.evaluatedAt AND a.collected_at<=clock.evaluatedAt
       WHERE (c.provider_id IN ('matmul_cloud','openrouter') OR p.connection_id IS NOT NULL OR a.connection_id IS NOT NULL)
-        ${filter} ${previewFilter} ${selectedPayer} ORDER BY c.id LIMIT ?
+        ${filter} ${previewFilter} ${selectedPayer} ${scopeFilters.join(' ')} ORDER BY c.id LIMIT ?
     ), wallets AS MATERIALIZED (
       SELECT c.id AS connectionId,c.label AS connectionLabel,c.status,c.last_collected_at AS lastCollectedAt,c.last_attempt_at AS lastAttemptAt,
         c.provider_id AS providerId,COALESCE(c.currency,'USD') AS currency,c.billing_account_key AS accountKey,
@@ -296,13 +339,7 @@ export async function loadBalanceForecasts(db: D1Database, options: {
         b.value AS balance,b.observed_at AS observedAt,f.value AS frozen,purchased.value AS purchased,used.value AS used,clock.evaluatedAt,
         CASE WHEN c.provider_id='moonshot' THEN c.latest_bill_day ELSE date(substr(b.observed_at,1,10),'-1 day') END AS lastDay
       FROM connections_in_scope c CROSS JOIN clock
-      LEFT JOIN metric_current b ON b.connection_id=c.id AND b.resource_id='account' AND b.metric_id=CASE c.provider_id
-          WHEN 'aimlapi' THEN '${aimlapiWalletMetric}' WHEN 'moonshot' THEN '${moonshotAdminWalletMetric}'
-          WHEN 'openrouter' THEN '${openRouterBalanceMetric}' ELSE 'matmul_cloud.credit_balance' END
-        AND b.currency=COALESCE(c.currency,'USD') AND (c.proofAt IS NULL OR b.observed_at=c.proofAt)
-        AND b.kind = 'balance' AND b.unit = 'money' AND b.source = 'api' AND b.quality = 'actual'
-        AND b.coverage = 'account' AND b.completeness = 'complete' AND b.reported_date IS NULL
-        AND b.period_start IS NULL AND b.period_end IS NULL AND b.observed_at <= clock.evaluatedAt
+      LEFT JOIN metric_current b ON ${currentWallet('b',"COALESCE(c.currency,'USD')",'c.proofAt')}
       LEFT JOIN metric_current f ON c.provider_id='matmul_cloud' AND f.connection_id=c.id AND f.resource_id='account'
         AND f.metric_id='matmul_cloud.account_frozen'
         AND f.currency = '' AND f.kind = 'gauge' AND f.unit = 'count' AND f.source = 'api' AND f.quality = 'actual'
@@ -372,7 +409,7 @@ export async function loadBalanceForecasts(db: D1Database, options: {
       AND m.list_cost IS NULL AND m.contracted_cost IS NULL AND m.estimated_cost IS NULL AND m.manual_cost IS NULL
     ORDER BY d.connectionId, d.n`)
     .bind(now.toISOString(), ...(options.preview ? [JSON.stringify(options.preview.connectionIds)] : []),
-      ...(options.connectionId === undefined ? [] : [options.connectionId]), limit + 1)
+      ...(options.connectionId === undefined ? [] : [options.connectionId]), ...scopeArgs, limit + 1)
     .all<Sample>();
   const groups = Map.groupBy(result.results, row => row.connectionId);
   const truncated = groups.size > limit;

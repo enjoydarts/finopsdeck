@@ -395,6 +395,19 @@ test('quota reads are authenticated and connection scoped, with idempotent corre
   await write('first', [{ ...next, quality: 'manual', used: '9' }]);
   const withManual = await listQuotaWindows(db, { ...auth, connectionId: 'first', scopeId: 'account' });
   assert.deepEqual(withManual.map((row) => [row.quality, row.used]), [['manual', '9'], ['actual', '1']]);
+
+  const narrowed = { ...auth, connectionId:'first', asOf:'2026-12-03T01:30:00.000Z' };
+  const workers = {ids:[quota.metricKey],other:false};
+  assert.deepEqual(await listQuotaWindows(db,{...narrowed,sectionMetrics:workers,observedFrom:'2026-12-03T01:10:00.000Z'}),[],
+    'a late observation for the preceding window cannot replace the current window in the filtered preview');
+  const moneyMetric = 'cloudflare.fixture_money_quota';
+  const moneyWindow = {...next,metricKey:moneyMetric,unit:'money',currency:'EUR',sourceRef:'fixture.money-quota'} as const;
+  await write('first',[moneyWindow,{...moneyWindow,currency:'USD'},{...moneyWindow,kind:'hard_limit'}]);
+  const matchingScope = {...narrowed,currency:'EUR',sectionMetrics:{ids:[quota.metricKey],other:true},
+    observedFrom:later,observedTo:'2026-12-03T01:01:00.000Z'};
+  assert.deepEqual((await listQuotaWindows(db,matchingScope)).map(row=>row.kind),['hard_limit','included']);
+  const matching = await listQuotaWindows(db,{...matchingScope,onlyIncluded:true});
+  assert.deepEqual(matching.map(row=>[row.metricKey,row.currency]),[[moneyMetric,'EUR']]);
 });
 
 test('a confirmed Bitly plan family retires only older provider quotas within that organization',async()=>{

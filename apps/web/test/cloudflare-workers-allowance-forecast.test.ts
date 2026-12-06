@@ -129,6 +129,21 @@ test('matches current Workers allowances and preserves two bounded histories wit
   assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM cloudflare_workers_allowance_forecasts').get()?.count,2);
 });
 
+test('scoped Cloudflare allowance evidence filters before the cap and never falls back to a previous cycle', async () => {
+  const f = fixture();
+  using _close = f.close;
+  f.collect([quota(),quota({metricKey:cpu,unit:'ms',sourceRef:'cloudflare.workers-paid.cpu_ms'})],undefined);
+  const scope = {connectionId:job.connectionId,limit:1,sectionMetrics:{ids:[requests],other:false},
+    observedFrom:observed(),observedTo:observed('10:30')};
+  assert.deepEqual((await f.read(scope)).map(row=>[row.metricId,row.observedAt]),[[requests,observed()]]);
+
+  const nextReset = '2028-03-10T07:00:00.000Z';
+  f.collect([quota({windowStart:'2028-02-10T07:00:00.000Z',windowEnd:nextReset,resetAt:nextReset,
+    observedAt:observed('10:45')})],undefined);
+  assert.deepEqual(await f.read(scope),[]);
+  assert.deepEqual((await f.read({...scope,observedTo:observed('10:46')})).map(row=>row.resetAt),[nextReset]);
+});
+
 test('keeps existing native usage visible and rejects unrelated or malformed forecast evidence',async()=>{
   const f = fixture();
   using _close = f.close;

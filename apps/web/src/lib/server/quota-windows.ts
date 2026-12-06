@@ -19,12 +19,31 @@ export interface QuotaWindowView extends QuotaWindow {
   availability: 'available' | 'stale';
 }
 
-interface QuotaReadScope {
+export interface QuotaObservationScope {
+  sectionMetrics?: { ids: readonly string[]; other: boolean };
+  observedFrom?: string;
+  observedTo?: string;
+}
+
+interface QuotaReadScope extends QuotaObservationScope {
   /** Authorization is resolved by the single-admin application's request hook. */
   authenticated: boolean;
   connectionId?: string;
   scopeId?: string;
   asOf?: string;
+  currency?: string;
+  onlyIncluded?: boolean;
+}
+
+// Date bounds apply to the selected reading, after any newer window can supersede it.
+export function quotaObservationFilters(scope: QuotaObservationScope, bind: (value: string) => string) {
+  const section = scope.sectionMetrics;
+  const metrics = section
+    ? `AND q.metric_key ${section.other ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(${bind(JSON.stringify(section.ids))}))`
+    : '';
+  const from = scope.observedFrom ? `AND q.observed_at >= ${bind(scope.observedFrom)}` : '';
+  const to = scope.observedTo ? `AND q.observed_at < ${bind(scope.observedTo)}` : '';
+  return { metrics, dates: `${from} ${to}` };
 }
 
 const seriesKey = [
@@ -133,6 +152,13 @@ export async function listQuotaWindows(db: D1Database, options: QuotaReadScope):
     filters.push('q.scope_id = ?');
     args.push(options.scopeId);
   }
+  if (options.currency !== undefined) {
+    filters.push('q.currency = ?');
+    args.push(options.currency);
+  }
+  const selection = quotaObservationFilters(options, value => { args.push(value); return '?'; });
+  const included = options.onlyIncluded ? `AND q.kind IN ('free_tier','included') AND q.limit_kind = 'finite'
+    AND q.used IS NOT NULL AND q.quota_limit IS NOT NULL AND q.quality = 'actual' AND q.coverage = 'complete'` : '';
 
   const { results } = await db.prepare(`
     WITH latest AS (
@@ -140,7 +166,7 @@ export async function listQuotaWindows(db: D1Database, options: QuotaReadScope):
         PARTITION BY ${seriesKey.map((key) => 'q.' + key).join(', ')}
         ORDER BY COALESCE(q.window_start, q.window_end, q.reset_at, q.observed_at) DESC, q.observed_at DESC, q.window_id DESC
       ) AS rank
-      FROM quota_windows q WHERE ${filters.join(' AND ')}
+      FROM quota_windows q WHERE ${filters.join(' AND ')} ${selection.metrics}
     )
     SELECT q.connection_id AS connectionId, q.scope_id AS scopeId, q.scope, q.metric_key AS metricKey,
       q.kind, q.unit, NULLIF(q.currency, '') AS currency, q.window_type AS windowType,
@@ -150,7 +176,7 @@ export async function listQuotaWindows(db: D1Database, options: QuotaReadScope):
       c.label AS connectionLabel, c.provider_id AS providerId, c.resource_inventory_at AS inventoryAt, r.name AS resourceName
     FROM latest q JOIN connections c ON c.id = q.connection_id
     LEFT JOIN collection_resources r ON r.connection_id = q.connection_id AND r.resource_id = q.scope_id
-    WHERE q.rank = 1
+    WHERE q.rank = 1 ${selection.dates} ${included}
     ORDER BY q.connection_id, q.scope, q.scope_id, q.metric_key, q.kind, q.unit, q.currency, q.window_type, q.window_cadence, q.origin
   `).bind(...args).all<QuotaWindow & { windowId: string; connectionStatus: string; connectionLabel: string; providerId: string;
     inventoryAt: string | null; resourceName: string | null }>();

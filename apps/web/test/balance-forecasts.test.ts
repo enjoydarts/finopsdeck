@@ -10,7 +10,7 @@ import { loadBalanceForecasts, matmulEmptyDayWrites } from '../src/lib/server/ba
 import { openRouterActivityMetric, openRouterActivitySourceRef, openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { capabilityWrite } from '../src/lib/server/capabilities.ts';
 import { balanceRuleSettings } from '../src/lib/server/balance-rules.ts';
-import { queryMetrics } from '../src/lib/server/data.ts';
+import { loadScopedResourceBalances, queryMetrics } from '../src/lib/server/data.ts';
 
 const observedAt = '2026-12-02T12:00:00.000Z';
 const date = (offset: number) => new Date(Date.parse('2026-12-02') + offset * 86_400_000).toISOString().slice(0, 10);
@@ -20,7 +20,7 @@ const metric = 'matmul_cloud.daily_posted_usage_cost';
 
 function database() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates',
+  for (const name of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates',
     '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts', '0124_issued_forecast_samples',
     '0127_aimlapi_wallet_forecast_receipts']) {
     db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
@@ -752,4 +752,83 @@ test('a confirmed empty posting day retires only the prior amount until a newer 
   await withdraw(emptyReceipt);
   assert.deepEqual([record()?.reported_cost,record()?.observed_at], ['0',recoveredAt]);
   assert.equal((await load(db,undefined,'a')).rows[0]?.reason,'projected');
+});
+
+
+test('wallet preview filters the native currency and category before the candidate limit',async()=>{
+  using db = database();
+  wallet(db,'a-usd');
+  openRouterWallet(db,'b-router');
+  await moonshotWallet(db,'z-cny','CNY');
+  const now = new Date(observedAt);
+  const preview = {connectionIds:['a-usd','b-router','z-cny'],limit:1};
+  const cny = await loadBalanceForecasts(adapter(db),{now,preview,scope:{currency:'CNY'}});
+  assert.deepEqual(cny.rows.map(row=>[row.connectionId,row.currency]),[['z-cny','CNY']]);
+  assert.equal(cny.truncated,false);
+  const router = await loadBalanceForecasts(adapter(db),{now,preview,scope:{
+    currency:'USD',sectionMetrics:{ids:['openrouter.remaining_credits'],other:false}
+  }});
+  assert.deepEqual(router.rows.map(row=>row.connectionId),['b-router']);
+  assert.equal(router.truncated,false);
+  const inverse = await loadBalanceForecasts(adapter(db),{now,preview,scope:{
+    currency:'USD',sectionMetrics:{ids:['matmul_cloud.credit_balance'],other:true}
+  }});
+  assert.deepEqual(inverse.rows.map(row=>row.connectionId),['b-router']);
+});
+
+test('wallet preview requires an exact observed balance within the inclusive start and exclusive end before the limit',async()=>{
+  using db = database();
+  await moonshotWallet(db,'a-old','CNY','3','2026-12-02T10:59:59.999Z');
+  await moonshotWallet(db,'b-end','CNY','4','2026-12-02T12:00:00.000Z');
+  await moonshotWallet(db,'z-in-window','CNY','5','2026-12-02T11:00:00.000Z');
+  db.exec("UPDATE metric_current SET observed_at='2026-12-02T11:00:00.000Z' WHERE connection_id='a-old'");
+  const report = await loadBalanceForecasts(adapter(db),{now:new Date(observedAt),
+    preview:{connectionIds:['a-old','b-end','z-in-window'],limit:1},scope:{
+      observedFrom:'2026-12-02T11:00:00.000Z',observedTo:observedAt
+    }});
+  assert.deepEqual(report.rows.map(row=>[row.connectionId,row.balance]),[['z-in-window',{amount:'5',currency:'CNY'}]]);
+  assert.equal(report.truncated,false);
+});
+
+test('scoped raw balances preserve exact values for a provider without a wallet forecast',async()=>{
+  using db = database();
+  const id = 'selected';
+  db.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES
+    ('selected','digitalocean','Selected account','connected','2026-01-01',0),
+    ('other','digitalocean','Other account','connected','2026-01-01',0)`);
+  const insert = db.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at) VALUES (?1,?2,?3,'balance',?4,?5,?6,?7,'actual','resource','complete',?8)`);
+  const exact = '9007199254740993.000000000000000001';
+  const metricId = 'digitalocean.account_balance';
+  const before = '2026-12-02T10:59:59.999Z';
+  const within = '2026-12-02T11:00:00.000Z';
+  const future = '2026-12-02T12:00:00.001Z';
+  insert.run(id,'only-matching',metricId,exact,'money','USD','api',within);
+  insert.run(id,'outside-end',metricId,'3','money','USD','api',observedAt);
+  insert.run(id,'outside-start',metricId,'4','money','USD','api',before);
+  insert.run(id,'in-future',metricId,'5','money','USD','api',future);
+  insert.run(id,'wrong-source',metricId,'6','money','USD','fixture','2026-12-02T11:59:00.000Z');
+  insert.run(id,'wrong-category','digitalocean.month_to_date_balance','7','money','USD','api','2026-12-02T11:58:00.000Z');
+  insert.run(id,'unit-balance',metricId,'8','credits','','api','2026-12-02T11:57:00.000Z');
+  insert.run(id,'wrong-currency',metricId,'9','money','EUR','api','2026-12-02T11:56:00.000Z');
+  insert.run('other','same-resource',metricId,'10','money','USD','api','2026-12-02T11:55:00.000Z');
+  const scope = {connectionId:id,providerId:'digitalocean',now:new Date(observedAt),currency:'USD',
+    sectionMetrics:{ids:[metricId],other:false},observedFrom:within,observedTo:observedAt,limit:1};
+  const [row] = await loadScopedResourceBalances(adapter(db),scope);
+  assert.deepEqual([row?.connectionId,row?.resourceId,row?.currency,row?.value,row?.observedAt],
+    [id,'only-matching','USD',exact,within]);
+  const [quantity] = await loadScopedResourceBalances(adapter(db),{...scope,currency:undefined});
+  assert.deepEqual([quantity?.resourceId,quantity?.currency,quantity?.unit],['unit-balance',null,'credits']);
+});
+
+test('scoped raw Kimi balances honor a saved payer switch even when the request clock comes first',async()=>{
+  using db = database();
+  const {billingAccountKey} = await moonshotWallet(db,'wallet','CNY');
+  const save = db.prepare(`INSERT INTO moonshot_forecast_payers VALUES ('wallet',?,'CNY',?)
+    ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key,observed_at=excluded.observed_at`);
+  save.run(billingAccountKey,observedAt);
+  const scope = {connectionId:'wallet',providerId:'moonshot',now:new Date(observedAt),currency:'CNY'};
+  assert.deepEqual((await loadScopedResourceBalances(adapter(db),scope)).map(row=>row.value),['7.00007']);
+  save.run(await accountKey('moonshot','china/other'),'2026-12-02T12:15:00.000Z');
+  assert.deepEqual(await loadScopedResourceBalances(adapter(db),scope),[]);
 });

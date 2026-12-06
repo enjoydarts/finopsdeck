@@ -88,6 +88,8 @@
       <OverviewScopedForecast report={data.scopedForecast} {locale} />
     {:else if widget.id === 'budgets' && data.scopedBudget}
       <DashboardBudget {locale} {timeZone} budgetProgress={data.scopedBudget.report} scope={data.scopedBudget.scope} />
+    {:else if widget.id === 'resourceOutlook' && data.scopedResources}
+      <DashboardResources {locale} {timeZone} resourceOutlook={data.scopedResources.outlook} scope={data.scopedResources.scope} />
     {/if}
   {/each}
   {#if data.projectCosts}
