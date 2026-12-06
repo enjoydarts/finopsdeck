@@ -64,6 +64,9 @@ function fixtureWorker(main) {
       const { db, state } = context.getStore();
       await db.prepare('INSERT INTO fixture_neon_requests VALUES (?,?,?,?)')
         .bind(state.mode, state.invocation, url.pathname, url.search).run();
+      if (url.pathname === '/api/v2/organizations/' + organizationId && !url.search) {
+        return Response.json({id:organizationId,plan:'launch',managed_by:'console'});
+      }
       if (url.pathname === '/api/v2/projects' && url.searchParams.get('org_id') === organizationId) {
         if (state.mode === 'multi') {
           if (url.searchParams.get('cursor') === 'last-project') return Response.json({ projects: [project(extraProjectId)] });
@@ -186,9 +189,12 @@ test('Neon queue persists project consumption across exact daily pages', { timeo
       const { results } = await DB.prepare('SELECT invocation,path,query FROM fixture_neon_requests WHERE mode=? ORDER BY rowid')
         .bind(mode).all();
       const pages = results.filter(row => row.path === consumptionPath);
-      const paths = mode.startsWith('history') ? [consumptionPath]
-        : [consumptionPath, '/api/v2/projects', ...[...projectIds, extraProjectId].map(id => '/api/v2/projects/' + id)];
-      assert.ok(results.every(row => paths.includes(row.path)), 'only scoped project endpoints are read');
+      const organizationPath = '/api/v2/organizations/' + organizationId;
+      const history = mode.startsWith('history');
+      const paths = history ? [consumptionPath]
+        : [consumptionPath, organizationPath, '/api/v2/projects', ...[...projectIds, extraProjectId].map(id => '/api/v2/projects/' + id)];
+      assert.ok(results.every(row => paths.includes(row.path)), 'only scoped organization and project endpoints are read');
+      assert.equal(results.filter(row=>row.path === organizationPath).length,history ? 0 : 1);
       for (const requests of Map.groupBy(results, row => row.invocation).values()) {
         assert.ok(requests.length <= maxRequests, 'a queue invocation stays within the request budget');
       }

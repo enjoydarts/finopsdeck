@@ -208,6 +208,12 @@ The result uses the method `neon_compute_public_list_price` and includes the sel
 
 A ready projection specifies the native UTC boundary, the exact covered dates with an exclusive end, the observed subtotal, remaining estimate, total projection, and scenario range as decimal strings. The backtest reports a saved comparison when one is available, or the latest issued forecast while waiting for a complete matching cycle. A comparison includes its observation time and absolute error in the public compute estimate, in source USD. [Evidence and issuance rules](audits/neon.md#compute-billing-cycle-forecast)
 
+### Neon Free compute
+
+`GET /api/v1/neon-free-compute?connectionId=<uuid>&page=1` reads up to 20 project results per page for one active Neon connection. `data.plan` is `free`, `other`, or `unconfirmed`. A fresh completed organization inventory is required to list projects. A project may have a null `report` when its current source or native reset could not be confirmed. The read uses existing local evidence and does not call Neon.
+
+The `source` object identifies the approximate usage meter and standard allowance. A ready report contains the original CU-seconds, the published Free allowance, the consumed percentage, the remaining amount, and the provider's native reset. A separately returned positive configured cap is specific to the project. Usage and percentages are decimal strings. Each project has up to eight observed samples and forecast states for exhausted, insufficient evidence, no observed growth, expected to last until reset, or estimated time to reach the limit. An estimated result has a central time and a range from observed rates. Its latest bound can be null if the slowest rate does not reach the allowance this cycle. [Scope and method](audits/neon.md#free-compute-allowance)
+
 ### Business unit costs
 
 `GET /api/v1/business-unit-costs?countId=<uuid>` reads the saved manual count identified by the Costs screen URL. Authentication is required. A valid UUID without a saved count returns `404`. The report includes the connection, optional project, inclusive UTC dates, count unit, whole-number quantity, revision and update time. It uses Anthropic, OCI, OpenAI and OpenRouter daily cost evidence or AI/ML API verified posted model debits. Project costs apply the effective basis-point allocation at each day's cutoff.
@@ -215,6 +221,8 @@ A ready projection specifies the native UTC boundary, the exact covered dates wi
 Each original currency series includes `total`, `perUnit`, `missingCostDays`, `missingAllocationDays` and eligible daily `readings`. Total and ratio use decimal strings or null. Complete coverage is required for the total. A zero count withholds the ratio, and `belowPrecision` identifies a nonzero ratio rounded below the calculation precision. `state` is `ready` when a per-currency report can be returned, `unavailable` when no eligible series can be selected, or `too_many` at the report limit. Field availability can vary by currency. [Financial semantics](billing-coverage.md#business-unit-costs)
 
 ## MCP
+
+`get_neon_free_compute` accepts one `connectionId` and an optional `page`. It returns the same local project-level report in `data`, with a read time in `asOf`. [REST contract](#neon-free-compute)
 
 `get_neon_compute_cycle` reads the same `forecast` and `backtest` as the REST endpoint. Pass one `connectionId`. Capture and provider reads require the workspace application. [REST contract](#neon-compute-cycle-forecast)
 

@@ -55,6 +55,9 @@
       <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/neon-compute'}>
         {t(locale, 'neonCompute.title')}
       </a>
+      <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/neon-free-compute'}>
+        {t(locale, 'neonFree.title')}
+      </a>
     {/if}
     {#if data.githubRepositoryCostAvailable}
       <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/github-repositories'}>

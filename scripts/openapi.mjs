@@ -79,6 +79,25 @@ const neonCycleReport = object({
   backtest:nullable(neonCycleBacktest)
 });
 
+const neonFreeForecast = {anyOf:[
+  object({state:choices('exhausted','insufficient_evidence','no_growth','outside_cycle')}),
+  object({state:literal('estimated'),estimatedAt:utc,earliestAt:utc,latestAt:nullable(utc)})
+]};
+const neonFreeProjectReport = {anyOf:[
+  object({state:literal('unavailable'),reason:choices('invalid_snapshot','stale_snapshot')}),
+  object({state:literal('ready'),periodStart:utc,resetAt:utc,observedAt:utc,usedCuSeconds:decimal,
+    limitCuSeconds:decimal,remainingCuSeconds:decimal,percentUsed:decimal,configuredLimitCuSeconds:nullable(decimal),
+    forecast:neonFreeForecast}),nil
+]};
+const neonFreeCompute = object({
+  plan:choices('free','other','unconfirmed'),inventoryComplete:binary,inventoryAt:nullable(utc),page:integers(1,200),
+  total:integers(0),hasNext:binary,limit:literal(20),
+  source:object({meter:literal('neon_project_compute_time_seconds'),quality:literal('approximate'),
+    allowance:literal('published_standard_free_plan'),allowanceUrl:{type:'string',format:'uri'}}),
+  rows:{...array(object({resourceId:text,name:text,report:neonFreeProjectReport,
+    samples:{...array(object({observedAt:utc,usedCuSeconds:decimal})),maxItems:8}})),maxItems:20}
+});
+
 function parse(path) {
   const url = new URL(path, root);
   return ts.createSourceFile(path, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -808,6 +827,7 @@ const schema = {
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   NeonComputeQuote: neonComputeQuote,
   NeonComputeCycleReport: neonCycleReport,
+  NeonFreeCompute: neonFreeCompute,
   BusinessUnitCount: businessUnitCount,
   BusinessUnitCostSeries: businessCostSeries,
   BusinessUnitCostReport: businessCostReport,
@@ -901,6 +921,12 @@ const document = {
         parameter('CostChangeDisplayCurrency'), parameter('CostChangeOpenAiArchiveId'), parameter('CostChangeOpenAiPreviousArchiveId')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400, 403]),
+    '/api/v1/neon-free-compute': operation('getNeonFreeCompute','Get Neon Free compute allowances',
+      'Reads saved per-project approximate compute usage, the published Free allowance, and eligible limit forecasts for a verified native Free organization. Missing inventory or measurements stay unavailable. Makes no provider requests.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},
+        {name:'page',in:'query',schema:{...integers(1,200),default:1}}],
+      jsonResponse('Page of local Free project evidence and read time.',
+        object({data:ref('NeonFreeCompute'),meta:object({asOf:utc})})),[400]),
     '/api/v1/neon-compute-cycle': operation('getNeonComputeCycle','Get the Neon compute billing-cycle forecast',
       'Reads a public USD compute projection for the active native billing cycle plus an issued forecast or its closed-cycle comparison. Uses saved usage and verified project cycle boundaries. External provider calls and writes are excluded.',
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],

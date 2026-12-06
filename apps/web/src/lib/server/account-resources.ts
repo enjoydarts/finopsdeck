@@ -2,7 +2,7 @@ import {
   bunnyPageSize, collectBunnyAccountReports, collectBunnyResourcePage, listBunnyResources,
   collectGitlabResourcePage, gitlabNamespaceBatchSize, listGitlabResources, collectSentryAccountReports,
   collectHostingerAccountReports, collectHostingerResourcePage, hostingerBatchSize, listHostingerResources, hetznerInventoryPrefixes,
-  collectHetznerResourcePage, collectNeonResourcePage, collectPostmarkResourcePage, collectQdrantAccountReports,
+  collectHetznerResourcePage, collectNeonFreeOrganization, collectNeonResourcePage, collectPostmarkResourcePage, collectQdrantAccountReports,
   collectQdrantResourcePage, collectSentryResourcePage, collectSupabaseResourcePage, collectTursoAccountReports,
   collectTursoResourcePage, collectUpstashProductStats, collectUpstashAccountResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
   listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResourcePage, listTursoResources, listUpstashAccountResources,
@@ -13,8 +13,9 @@ import {
   telnyxInventoryPrefixes, telnyxHistoryPrefixes,
   neonPageSize, neonSnapshotBatchSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
 } from '../../../../../packages/providers/src/index.ts';
-import type { CollectionPage, CollectionResource, Manifest, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
+import type { CollectionPage, CollectionResource, Manifest, NeonFreeComputePlan, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
+import { readNeonFreePlanForScan } from './neon-free-compute-store.ts';
 
 interface AccountResourceCollection {
   prefix: string;
@@ -29,7 +30,7 @@ interface AccountResourceCollection {
     Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
       Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'|'completedResourcePrefixes'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
-    options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string; scanStartedAt?: string}): Promise<CollectionPage>;
+    options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string; scanStartedAt?: string; neonFreePlan?: NeonFreeComputePlan}): Promise<CollectionPage>;
   account?(manifest: Manifest, credentials: Record<string,string>, observedAt: string, options: {date?:string;receivedAt?:()=>string}): Promise<CollectionPage>;
 }
 
@@ -109,7 +110,8 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
   if (!cursor || cursor.startsWith(inventoryCursorPrefix)) {
     const [list, account] = await Promise.allSettled([
       settings.list(manifest,credentials,observedAt,cursor?.slice(inventoryCursorPrefix.length),receivedAt),
-      !cursor && settings.account ? settings.account(manifest,credentials,observedAt,{receivedAt}) : undefined
+      cursor ? undefined : manifest.id === 'neon' ? collectNeonFreeOrganization(manifest,credentials,observedAt)
+        : settings.account?.(manifest,credentials,observedAt,{receivedAt})
     ] as const);
     if (list.status === 'rejected' && (account.status === 'rejected' || !account.value)) {
       if (list.reason instanceof ProviderError && account.status === 'rejected' && account.reason instanceof ProviderError) {
@@ -141,7 +143,10 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
   }
   const batch = await accountResourceBatch(db,connectionId,settings,cursor === settings.prefix ? null : cursor);
   if (!batch.entries.length) return {observations:[]};
-  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt,scanStartedAt});
+  const neonFreePlan = manifest.id === 'neon' && scanStartedAt
+    ? await readNeonFreePlanForScan(db,connectionId,scanStartedAt)
+    : undefined;
+  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt,scanStartedAt,neonFreePlan});
   return {...page,nextCursor:batch.after ?? undefined};
 }
 

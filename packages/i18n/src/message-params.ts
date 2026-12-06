@@ -89,6 +89,8 @@ export const messageParamNames = {
   "invoiceImport.issueRow": ["row"],
   "invoiceImport.limits": ["rows","size"],
   "invoiceImport.undoneAt": ["date"],
+  "neonFree.fastest": ["date"],
+  "neonFree.usedOf": ["limit"],
   "ociCostReport.badRow": ["file","row"],
   "ociCostReport.limits": ["files","rows","size"],
   "ociCostReport.more": ["count"],

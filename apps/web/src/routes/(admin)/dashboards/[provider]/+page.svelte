@@ -128,6 +128,9 @@
           <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id) + '/neon-compute'}>
             {t(locale, 'neonCompute.title')}
           </a>
+          <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id) + '/neon-free-compute'}>
+            {t(locale, 'neonFree.title')}
+          </a>
         {/if}
       {:else if data.connections.length}
         <a class="button button-secondary" href="/connections">{t(locale,'nav.connections')}</a>

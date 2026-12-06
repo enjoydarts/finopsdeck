@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
-import {collectProviderHistory,collectProviderPage,findProvider,syncProviderPage} from '../src/index.ts'
+import {collectNeonFreeOrganization,collectProviderHistory,collectProviderPage,findProvider,syncProviderPage} from '../src/index.ts'
 import {collectNeonResourcePage,listNeonResources} from '../src/neon-account.ts'
 
 const asOf = '2026-11-30T16:00:00.000Z'
@@ -422,4 +422,83 @@ test('Neon keeps the actual native reset boundary when the project reports sub-m
   assert.equal(current?.periodStart,'2026-11-01T00:00:00.000Z')
   assert.equal(current?.periodEnd,'2026-12-01T00:00:00.000000001Z')
   assert.equal(current?.resetAt,current?.periodEnd)
+})
+
+test('Neon confirms the current native Free plan with one scoped read and isolates an unavailable organization',async()=>{
+  const org = {id:credentials.organizationId,plan:'free',managed_by:'console'}
+  for (const [payload,plan] of [
+    [org,'free'],[{...org,plan:'launch'},'other'],[{...org,managed_by:'vercel'},'other'],
+    [{...org,id:'another-org'},'unconfirmed'],[{...org,managed_by:undefined},'unconfirmed'],
+    [{...org,plan:'UNKNOWN'},'unconfirmed'],[{...org,plan:{toString:'free'}},'unconfirmed'],[new Response(null,{status:429}),'unconfirmed']
+  ] as const) {
+    const requests:{url:string;method:unknown;redirect:unknown}[] = []
+    const result = await collectNeonFreeOrganization(manifest(),credentials,asOf,async(input,init)=>{
+      requests.push({url:String(input),method:init?.method,redirect:init?.redirect})
+      return payload instanceof Response ? payload : response(payload)
+    })
+    assert.deepEqual(requests,[{url:'https://console.neon.tech/api/v2/organizations/org-example-456',method:'GET',redirect:'manual'}])
+    assert.deepEqual(result,{observations:[],neonFreeComputePlan:plan})
+  }
+})
+
+const freeProject = {
+  ...project('one'),owner:{subscription_type:'free_v3'},consumption_period_start:'2026-11-02T01:10:00.000000001+01:00',
+  consumption_period_end:'2026-12-02T00:10:00.000000002Z',compute_time_seconds:0,
+  active_time_seconds:36000,settings:{quota:{compute_time_seconds:7200}}
+}
+const freeReading = {subscription:'free_v3',periodStart:'2026-11-02T00:10:00.000000001Z',
+  periodEnd:'2026-12-02T00:10:00.000000002Z',usedCuSeconds:'0',configuredLimitCuSeconds:'7200'}
+
+test('Neon snapshots return independent detail receipts with actual weighted compute, native terms and separate quota',async()=>{
+  for (const [override,reading] of [
+    [{},freeReading],
+    [{owner:{subscription_type:'free_v2'},settings:{quota:{compute_time_seconds:0}}},
+      {...freeReading,subscription:'free_v2',configuredLimitCuSeconds:null}],
+    [{settings:undefined},{...freeReading,configuredLimitCuSeconds:null}],
+    [{compute_time_seconds:undefined},null],[{compute_time_seconds:'0'},null],[{compute_time_seconds:1.5},null],
+    [{compute_time_seconds:-1},null],[{consumption_period_start:undefined},null],
+    [{consumption_period_start:'2026-11-30T16:00:00.000000001Z'},null],[{consumption_period_end:asOf},null],
+    [{org_id:undefined},null],[{org_id:'other-org'},null],[{id:'other-project'},null],
+    [{owner_id:'org-different'},null],[{settings:{quota:{compute_time_seconds:'7200'}}},{...freeReading,configuredLimitCuSeconds:null}],
+    [{owner:{subscription_type:'scale_v3'}},null],[{owner:{}},null]
+  ] as const) {
+    const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+      fetcher:async input=>{
+        const path = new URL(String(input)).pathname
+        if (path.includes('consumption_history')) return response({projects:[usage('one','2026-11-29',11),usage('two','2026-11-29',22)]})
+        if (path.endsWith('/two')) return new Response(null,{status:429})
+        return response({project:{...freeProject,...override}})
+      }
+    })
+    assert.deepEqual(result.neonFreeComputeProjects,[
+      {resourceId:'project/one',observedAt:asOf,reading},{resourceId:'project/two',observedAt:asOf,reading:null}
+    ])
+    assert.deepEqual(result.observations.filter(p=>p.metricId==='neon.compute_unit_seconds').map(p=>p.value),['11','22'])
+  }
+})
+
+test('invalid optional quota cannot supply a configured limit or erase a successful daily compute read',async()=>{
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{fetcher:async input=>
+    new URL(String(input)).pathname.endsWith('/one')
+      ? response({project:{...freeProject,settings:{quota:{compute_time_seconds:-5}}}})
+      : response({projects:[usage('one','2026-11-29',11)]})})
+  assert.equal(result.neonFreeComputeProjects?.length,1)
+  assert.equal(result.neonFreeComputeProjects![0]!.reading?.configuredLimitCuSeconds ?? null,null)
+  assert.deepEqual(result.observations.filter(p=>p.metricId==='neon.compute_unit_seconds').map(p=>p.value),['11'])
+})
+
+test('scan plan evidence prevents a second organization read on ambiguous 403s, and historical reads do not emit Free receipts',async()=>{
+  for (const neonFreePlan of ['free','other','unconfirmed'] as const) {
+    const paths:string[] = []
+    const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{
+      date:'2026-11-20',neonFreePlan,fetcher:async input=>{
+        paths.push(new URL(String(input)).pathname)
+        return new Response(null,{status:403})
+      }
+    })
+    assert.deepEqual(paths,['/api/v2/consumption_history/v2/projects'])
+    assert.equal(page.sources?.[0]?.restriction,neonFreePlan === 'free' ? 'plan_required' : undefined)
+    assert.equal(page.neonFreeComputeProjects,undefined)
+    assert.equal(page.neonFreeComputePlan,undefined)
+  }
 })

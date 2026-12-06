@@ -138,7 +138,23 @@ export interface CloudflareWorkersAllowanceForecastEvidence {
   /** All matched rows for this meter reported USD under the verified self-serve Workers Paid subscription. */
   readonly usdPrices: boolean
 }
+export type NeonFreeComputePlan = 'free' | 'other' | 'unconfirmed'
+export interface NeonFreeComputeProject {
+  readonly resourceId: string
+  readonly observedAt: string
+  readonly reading: null | {
+    readonly subscription: 'free_v2' | 'free_v3'
+    readonly periodStart: string
+    readonly periodEnd: string
+    readonly usedCuSeconds: string
+    readonly configuredLimitCuSeconds: string | null
+  }
+}
 export interface CollectionPage {
+  /** Organization eligibility read during the current snapshot scan. */
+  readonly neonFreeComputePlan?: NeonFreeComputePlan
+  /** One result per project detail attempted during a snapshot partition. */
+  readonly neonFreeComputeProjects?: readonly NeonFreeComputeProject[]
   readonly observations: readonly ProviderObservation[]
   /** Internal receipt for a scoped, closed UTC day of posted AI/ML API model charges. */
   readonly aimlapiModelCostDay?: {
