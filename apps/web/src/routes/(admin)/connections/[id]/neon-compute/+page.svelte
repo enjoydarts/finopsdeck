@@ -4,10 +4,12 @@
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import { collectionError, lookup } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
+  import NeonStorageEstimate from './NeonStorageEstimate.svelte';
 
   let { data, form }: PageProps = $props();
   const locale = $derived(data.locale);
   const quote = $derived(data.quote);
+  const storageQuote = $derived(data.storageQuote);
   const cycle = $derived(data.cycleForecast);
   const backtest = $derived(data.cycleBacktest);
   const observedTime = $derived(new Intl.DateTimeFormat(locale, {
@@ -83,6 +85,9 @@
     <a class="back-link" href={'/connections/' + encodeURIComponent(data.connection.id)}>{data.connection.label}</a>
     <h1>{t(locale, 'neonCompute.title')}</h1>
     <p class="page-description">{t(locale, 'neonCompute.scope')}</p>
+    {#if storageQuote}
+      <a href="#neon-storage-saved">{t(locale, 'neonStorageEstimate.saved')}</a>
+    {/if}
   </div>
 </header>
 
@@ -353,6 +358,13 @@
   </section>
 {:else}
   <p class="panel panel-empty">{t(locale, 'neonCompute.empty')}</p>
+{/if}
+
+{#if storageQuote}
+  <NeonStorageEstimate quote={storageQuote} {locale} lastDay={inclusiveEnd(storageQuote.end)}
+    {calendarDate} {timestamp} />
+{:else}
+  <p class="panel panel-empty">{t(locale, 'neonStorageEstimate.empty')}</p>
 {/if}
 
 <style>

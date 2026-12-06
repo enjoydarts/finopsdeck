@@ -4,7 +4,7 @@ import { findWorkspaceSession, sessionCookie } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
 import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { recordNeonComputeCycleIssue, recordNeonComputeCycleOutcome } from '$lib/server/neon-compute-cycle-issues';
-import { loadNeonComputeEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
+import { loadNeonComputeEstimate, loadNeonStorageEstimate, runNeonComputeReview } from '$lib/server/neon-compute-estimate';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
 import { neonHistoryFloor } from '../../../../../../../../packages/providers/src/neon-account.ts';
 import { neonComputeWindow } from '../../../../../../../../packages/providers/src/neon-compute-evidence.ts';
@@ -28,7 +28,9 @@ function submittedDate(value:FormDataEntryValue|null) {
 }
 
 export const load: PageServerLoad = async ({locals,params}) => {
-  const estimate = await loadNeonComputeEstimate(locals.env.DB,params.id);
+  const [estimate,storage] = await Promise.all([
+    loadNeonComputeEstimate(locals.env.DB,params.id),loadNeonStorageEstimate(locals.env.DB,params.id)
+  ]);
   if (!estimate) error(404,t(locals.locale,'error.connectionNotFound'));
   const {connection,active,quote} = estimate;
   const now = Date.now();
@@ -36,9 +38,11 @@ export const load: PageServerLoad = async ({locals,params}) => {
   const canCheck = active && hasWorkspacePermission(locals.member?.role,'admin');
   const latest = dateString(now - dayMilliseconds);
   const earliest = neonHistoryFloor(now);
-  const window = quote && neonComputeWindow(quote.start,quote.end,new Date(now));
+  const storageQuote = storage?.quote ?? null;
+  const newest = storageQuote && (!quote || storageQuote.observedAt > quote.observedAt) ? storageQuote : quote;
+  const window = newest && neonComputeWindow(newest.start,newest.end,new Date(now));
   return {
-    connection,quote,earliest,latest,
+    connection,quote,storageQuote,earliest,latest,
     from:window?.start ?? latest.slice(0,8) + '01',
     to:window ? dateString(Date.parse(window.end) - dayMilliseconds) : latest,
     canCheck,
@@ -83,10 +87,10 @@ export const actions: Actions = {
       sessionToken,memberId:member.id,now,signal:request.signal
     });
     if ('error' in result) return fail(result.status,{error:result.error,from,to,retryAt:result.retryAt});
-    if (result.quote.periodEnd !== null) {
+    if (result.quote && result.quote.periodEnd !== null) {
       await recordNeonComputeCycleOutcome(locals.env.DB,params.id,result.quote)
         .catch(()=>console.warn('neon_compute_cycle_outcome_unavailable'));
     }
-    return {from:result.quote.start,to:dateString(Date.parse(result.quote.end) - dayMilliseconds)};
+    return {from,to};
   }
 };

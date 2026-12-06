@@ -17,7 +17,7 @@ import { businessUnitCountScope,loadBusinessUnitCost } from '$lib/server/busines
 import { loadNeonComputeCycle } from '$lib/server/neon-compute-cycle';
 import { neonFreeComputeScope,readNeonFreeCompute } from '$lib/server/neon-free-compute';
 import { readNeonFreeStorage } from '$lib/server/neon-free-storage';
-import { loadNeonComputeEstimate, neonComputeQuoteScope } from '$lib/server/neon-compute-estimate';
+import { loadNeonComputeEstimate, loadNeonStorageEstimate, neonComputeQuoteScope } from '$lib/server/neon-compute-estimate';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { hasWorkspacePermission } from '$lib/server/workspace-permissions';
@@ -157,6 +157,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     inputSchema:neonComputeQuoteScope,annotations
   },async ({connectionId}) => {
     const estimate = await loadNeonComputeEstimate(db,connectionId.toLowerCase());
+    return toolResult(estimate?.quote ?? null);
+  });
+  server.registerTool('get_neon_storage_estimate',{
+    description:t(locals.locale,'neonStorageEstimate.savedDescription'),
+    inputSchema:neonComputeQuoteScope,annotations
+  },async ({connectionId}) => {
+    const estimate = await loadNeonStorageEstimate(db,connectionId.toLowerCase());
     return toolResult(estimate?.quote ?? null);
   });
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {

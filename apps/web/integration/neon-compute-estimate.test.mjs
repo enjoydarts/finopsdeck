@@ -32,6 +32,8 @@ const cycleEnd = '2026-12-08T00:00:00.000Z';
 const secret = () => randomBytes(32).toString('base64url');
 const usd = amount => ({ amount, currency: 'USD' });
 const emptyEstimate = /No saved compute estimate for this connection\./;
+const storageMeters = ['root_branch_bytes_month','child_branch_bytes_month','instant_restore_bytes_month',
+  'snapshot_storage_bytes_month','object_storage_bytes_month'];
 const savedTotal = /data-neon-compute-total="0\.159"/;
 const checkButton = /<button\b([^>]*)>(?:(?!<\/button>).)*Check and save estimate/s;
 const disabled = /(?:^|\s)disabled(?:[=\s]|$)/;
@@ -39,14 +41,18 @@ const disabled = /(?:^|\s)disabled(?:[=\s]|$)/;
 // Serialized into the Workerd fixture with the explicit values below.
 function fixtureUpstream(context, settings) {
   const { organizationId, organizationPath, consumptionPath, authPath, inventoryPath,
-    apiKey, replacementKey, cursor, start, middle, end } = settings;
+    apiKey, replacementKey, cursor, start, middle, end, storageMeters } = settings;
   const periods = [
     { period_id: '11111111-1111-4444-8444-111111111111', period_plan: 'launch', period_start: '2026-12-01T00:00:00Z' },
     { period_id: '22222222-2222-4444-8444-222222222222', period_plan: 'launch', period_start: '2026-12-01T00:00:00Z' }
   ];
-  const day = (timeframe_start, timeframe_end, value) => ({
-    timeframe_start, timeframe_end, metrics: value === null ? [] : [{ metric_name: 'compute_unit_seconds', value }]
-  });
+  const day = (timeframe_start, timeframe_end, value) => {
+    const parts = [1_000_000_000, 2_000_000_000, 0, 250_000_000, 500_000_000];
+    const metrics = storageMeters.flatMap((metric_name, index) => value === null && index === 4
+      ? [] : [{ metric_name, value: parts[index] }]);
+    if (value !== null) metrics.unshift({ metric_name: 'compute_unit_seconds', value });
+    return { timeframe_start, timeframe_end, metrics };
+  };
   const project = (projectId, index, first, second) => ({
     project_id: projectId,
     periods: [{ ...periods[index], consumption: [day(start, middle, first), day(middle, end, second)] }]
@@ -57,7 +63,7 @@ function fixtureUpstream(context, settings) {
     const { db, state } = context.getStore();
     await db.prepare('INSERT INTO fixture_neon_reads VALUES (?, ?, ?)').bind(state.mode, url.pathname, url.search).run();
     const cycle = state.mode === 'cycle-open' || state.mode === 'cycle-closed';
-    const requiredKey = state.mode === 'replacement' || cycle ? replacementKey : apiKey;
+    const requiredKey = state.mode === 'replacement' || state.mode === 'revoke-at-save' || cycle ? replacementKey : apiKey;
     if (request.method !== 'GET' || request.redirect !== 'manual' || url.origin !== 'https://console.neon.tech' ||
         request.headers.get('authorization') !== 'Bearer ' + requiredKey) {
       throw new Error('Unexpected Neon compute fixture request');
@@ -110,10 +116,11 @@ function fixtureUpstream(context, settings) {
 
 function fixtureWorker(main) {
   const values = { organizationId, organizationPath, consumptionPath, authPath, inventoryPath,
-    apiKey, replacementKey, cursor, start, middle, end, cycleStart, cycleEnd };
+    apiKey, replacementKey, cursor, start, middle, end, cycleStart, cycleEnd, storageMeters };
   return `
     import worker from ${JSON.stringify('./' + basename(main))};
     import { AsyncLocalStorage } from 'node:async_hooks';
+    import { withEnv } from 'cloudflare:workers';
     const context = new AsyncLocalStorage();
     const RealDate = Date;
     globalThis.Date = class extends RealDate {
@@ -123,7 +130,20 @@ function fixtureWorker(main) {
     globalThis.fetch = (${fixtureUpstream.toString()})(context, ${JSON.stringify(values)});
     export default { ...worker, async fetch(request, env, ctx) {
       const state = await env.DB.prepare('SELECT now_ms, mode FROM fixture_neon_compute').first();
-      return context.run({ db: env.DB, state }, () => worker.fetch(request, env, ctx));
+      const db = env.DB;
+      const guarded = state.mode === 'revoke-at-save' ? new Proxy(db,{get(target,key) {
+        if (key === 'batch') return async statements => {
+          await db.prepare("DELETE FROM workspace_member_sessions WHERE member_id='neon-fixture-admin'").run();
+          return db.batch(statements);
+        };
+        const value = Reflect.get(target,key,target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }}) : db;
+      return context.run({ db, state }, () => {
+        if (guarded === db) return worker.fetch(request, env, ctx);
+        const bindings = { ...env, DB: guarded };
+        return withEnv(bindings, () => worker.fetch(request, bindings, ctx));
+      });
     } };
   `;
 }
@@ -218,6 +238,19 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         return result.result.structuredContent;
       };
       const mcp = async () => (await callMcp('get_neon_compute_estimate')).data;
+      const storagePath = '/api/v1/neon-storage-estimate?connectionId=' + connectionId;
+      const storageRead = async () => {
+        const response = await request(storagePath, { headers: bearer });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        const envelope = await response.json();
+        const tool = await callMcp('get_neon_storage_estimate');
+        assert.deepEqual(tool.data, envelope.data);
+        const userResponse = await request(storagePath, { headers: { cookie: viewer } });
+        assert.equal(userResponse.status, 200);
+        assert.deepEqual((await userResponse.json()).data, envelope.data);
+        return envelope.data;
+      };
       const cyclePath = '/api/v1/neon-compute-cycle?connectionId=' + connectionId;
       const cycleRead = async at => {
         const response = await request(cyclePath, { headers: bearer });
@@ -239,7 +272,8 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         for (const [index, row] of rows.slice(3).entries()) {
           const query = new URLSearchParams(row.query);
           assert.deepEqual(Object.fromEntries(query), {
-            org_id: organizationId, granularity: 'daily', from: start, to: end, metrics: 'compute_unit_seconds', limit: '10',
+            org_id: organizationId, granularity: 'daily', from: start, to: end,
+            metrics: ['compute_unit_seconds', ...storageMeters].join(','), limit: '10',
             ...(index === 1 && { cursor })
           });
           assert.equal(query.size, index === 0 ? 6 : 7);
@@ -254,6 +288,9 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(anonymous.status, 303);
       assert.equal(anonymous.headers.get('location'), '/login');
       assert.equal((await request(restPath)).status, 401);
+      assert.equal((await request(storagePath)).status, 401);
+      assert.equal((await request(storagePath + '&connectionId=' + connectionId, { headers: bearer })).status, 400);
+      assert.equal(await storageRead(), null);
       const adminButton = checkButton.exec(await readPage(admin));
       assert.ok(adminButton, 'admins can see the check button');
       assert.doesNotMatch(adminButton[1], disabled);
@@ -300,7 +337,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       const checkedAt = '2026-12-06T08:02:00.000Z';
       await setState(checkedAt, 'complete');
 
-      const checked = await (await check()).json();
+      const checked = await (await check(owner)).json();
       assert.equal(checked.type, 'success');
       assertPages(await reads(), 'complete');
       const quote = await rest();
@@ -321,16 +358,41 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       });
       assert.deepEqual(await mcp(), quote);
       assert.match(await readPage(), savedTotal);
+      const storage = await storageRead();
+      assert.equal(storage.observedAt, checkedAt);
+      assert.equal(storage.start, from);
+      assert.equal(storage.end, '2026-12-05');
+      assert.equal(storage.rateCheckedOn, '2026-12-06');
+      assert.deepEqual(storage.total, usd('4.336'));
+      assert.deepEqual(storage.components.map(row=>[row.meter,row.observedByteMonths,row.estimatedCost.amount,row.reported,row.expected]), [
+        [storageMeters[0],'4000000000','1.4',4,4], [storageMeters[1],'8000000000','2.8',4,4],
+        [storageMeters[2],'0','0',4,4], [storageMeters[3],'1000000000','0.09',4,4],
+        [storageMeters[4],'2000000000','0.046',4,4]
+      ]);
+      assert.deepEqual(storage.projects.map(project=>project.id), ['alpha-fixture','beta-fixture']);
+      assert.deepEqual(storage.daily.map(row=>row.date), [from,to]);
+      const combinedPage = await readPage();
+      assert.match(combinedPage, /data-neon-storage-total="4\.336"/);
+      assert.match(combinedPage, /data-neon-storage-project="alpha-fixture"/);
       assertPages(await reads(), 'complete');
 
       await setState('2026-12-06T08:10:00Z', 'missing');
       const incomplete = await (await check()).json();
-      assert.equal(incomplete.type, 'failure');
+      assert.equal(incomplete.type, 'success', 'storage can refresh when compute is missing');
       const afterIncomplete = await reads();
       assertPages(afterIncomplete.slice(5), 'missing');
       assert.deepEqual(await rest(), quote);
       assert.deepEqual(await mcp(), quote);
-      assert.match(await readPage(), savedTotal);
+      const partialStorage = await storageRead();
+      assert.equal(partialStorage.observedAt, '2026-12-06T08:10:00.000Z');
+      assert.equal(partialStorage.total, null);
+      assert.deepEqual(partialStorage.components[4], { meter:storageMeters[4],rate:'0.023',reported:3,expected:4,
+        observedByteMonths:'1500000000',estimatedCost:null });
+      assert.deepEqual(partialStorage.daily[1].components[4].estimatedCost, null);
+      const partialPage = await readPage();
+      assert.match(partialPage, savedTotal);
+      assert.doesNotMatch(partialPage, /data-neon-storage-total=/);
+      assert.match(partialPage, /data-neon-storage-daily/);
       assert.deepEqual(await reads(), afterIncomplete);
       assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM cost_records WHERE connection_id = ?')
         .bind(connectionId).first('n'), 0);
@@ -341,6 +403,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.deepEqual(parse(incompleteWitness.data), { error: 'incomplete', from, to, retryAt: null });
       assert.deepEqual(await rest(), quote);
       assert.deepEqual(await mcp(), quote);
+      assert.deepEqual(await storageRead(), partialStorage);
       const afterMissingWitness = await reads();
       assert.deepEqual(afterMissingWitness.slice(afterIncomplete.length).map(row => row.path),
         [organizationPath, authPath, inventoryPath, consumptionPath]);
@@ -380,6 +443,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       ]);
       assert.equal(await rest(), null);
       assert.equal(await mcp(), null);
+      assert.equal(await storageRead(), null);
       const rotatedPage = await readPage();
       assert.match(rotatedPage, emptyEstimate);
       assert.doesNotMatch(rotatedPage, savedTotal);
@@ -397,6 +461,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal((await pause.json()).type, 'success');
       assert.equal(await rest(), null);
       assert.equal(await mcp(), null);
+      assert.equal(await storageRead(), null);
       const pausedPage = await readPage();
       assert.match(pausedPage, emptyEstimate);
       assert.doesNotMatch(pausedPage, savedTotal);
@@ -477,9 +542,20 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.deepEqual(JSON.parse(await DB.prepare('SELECT forecast FROM neon_compute_cycle_issues WHERE connection_id = ?')
         .bind(connectionId).first('forecast')), legacyForecast);
       assert.deepEqual(await reads(), closedReads);
+      const lastCompute = await rest();
+      const lastStorage = await storageRead();
+      await setState('2026-12-08T03:05:00.000Z', 'revoke-at-save');
+      const revoked = await (await check()).json();
+      const remaining = await DB.prepare("SELECT COUNT(*) AS n FROM workspace_member_sessions WHERE member_id='neon-fixture-admin'").first('n');
+      assert.equal(remaining, 0, 'the fixture revoked the session before the write reached D1');
+      assert.equal(revoked.status, 403, 'revocation immediately before the atomic save prevents both writes');
+      assert.deepEqual(await rest(), lastCompute);
+      assert.deepEqual(await storageRead(), lastStorage);
+      const afterRevocation = await reads();
+      assertPages(afterRevocation.slice(closedReads.length), 'revoke-at-save');
       await DB.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(connectionId).run();
-      assert.deepEqual(await cycleRead(closedAt), {forecast:null, backtest:null});
-      assert.deepEqual(await reads(), closedReads);
+      assert.deepEqual(await cycleRead('2026-12-08T03:05:00.000Z'), {forecast:null, backtest:null});
+      assert.deepEqual(await reads(), afterRevocation);
     } finally {
       await server.close();
       await rm(root, { recursive: true, force: true });

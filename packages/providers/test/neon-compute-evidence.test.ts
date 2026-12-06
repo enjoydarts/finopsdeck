@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {ProviderError} from '../../plugin-sdk/src/index.ts'
 import {findProvider} from '../src/index.ts'
-import {neonComputeWindow,readNeonComputeEvidence} from '../src/neon-compute-evidence.ts'
+import {neonComputeWindow,readNeonComputeEvidence,readNeonPaidEstimateEvidence} from '../src/neon-compute-evidence.ts'
 
 const manifest = findProvider('neon')!
 const credentials = {organizationId:'org-example',apiKey:'fixture-key'}
@@ -20,8 +20,10 @@ const project = (id:string,override:Record<string,unknown> = {}) => ({project_id
 const orgKey = {auth_method:'api_key_org',account_id:org.id}
 const inventory = {projects:['a','b'].map(id=>({id,name:id,org_id:org.id,owner_id:org.id,created_at:'2026-12-04T00:00:00Z'}))}
 const proofResponse = (value:unknown) => value instanceof Response ? value : Response.json(value)
-async function read(pages:unknown[], organization:unknown = org, urls:URL[] = [], auth:unknown = orgKey, proof:unknown = inventory) {
-  return readNeonComputeEvidence(manifest,credentials,window,now,async (input,init) => {
+const paidMetrics = 'compute_unit_seconds,root_branch_bytes_month,child_branch_bytes_month,instant_restore_bytes_month,snapshot_storage_bytes_month,object_storage_bytes_month'
+async function read(pages:unknown[], organization:unknown = org, urls:URL[] = [], auth:unknown = orgKey, proof:unknown = inventory, paid = false) {
+  const reader = paid ? readNeonPaidEstimateEvidence : readNeonComputeEvidence
+  return reader(manifest,credentials,window,now,async (input,init) => {
     const url = new URL(String(input))
     urls.push(url)
     assert.equal(url.origin,'https://console.neon.tech')
@@ -50,7 +52,7 @@ async function read(pages:unknown[], organization:unknown = org, urls:URL[] = []
     assert.equal(url.searchParams.get('from'),'2026-12-01T00:00:00.000Z')
     assert.equal(url.searchParams.get('to'),'2026-12-03T00:00:00.000Z')
     assert.equal(url.searchParams.get('granularity'),'daily')
-    assert.equal(url.searchParams.get('metrics'),'compute_unit_seconds')
+    assert.equal(url.searchParams.get('metrics'),paid ? paidMetrics : 'compute_unit_seconds')
     const page = pages.shift()
     assert.notEqual(page,undefined,'unexpected page')
     return page instanceof Response ? page : Response.json(page)
@@ -228,4 +230,60 @@ test('manual scope reads preserve upstream status and retry deadlines',async () 
       (error:unknown)=>error instanceof ProviderError && error.code==='rate_limited' && error.httpStatus===429 && error.retryAt! > 0)
   }
   await assert.rejects(()=>read([],org,[],orgKey,Response.json(inventory,{status:206})),{code:'invalid_response'})
+})
+
+const readPaid = (projects:unknown[]) => read([{projects}],org,[],orgKey,inventory,true)
+
+test('paid evidence reads six meters together and retains exact values and gaps on the selected UTC grid',async () => {
+  const metrics = [
+    {metric_name:'compute_unit_seconds',value:0},
+    {metric_name:'root_branch_bytes_month',value:12345},
+    {metric_name:'child_branch_bytes_month',value:12346},
+    {metric_name:'instant_restore_bytes_month',value:0},
+    {metric_name:'snapshot_storage_bytes_month',value:0.5},
+    {metric_name:'object_storage_bytes_month',value:0}
+  ]
+  const payload = JSON.stringify({projects:[project('a',{consumption:[{...buckets[1],metrics}]})]})
+    .replace('"value":12345','"value":900719925474099312345.000000000001')
+    .replace('"value":12346','"value":1.2346e-15')
+  const urls:URL[] = []
+  const result = await read([new Response(payload,{headers:{'content-type':'application/json'}})],
+    org,urls,orgKey,inventory,true)
+  assert.equal(urls.length,4)
+  assert.deepEqual(result,{state:'ready',plan:'launch',periodStart:start,periodEnd:null,projects:[{id:'a',daily:[
+    {date:'2026-12-01',cuSeconds:null,storage:{}},
+    {date:'2026-12-02',cuSeconds:'0',storage:{
+      root_branch_bytes_month:'900719925474099312345.000000000001',child_branch_bytes_month:'0.0000000000000012346',
+      instant_restore_bytes_month:'0',snapshot_storage_bytes_month:'0.5',object_storage_bytes_month:'0'
+    }}
+  ]}]})
+})
+
+test('a repeated or invalid paid meter suppresses only its own cell including duplicate zero and invalid-first entries',async () => {
+  const metrics = [
+    {metric_name:'compute_unit_seconds',value:10},{metric_name:'compute_unit_seconds',value:10},
+    {metric_name:'root_branch_bytes_month',value:'9'},{metric_name:'root_branch_bytes_month',value:9},
+    {metric_name:'child_branch_bytes_month',value:-0.01},{metric_name:'instant_restore_bytes_month',value:'0'},
+    {metric_name:'snapshot_storage_bytes_month',value:0},{metric_name:'snapshot_storage_bytes_month',value:0},
+    {metric_name:'object_storage_bytes_month',value:2.5}
+  ]
+  const result = await readPaid([project('a',{consumption:[
+    {...buckets[0],metrics},{...buckets[1],metrics:[{metric_name:'compute_unit_seconds',value:-2},
+      {metric_name:'root_branch_bytes_month',value:0},{metric_name:'child_branch_bytes_month',value:null}]}
+  ]})])
+  assert.deepEqual(result,{state:'ready',plan:'launch',periodStart:start,periodEnd:null,projects:[{id:'a',daily:[
+    {date:'2026-12-01',cuSeconds:null,storage:{object_storage_bytes_month:'2.5'}},
+    {date:'2026-12-02',cuSeconds:null,storage:{root_branch_bytes_month:'0'}}
+  ]}]})
+})
+
+test('combined evidence still withholds malformed day grids, inconsistent terms, and unproven organization access',async () => {
+  for (const consumption of [[buckets[0],buckets[0]],[{...buckets[0],timeframe_end:buckets[1]!.timeframe_end}],
+    [{...buckets[0],metrics:{}}],undefined]) {
+    assert.deepEqual(await readPaid([project('a',{consumption})]),{state:'incomplete'})
+  }
+  assert.deepEqual(await readPaid([project('a',{period_plan:'scale'})]),{state:'mixed_period'})
+  const urls:URL[] = []
+  assert.deepEqual(await read([],org,urls,orgKey,{projects:[inventory.projects[0]]},true),{state:'scope_required'})
+  assert.equal(urls.length,3)
 })

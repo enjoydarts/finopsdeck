@@ -13,6 +13,7 @@ import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forec
 import { fixedCostStates } from '../apps/web/src/lib/server/fixed-cost-forecast.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
 import { costChangePeriods } from '../packages/pricing/src/cost-changes.ts';
+import { neonPaidStorageMeters } from '../packages/providers/src/neon-compute-evidence.ts';
 
 const root = new URL('../', import.meta.url);
 const target = new URL('docs/openapi.json', root);
@@ -55,6 +56,18 @@ const neonComputeQuote = object({
 });
 
 const neonCycleUsd = object(neonComputeUsd);
+const neonStorageComponent = object({
+  meter:choices(...neonPaidStorageMeters),rate:decimal,
+  reported:integers(0,1550),expected:integers(1,1550),
+  observedByteMonths:nullable(decimal),estimatedCost:nullable(neonCycleUsd)
+});
+const neonStorageComponents = {...array(neonStorageComponent),minItems:5,maxItems:5};
+const neonPaidStorageQuote = object({
+  start:date,end:date,periodStart:utc,periodEnd:nullable(utc),plan:choices('launch','scale'),observedAt:utc,
+  rateCheckedOn:date,rateSourceUrl:{type:'string',format:'uri'},total:nullable(neonCycleUsd),components:neonStorageComponents,
+  projects:{...array(object({id:text,components:neonStorageComponents})),maxItems:50},
+  daily:{...array(object({date,components:neonStorageComponents})),maxItems:31}
+});
 const neonCycleScope = {periodStart:utc,periodEnd:utc,issuedAt:utc};
 const neonCycleProjection = object({
   state:literal('ready'),method:literal('neon_compute_cycle_daily_mean_v1'),
@@ -843,6 +856,7 @@ const schema = {
   AimlapiCostAnomalySeries: aimlapiCostAnomalySeries,
   AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   NeonComputeQuote: neonComputeQuote,
+  NeonPaidStorageQuote: neonPaidStorageQuote,
   NeonComputeCycleReport: neonCycleReport,
   NeonFreeCompute: neonFreeCompute,
   NeonFreeStorage: neonFreeStorage,
@@ -961,6 +975,11 @@ const document = {
       [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
       jsonResponse('Saved compute estimate and read time.',
         object({data:nullable(ref('NeonComputeQuote')),meta:object({asOf:utc})})),[400]),
+    '/api/v1/neon-storage-estimate': operation('getNeonStorageEstimate','Get a saved Neon paid storage estimate',
+      'Prices measured storage in USD at the checked public list rates for an active Launch or Scale connection. The selected UTC window has an exclusive end. Observed byte-months can be partial. Costs require complete evidence for the corresponding dates, projects and meters. Makes no provider requests.',
+      [{name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}}],
+      jsonResponse('Saved storage estimate and read time.',
+        object({data:nullable(ref('NeonPaidStorageQuote')),meta:object({asOf:utc})})),[400]),
     '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
       'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
       [

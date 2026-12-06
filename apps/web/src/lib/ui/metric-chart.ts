@@ -11,7 +11,7 @@ export interface MetricChartOptions {
   label: string;
   mode: 'line' | 'bar' | 'point';
   grain: 'hourly' | 'daily' | 'monthly' | 'instant' | 'unknown';
-  samples: readonly { at: string; calendarDate: boolean; value: string; periodStart?: string | null; periodEnd?: string | null }[];
+  samples: readonly { at: string; calendarDate: boolean; value: string | null; periodStart?: string | null; periodEnd?: string | null }[];
   formatValue: (value: string) => string;
   formatAxisValue?: (value: number) => string;
 }
@@ -46,8 +46,8 @@ export function renderMetricChart(canvas: HTMLCanvasElement, options: MetricChar
   const coincident = new Set([...Map.groupBy(samples, sample => sample.at)].filter(([, values]) => values.length > 1).map(([at]) => at));
   for (const sample of samples) {
     const x = Date.parse(sample.at);
-    const y = Number(sample.value);
-    if (!sample.value.trim() || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const y = sample.value === null ? null : Number(sample.value);
+    if (!Number.isFinite(x) || (sample.value !== null && (!sample.value.trim() || !Number.isFinite(y)))) continue;
     const last = data.at(-1);
     if (mode === 'line' && last && (x - last.x > maxGap ||
       (grain === 'monthly' && sample.calendarDate && monthIndex(x) - monthIndex(last.x) > 1))) {
@@ -56,10 +56,10 @@ export function renderMetricChart(canvas: HTMLCanvasElement, options: MetricChar
     const dateLabel = coincident.has(sample.at) && sample.periodStart && sample.periodEnd
       ? datetime.formatRange(Date.parse(sample.periodStart), Date.parse(sample.periodEnd))
       : (sample.calendarDate ? date : datetime).format(x);
-    data.push({ x, y, value: sample.value, dateLabel });
+    data.push({ x, y, value: sample.value ?? undefined, dateLabel });
     ticks.set(x, (sample.calendarDate ? calendarTick : instantTick).format(x));
   }
-  if (!data.length) return;
+  if (!data.some(reading => reading.y !== null)) return;
   const traces: Reading[][] = mode !== 'bar' ? [data] : [];
   if (mode === 'bar') {
     for (const group of Map.groupBy(data, reading => reading.x).values()) {

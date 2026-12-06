@@ -51,6 +51,24 @@ export function formatNumber(locale: Locale, value: DecimalValue, options?: Intl
   return new Intl.NumberFormat(locale, options).format(value as number | bigint | `${number}`);
 }
 
+/** Create a formatter for normalized metered decimals that preserves their precision. */
+export function exactNumberFormatter(locale: Locale, currency?: string): (value: string) => string {
+  const currencyOptions = currency ? { style: 'currency', currency, currencyDisplay: 'code' } as const : {};
+  const maximumFractionDigits = 100;
+  const formatter = new Intl.NumberFormat(locale, { ...currencyOptions, maximumFractionDigits });
+  const digits = new Intl.NumberFormat(locale, { useGrouping: false });
+  return value => {
+    const [whole, fraction = ''] = value.split('.');
+    if (fraction.length <= maximumFractionDigits) return formatter.format(value as `${number}`);
+
+    // Intl limits fractional precision to 100 digits. Keep its grouping and currency
+    // placement, and substitute the full fraction using the locale's own digits.
+    const exactFraction = fraction.replace(/\d/g, digit => digits.format(Number(digit)));
+    return formatter.formatToParts(`${whole}.1` as `${number}`)
+      .map(part => part.type === 'fraction' ? exactFraction : part.value).join('');
+  };
+}
+
 export function formatMoney(locale: Locale, currency: string, value: DecimalValue): string {
   const options = { style: 'currency', currency } as const;
   const formatter = new Intl.NumberFormat(locale, options);

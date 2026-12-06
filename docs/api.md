@@ -202,6 +202,14 @@ The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and c
 
 The result uses the method `neon_compute_public_list_price` and includes the selected UTC dates (start inclusive, end exclusive), observed billing-period bounds and plan, and the published rate and source. The total, daily breakdown and project breakdown contain CU-seconds and USD estimates as exact decimal strings. An open billing period has a null `periodEnd`. The estimate covers compute on Launch and Scale. It excludes other products, adjustments, negotiated discounts and taxes. [Neon evidence requirements](audits/neon.md#compute-estimate)
 
+### Neon paid storage estimate
+
+`GET /api/v1/neon-storage-estimate?connectionId=<uuid>` reads the latest saved paid storage estimate for an active Neon connection. The authenticated response has `data: null` when no qualifying estimate exists. A workspace administrator or owner can run the shared manual compute and storage check in the application. The GET reads D1. [Evidence and rates](audits/neon.md#paid-storage-estimate)
+
+The estimate returns the selected UTC dates with an inclusive `start` and exclusive `end`, native billing-period bounds, Launch or Scale plan, observation time, and the checked date and source of the public rates. `periodEnd` is null for an open billing period. The organization `components`, project breakdown and daily breakdown each report the meter name, exact public USD rate per GB-month, and `reported` and `expected` reading counts. `observedByteMonths` is an exact decimal string or null when no values were reported. An observed zero is the string `"0"`.
+
+Each component’s `estimatedCost` is null until all expected readings are reported for that scope. Available amounts are exact decimal strings in USD. The organization `total` requires all five meter costs and is otherwise null. These published-rate estimates cover paid storage consumption. Actual charges are supplied by the Neon invoice. [Storage scope and formulas](audits/neon.md#paid-storage-estimate)
+
 ### Neon compute cycle forecast
 
 `GET /api/v1/neon-compute-cycle?connectionId=<uuid>` reads the local public USD compute forecast and the most recent eligible backtest for one Neon connection. The response includes `data.forecast`, `data.backtest`, and `meta.asOf`. A missing qualifying estimate or inactive connection has a null forecast. An open estimate that cannot qualify returns `unavailable` and a reason. Migration 0144 withholds forecast history saved before organization scope was verified. The endpoint reads local data and returns only existing eligible backtests.
@@ -233,6 +241,8 @@ Each original currency series includes `total`, `perUnit`, `missingCostDays`, `m
 `get_neon_free_compute` accepts one `connectionId` and an optional `page`. It returns the same local project-level report in `data`, with a read time in `asOf`. [REST contract](#neon-free-compute)
 
 `get_neon_compute_cycle` reads the same `forecast` and `backtest` as the REST endpoint. Pass one `connectionId`. Capture and provider reads require the workspace application. [REST contract](#neon-compute-cycle-forecast)
+
+`get_neon_storage_estimate` accepts one `connectionId` and returns the same locally saved storage estimate in `data` with the read time in `asOf`. [REST contract](#neon-paid-storage-estimate)
 
 `get_neon_compute_estimate` accepts the same `connectionId` and returns the saved result in `data` with the read time in `asOf`. It makes no provider requests. [REST contract](#neon-compute-estimate)
 

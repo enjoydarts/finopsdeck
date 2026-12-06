@@ -960,6 +960,72 @@
         }
       }
     },
+    "/api/v1/neon-storage-estimate": {
+      "get": {
+        "operationId": "getNeonStorageEstimate",
+        "summary": "Get a saved Neon paid storage estimate",
+        "description": "Prices measured storage in USD at the checked public list rates for an active Launch or Scale connection. The selected UTC window has an exclusive end. Observed byte-months can be partial. Costs require complete evidence for the corresponding dates, projects and meters. Makes no provider requests.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved storage estimate and read time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/NeonPaidStorageQuote"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/openrouter-unit-costs": {
       "get": {
         "operationId": "getOpenRouterUnitCosts",
@@ -4927,6 +4993,371 @@
                     }
                   },
                   "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 31
+          }
+        },
+        "additionalProperties": false
+      },
+      "NeonPaidStorageQuote": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "periodStart",
+          "periodEnd",
+          "plan",
+          "observedAt",
+          "rateCheckedOn",
+          "rateSourceUrl",
+          "total",
+          "components",
+          "projects",
+          "daily"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEnd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "launch",
+              "scale"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rateCheckedOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "rateSourceUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "currency"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  },
+                  "currency": {
+                    "const": "USD"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "meter",
+                "rate",
+                "reported",
+                "expected",
+                "observedByteMonths",
+                "estimatedCost"
+              ],
+              "properties": {
+                "meter": {
+                  "type": "string",
+                  "enum": [
+                    "root_branch_bytes_month",
+                    "child_branch_bytes_month",
+                    "instant_restore_bytes_month",
+                    "snapshot_storage_bytes_month",
+                    "object_storage_bytes_month"
+                  ]
+                },
+                "rate": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "reported": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1550
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1550
+                },
+                "observedByteMonths": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                      "description": "Exact decimal string without exponent notation."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "estimatedCost": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "amount",
+                        "currency"
+                      ],
+                      "properties": {
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "currency": {
+                          "const": "USD"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 5,
+            "maxItems": 5
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "components"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "meter",
+                      "rate",
+                      "reported",
+                      "expected",
+                      "observedByteMonths",
+                      "estimatedCost"
+                    ],
+                    "properties": {
+                      "meter": {
+                        "type": "string",
+                        "enum": [
+                          "root_branch_bytes_month",
+                          "child_branch_bytes_month",
+                          "instant_restore_bytes_month",
+                          "snapshot_storage_bytes_month",
+                          "object_storage_bytes_month"
+                        ]
+                      },
+                      "rate": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "reported": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1550
+                      },
+                      "expected": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1550
+                      },
+                      "observedByteMonths": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                            "description": "Exact decimal string without exponent notation."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "estimatedCost": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "amount",
+                              "currency"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currency": {
+                                "const": "USD"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "minItems": 5,
+                  "maxItems": 5
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "components"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "meter",
+                      "rate",
+                      "reported",
+                      "expected",
+                      "observedByteMonths",
+                      "estimatedCost"
+                    ],
+                    "properties": {
+                      "meter": {
+                        "type": "string",
+                        "enum": [
+                          "root_branch_bytes_month",
+                          "child_branch_bytes_month",
+                          "instant_restore_bytes_month",
+                          "snapshot_storage_bytes_month",
+                          "object_storage_bytes_month"
+                        ]
+                      },
+                      "rate": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                        "description": "Exact decimal string without exponent notation."
+                      },
+                      "reported": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1550
+                      },
+                      "expected": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1550
+                      },
+                      "observedByteMonths": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                            "description": "Exact decimal string without exponent notation."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "estimatedCost": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "amount",
+                              "currency"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "currency": {
+                                "const": "USD"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "minItems": 5,
+                  "maxItems": 5
                 }
               },
               "additionalProperties": false

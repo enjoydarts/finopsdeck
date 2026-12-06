@@ -64,7 +64,7 @@
                     </time>
                   {/if}
                 </th>
-                <td>{formatValue(sample.value)}</td>
+                <td>{sample.value === null ? t(locale, 'history.noData') : formatValue(sample.value)}</td>
               </tr>
             {/each}
           </tbody>

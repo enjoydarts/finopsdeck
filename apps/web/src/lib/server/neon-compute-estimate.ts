@@ -1,11 +1,13 @@
 import { z } from 'zod';
-import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { decryptCredentials, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { neonComputeWindow, readNeonComputeEvidence } from '../../../../../packages/providers/src/neon-compute-evidence.ts';
+import { neonComputeWindow, readNeonPaidEstimateEvidence, type NeonComputeEvidence, type NeonPaidEstimateEvidence } from '../../../../../packages/providers/src/neon-compute-evidence.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
-import { findWorkspaceSession } from './auth.ts';
+import { workspaceSessionLookup, workspaceSessionQuery, type WorkspaceSession } from './auth.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
 import { neonComputeQuote, neonComputeRateEffectiveDate, type NeonComputeQuote } from './neon-compute-quote.ts';
+import { neonStorageQuote, type NeonStorageQuote } from './neon-storage-quote.ts';
+export type { NeonStorageComponent, NeonStorageQuote } from './neon-storage-quote.ts';
 
 const neon = findProvider('neon')!;
 const quotaKey = 'admin:neon-compute-evidence';
@@ -36,24 +38,52 @@ function activeDeadline(row:Grant,now:Date) {
   return deadline > now.getTime() ? deadline : null;
 }
 
-export async function loadNeonComputeEstimate(db:D1Database,id:string) {
+const computeTable = 'neon_organization_compute_quotes';
+const storageTable = 'neon_organization_storage_quotes';
+
+async function loadEstimate<Quote>(db:D1Database,id:string,table:typeof computeTable|typeof storageTable) {
   const row = await db.prepare(`SELECT c.id,c.label,(c.status <> 'paused' AND k.connection_id IS NOT NULL) AS active,q.quote
     FROM connections c
     LEFT JOIN credentials k ON k.connection_id = c.id
-    LEFT JOIN neon_organization_compute_quotes q ON q.connection_id = c.id AND q.generation = c.generation
+    LEFT JOIN ${table} q ON q.connection_id = c.id AND q.generation = c.generation
       AND c.status <> 'paused' AND k.connection_id IS NOT NULL
     WHERE ${neonConnection}`).bind(id).first<{id:string;label:string;active:0|1;quote:string|null}>();
   return row ? {
     connection:{id:row.id,label:row.label},active:row.active === 1,
-    quote:row.quote === null ? null : JSON.parse(row.quote) as NeonComputeQuote
+    quote:row.quote === null ? null : JSON.parse(row.quote) as Quote
   } : null;
+}
+
+export function loadNeonComputeEstimate(db:D1Database,id:string) {
+  return loadEstimate<NeonComputeQuote>(db,id,computeTable);
+}
+
+export function loadNeonStorageEstimate(db:D1Database,id:string) {
+  return loadEstimate<NeonStorageQuote>(db,id,storageTable);
+}
+
+type PaidEvidence = Extract<NeonPaidEstimateEvidence, {state:'ready'}>;
+type ComputeEvidence = Extract<NeonComputeEvidence, {state:'ready'}>;
+
+function completeCompute(evidence:PaidEvidence):ComputeEvidence|null {
+  const projects:ComputeEvidence['projects'] = [];
+  for (const project of evidence.projects) {
+    const daily:ComputeEvidence['projects'][number]['daily'] = [];
+    for (const {date,cuSeconds} of project.daily) {
+      if (cuSeconds === null) return null;
+      daily.push({date,cuSeconds});
+    }
+    projects.push({id:project.id,daily});
+  }
+  return {...evidence,projects};
 }
 
 export async function runNeonComputeReview(env:Env,id:string,window:Window,
   options:{sessionToken:string|undefined;memberId:string;now:Date;signal:AbortSignal}
-): Promise<{quote:NeonComputeQuote} | Failure> {
+): Promise<{quote:NeonComputeQuote|null} | Failure> {
   const {DB} = env;
-  const {now,signal} = options;
+  const {now,signal,sessionToken} = options;
+  if (!isToken(sessionToken)) return failure('forbidden',403);
   if (window.start < neonComputeRateEffectiveDate) return failure('unsupported_plan',422);
 
   const deadlinePrefix = quotaKey + ':' + id + ':';
@@ -72,10 +102,11 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   } catch {
     return failure('invalid_credentials',422);
   }
+  const sessionHash = await digestToken(sessionToken);
 
   const checkGrant = async () => {
     if (signal.aborted) return failure('timeout',504);
-    const [row,member] = await Promise.all([loadGrant(),findWorkspaceSession(DB,options.sessionToken)]);
+    const [row,member] = await Promise.all([loadGrant(),workspaceSessionLookup(DB,sessionHash).first<WorkspaceSession>()]);
     if (!member || member.id !== options.memberId || member.role === 'viewer') return failure('forbidden',403);
     if (!row || row.generation !== current.generation || row.encrypted !== current.encrypted) {
       return failure('credentials_changed',409);
@@ -98,9 +129,9 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
     return fetch(input,{...init,signal:combined});
   };
 
-  let evidence: Awaited<ReturnType<typeof readNeonComputeEvidence>>;
+  let evidence: NeonPaidEstimateEvidence;
   try {
-    evidence = await readNeonComputeEvidence(neon,credentials,window,now,guardedFetch);
+    evidence = await readNeonPaidEstimateEvidence(neon,credentials,window,now,guardedFetch);
   } catch (cause) {
     if (!(cause instanceof ProviderError)) throw cause;
     const stale = blocked ?? await checkGrant();
@@ -118,18 +149,30 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   const stale = await checkGrant();
   if (stale) return stale;
   if (evidence.state !== 'ready') return failure(evidence.state,422);
-  const quote = neonComputeQuote(evidence,window,new Date().toISOString());
-  const saved = await DB.prepare(`INSERT INTO neon_organization_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible)
-    SELECT c.id,c.generation,?,?,1 FROM connections c JOIN credentials k ON k.connection_id = c.id
-    WHERE ${activeNeonConnection} AND c.generation = ? AND k.encrypted = ?
-    ON CONFLICT(connection_id) DO UPDATE SET
-      generation = excluded.generation, requested_at = excluded.requested_at, quote = excluded.quote, cycle_eligible = excluded.cycle_eligible
-    WHERE neon_organization_compute_quotes.generation <> excluded.generation OR neon_organization_compute_quotes.requested_at < excluded.requested_at
-    RETURNING connection_id`)
-    .bind(now.toISOString(),JSON.stringify(quote),id,current.generation,current.encrypted).first();
-  if (saved) return {quote};
-  const afterSave = await checkGrant();
-  if (afterSave) return afterSave;
-  const latest = await loadNeonComputeEstimate(DB,id);
-  return latest?.quote ? {quote:latest.quote} : failure('credentials_changed',409);
+  const observedAt = new Date().toISOString();
+  const compute = completeCompute(evidence);
+  const quote = compute && neonComputeQuote(compute,window,observedAt);
+  const storage = neonStorageQuote(evidence,window,observedAt);
+  if (!quote && !storage) return failure('incomplete',422);
+
+  const save = (table:typeof computeTable|typeof storageTable,value:NeonComputeQuote|NeonStorageQuote) => {
+    const cycle = table === computeTable;
+    return DB.prepare(`INSERT INTO ${table} (connection_id,generation,requested_at,quote${cycle ? ',cycle_eligible' : ''})
+      SELECT c.id,c.generation,?3,?4${cycle ? ',1' : ''} FROM connections c JOIN credentials k ON k.connection_id = c.id
+      WHERE c.id=?5 AND c.provider_id='neon' AND c.status<>'paused' AND c.generation=?6 AND k.encrypted=?7
+        AND EXISTS (SELECT 1 FROM (${workspaceSessionQuery}) AS actor WHERE actor.id=?8 AND actor.role IN ('admin','owner'))
+      ON CONFLICT(connection_id) DO UPDATE SET
+        generation = excluded.generation, requested_at = excluded.requested_at, quote = excluded.quote${cycle ? ',cycle_eligible = 1' : ''}
+      WHERE ${table}.generation <> excluded.generation OR ${table}.requested_at < excluded.requested_at`)
+      .bind(sessionHash,Date.now(),now.toISOString(),JSON.stringify(value),id,current.generation,current.encrypted,options.memberId);
+  };
+  const writes = [];
+  if (quote) writes.push(save(computeTable,quote));
+  if (storage) writes.push(save(storageTable,storage));
+  const receipts = await DB.batch(writes);
+  if (receipts.some(receipt=>receipt.meta.changes > 0)) {
+    return {quote:quote && receipts[0]!.meta.changes > 0 ? quote : null};
+  }
+  // A newer review can win both conditional upserts. Only a newly saved compute quote is scored.
+  return await checkGrant() ?? {quote:null};
 }

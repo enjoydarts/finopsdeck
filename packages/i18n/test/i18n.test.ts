@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   formatCalendarDate,
   formatDateTime,
+  exactNumberFormatter,
   formatQuantity,
   formatMoney,
   formatNumber,
@@ -69,6 +70,17 @@ test('renders localized guidance when a Neon compute check cannot confirm organi
   }
 });
 
+test('shows paid Neon storage coverage in all locales and preserves an explicit zero count', () => {
+  const key = 'neonStorageEstimate.coverageCount';
+  assert.ok(isMessageKey(key));
+  for (const locale of locales) {
+    const message = t(locale, key, { reported: '0', expected: '12' });
+    assert.match(message, /\b0\b/, locale);
+    assert.match(message, /\b12\b/, locale);
+    assert.doesNotMatch(message, /[{}]/, locale);
+  }
+});
+
 test('falls back to English when a selected catalog is missing a key', () => {
   const catalog = japanese as Partial<typeof japanese>;
   const key = 'error.invalidSetupToken';
@@ -104,6 +116,13 @@ test('preserves large decimal numbers through localized formatting', () => {
   assert.equal(formatNumber('en', '9007199254740993.15'), '9,007,199,254,740,993.15');
   assert.equal(formatNumber('de', 9007199254740993n), '9.007.199.254.740.993');
   assert.match(formatNumber('en', '0.125', { style: 'percent', maximumFractionDigits: 1 }), /^12.5\s?%$/);
+});
+
+test('preserves metered decimals beyond the Intl fraction digit limit', () => {
+  const fraction = '0'.repeat(101) + '15';
+  assert.equal(exactNumberFormatter('en')('9007199254740993.' + fraction), '9,007,199,254,740,993.' + fraction);
+  assert.equal(exactNumberFormatter('de', 'USD')('0.' + fraction), '0,' + fraction + '\u00a0USD');
+  assert.equal(exactNumberFormatter('en', 'USD')('0'), 'USD\u00a00.00');
 });
 
 test('rounds large decimals with the independent currency precision', () => {
