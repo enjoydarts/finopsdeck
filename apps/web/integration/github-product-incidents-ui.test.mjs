@@ -62,8 +62,8 @@ test('GitHub product incident settings and dated evidence render for the authent
     const payer = await accountKey('github','user/7');
     for (const [id,label,user] of [[primary,'Synthetic primary GitHub account','user/7'],[other,'Alternate GitHub account','user/8']]) {
       await DB.batch([
-        DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-          VALUES (?,'github',?,'connected',?,0)`).bind(id,label,at),
+        DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at)
+          VALUES (?,'github',?,'connected',?,0,?)`).bind(id,label,at,at),
         DB.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,
           source_type,source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
           metric_id,grain,scope,completeness,observed_at)
@@ -158,6 +158,16 @@ test('GitHub product incident settings and dated evidence render for the authent
     const overview = await page('/');
     assert.ok(overview.includes('data-attention-id="anomaly:' + productIncident + '"'));
     assert.ok(!overview.includes('data-attention-id="anomaly:' + earlierIncident + '"'));
+    const filtered = '/?' + new URLSearchParams({provider:'github',connection:primary,section:'billing',currency:'USD'});
+    const attentionMarker = 'data-attention-id="anomaly:' + productIncident + '"';
+    assert.ok((await page(filtered)).includes(attentionMarker));
+
+    await DB.prepare('UPDATE connections SET generation=1 WHERE id=?').bind(primary).run();
+    for (const path of ['/',filtered]) assert.ok(!(await page(path)).includes(attentionMarker));
+
+    const unpublished = new Date(Date.parse(at)-1).toISOString();
+    await DB.prepare('UPDATE connections SET generation=0,last_collected_at=? WHERE id=?').bind(unpublished,primary).run();
+    for (const path of ['/',filtered]) assert.ok(!(await page(path)).includes(attentionMarker));
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

@@ -1,19 +1,38 @@
 <script lang="ts">
   import { formatCalendarDate, formatDateTime, formatNumber, formatQuantity, t, type Locale, type PlainMessageKey } from '$lib/i18n';
   import { formatAlertValue } from '$lib/alert-values';
+  import { dashboardFilterQuery, type DashboardFilters } from '$lib/dashboard-filters';
   import { collectionError, metricName, providerName } from '$lib/ui/measurements';
   import type { AttentionItem } from '$lib/server/dashboard-attention';
+  import type { OverviewScopedAttention } from '$lib/server/overview-scoped-attention';
 
-  let { attention, expanded, breakdownRequested, hasLiveConnections, locale, timeZone }: {
-    attention: { items: AttentionItem[]; more: boolean; unavailable: boolean };
+  let { attention, expanded, breakdownRequested, filters, hasLiveConnections, locale, timeZone }: {
+    attention: { items: AttentionItem[]; more: boolean; unavailable: boolean } | OverviewScopedAttention;
     expanded: boolean;
     breakdownRequested: boolean;
-    hasLiveConnections: boolean;
+    filters?: DashboardFilters;
+    hasLiveConnections?: boolean;
     locale: Locale;
     timeZone: string;
   } = $props();
 
+  const scopedStatuses = {
+    choose_connection: 'dashboard.attentionScopeChooseConnection',
+    renewals_only: 'dashboard.attentionScopeRenewals',
+    no_connection: 'dashboard.attentionScopeNoConnection',
+    unavailable: 'dashboard.attentionScopeUnavailable'
+  } as const;
   const calendarTimeZone = 'UTC';
+  let scoped = $derived('state' in attention ? attention : null);
+  let unavailable = $derived('unavailable' in attention && attention.unavailable);
+  let canToggle = $derived(!unavailable && (scoped?.state !== 'unavailable' || attention.items.length > 0));
+  let scopedToggleHref = $derived.by(() => {
+    if (!filters) return undefined;
+    const query = dashboardFilterQuery(filters);
+    if (!expanded) query.set('attention', 'all');
+    if (breakdownRequested) query.set('breakdown', 'all');
+    return '/?' + query + '#dashboard-attention';
+  });
   const anomalyReportingTimeZones: Partial<Record<string, string>> = {
     moonshot: 'Asia/Shanghai',
     vercel: 'America/Los_Angeles'
@@ -64,22 +83,35 @@
 {/snippet}
 
 <section class="panel" id="dashboard-attention" aria-labelledby="dashboard-attention-title" tabindex="-1"
-  data-attention-state={attention.unavailable ? 'unavailable' : 'ready'}>
+  data-attention-state={scoped?.state ?? (unavailable ? 'unavailable' : 'ready')}>
   <header class="panel-heading">
-    <h2 id="dashboard-attention-title">{t(locale, 'dashboard.attentionTitle')}</h2>
-    {#if !attention.unavailable && expanded}
-      <a href={breakdownRequested ? '/?breakdown=all#dashboard-attention' : '/#dashboard-attention'}
-        data-sveltekit-preload-data={breakdownRequested ? 'false' : undefined}>
+    {#if scoped?.connection}
+      <div>
+        <h2 id="dashboard-attention-title">{t(locale, 'dashboard.attentionTitle')}</h2>
+        <p><a href={'/connections/' + encodeURIComponent(scoped.connection.id)}>{scoped.connection.label}</a></p>
+      </div>
+    {:else}
+      <h2 id="dashboard-attention-title">{t(locale, 'dashboard.attentionTitle')}</h2>
+    {/if}
+    {#if canToggle && expanded}
+      <a href={scopedToggleHref ?? (breakdownRequested ? '/?breakdown=all#dashboard-attention' : '/#dashboard-attention')}
+        data-sveltekit-preload-data={scoped || breakdownRequested ? 'false' : undefined}>
         {t(locale, 'dashboard.attentionFewer')}
       </a>
-    {:else if !attention.unavailable && attention.more}
-      <a href={breakdownRequested ? '/?attention=all&breakdown=all#dashboard-attention' : '/?attention=all#dashboard-attention'}
-        data-sveltekit-preload-data={breakdownRequested ? 'false' : undefined}>
+    {:else if canToggle && attention.more}
+      <a href={scopedToggleHref ?? (breakdownRequested ? '/?attention=all&breakdown=all#dashboard-attention' : '/?attention=all#dashboard-attention')}
+        data-sveltekit-preload-data={scoped || breakdownRequested ? 'false' : undefined}>
         {t(locale, 'dashboard.attentionMore')}
       </a>
     {/if}
   </header>
-  {#if attention.unavailable}
+  {#if scoped && (scoped.state !== 'ready' || scoped.limited)}
+    <div class="panel-empty scope-status" role="status">
+      {#if scoped.state !== 'ready'}<p>{t(locale, scopedStatuses[scoped.state])}</p>{/if}
+      {#if scoped.limited}<p>{t(locale, 'dashboard.attentionScopeLimited')}</p>{/if}
+    </div>
+  {/if}
+  {#if unavailable}
     <p class="panel-empty">{t(locale, 'dashboard.attentionUnavailable')}</p>
   {:else if attention.items.length}
     <ul class="record-list attention-list">
@@ -182,6 +214,10 @@
     {#if expanded && attention.more}
       <p class="panel-note">{t(locale, 'dashboard.attentionLimit', { count: formatNumber(locale, attention.items.length) })}</p>
     {/if}
+  {:else if scoped}
+    {#if scoped.state !== 'unavailable'}
+      <p class="panel-empty">{t(locale, 'dashboard.attentionScopeEmpty')}</p>
+    {/if}
   {:else}
     <p class="panel-empty">{t(locale, hasLiveConnections ? 'dashboard.attentionEmpty' : 'connections.empty')}</p>
   {/if}
@@ -189,6 +225,8 @@
 
 <style>
   #dashboard-attention { scroll-margin-block-start: 72px; }
+  .scope-status { padding-block: 0.75rem; }
+  .scope-status + .panel-empty { padding-block-start: 0; }
   .attention-evidence { min-inline-size: 0; overflow-wrap: anywhere; }
   .attention-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
   .attention-heading h3 { font-size: 0.9rem; }

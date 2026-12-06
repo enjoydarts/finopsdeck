@@ -408,6 +408,11 @@ test('quota reads are authenticated and connection scoped, with idempotent corre
   assert.deepEqual((await listQuotaWindows(db,matchingScope)).map(row=>row.kind),['hard_limit','included']);
   const matching = await listQuotaWindows(db,{...matchingScope,onlyIncluded:true});
   assert.deepEqual(matching.map(row=>[row.metricKey,row.currency]),[[moneyMetric,'EUR']]);
+  await write('first',[{...moneyWindow,observedAt:'2026-12-03T01:10:00.000Z',coverage:'partial'}]);
+  assert.deepEqual(await listQuotaWindows(db,{...matchingScope,onlyIncluded:true}),[],
+    'the incomplete latest row outside the observation range must not revive the earlier complete row');
+  assert.deepEqual(await listQuotaWindows(db,{...matchingScope,observedTo:narrowed.asOf,onlyIncluded:true}),[],
+    'including the new snapshot time does not make an incomplete latest reading actionable');
 });
 
 test('a confirmed Bitly plan family retires only older provider quotas within that organization',async()=>{

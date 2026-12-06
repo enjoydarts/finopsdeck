@@ -40,6 +40,16 @@ The resource outlook shows the selected connection’s verified balance forecast
 
 Selecting a project shows the exact share of each eligible cost using the allocation in effect at the end of the completed reporting period or at the observation time for open periods. The report includes eligible daily Anthropic Analytics and OCI account charges from the cost ledger using their UTC charge dates. The separate snapshot table uses the existing Projects attribution and the selected display time zone for its date bounds. It includes up to 50 combined rows per page. The default window is 30 days and the maximum is 366 days. Snapshots preserve their original periods so successive readings of a cumulative amount remain individually identifiable. [Cost changes and project evidence](billing-coverage.md#cost-changes)
 
+### Filter attention items
+
+The **Attention required** list follows the saved Overview layout and the active filters. Connection items use the selected connection, or the only matching connection. Choose a connection when several match. Renewals can still appear without a connection selection. With a project selected, the list shows upcoming renewals from contracts assigned directly to that project, including manual contracts.
+
+Category and original-currency filters require matching evidence on the item. **Other** selects metrics outside the provider's named categories. Quotas without a currency are omitted when a currency is selected. Collection status describes the whole connection, so it appears only when category, currency and project are clear. A date filter omits collection failures whose saved status has no failure timestamp.
+
+Dates narrow the evidence for items that need attention now. Anomalies keep their provider reporting dates, such as Pacific dates for Vercel and Shanghai dates for Kimi. Budget and balance alerts, quota observations and collection freshness use your display time zone. Contract renewals use UTC dates and the upcoming seven-day window. A newer quota window supersedes the previous window even when the newer observation falls outside the selected dates or has incomplete usage evidence.
+
+Choose **Show all** to expand from eight to 24 items and keep your filters. The list links to the saved alert, incident, connection, quota or contract. A limited or unavailable result means some evidence could not be checked. [Dashboard evidence](#overview-and-attention-required) · [Contract renewals](fixed-costs.md)
+
 ## Connected dashboards
 
 Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one dashboard link. Expand its connection count to see the individual connections, their status, and their last collection time. The dashboard opens across all saved connections for that provider, with a filter for an individual connection.

@@ -20,7 +20,9 @@ import { moonshotOrganizationConnection } from './cost-anomaly-notification-sett
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { verifiedMoonshotBill } from './moonshot-bill-coverage.ts';
 import { loadMoonshotBudgetEvidence, moonshotBudgetMonth, previousMoonshotBudgetMonth } from './moonshot-budget-evidence.ts';
+import { loadMoonshotCostAnomalyEvidence, moonshotCostAnomalyDate } from './moonshot-cost-anomalies.ts';
 import { activeMoonshotBalanceEpisode } from './moonshot-wallet-alert-epoch.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
@@ -46,13 +48,27 @@ export type AttentionItem = {
   utilization?: string;
 };
 
+export interface DashboardAttentionScope {
+  currency?: string;
+  sectionMetrics?: {ids:readonly string[];other:boolean};
+  from?: string;
+  to?: string;
+  observedFrom?: string;
+  observedTo?: string;
+}
+
+type RenewalPreview = {items:AttentionItem[];more:boolean;unavailable:boolean};
 type Candidate = AttentionItem & { sortAt?: string };
 type Collector = { connection: Connection; grace: number; createdAt: string | null };
 type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
 type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
 type BudgetCandidate = (AlertReading & {receiptProvider:null}) |
   {connectionId:string;receiptProvider:'cloudflare'|'vercel'|'moonshot'};
-type Incident = AlertReading & { openedDay: string; resourceLabel: string | null; connectionLabel?: string; productId?: string | null; evidenceConnectionId?: string | null };
+type Incident = AlertReading & {
+  openedDay: string; resourceLabel: string | null; connectionLabel?: string; productId?: string | null;
+  evidenceConnectionId?: string | null;
+};
+type AccountIncident = Incident & { evidenceSourceRecordKey: string | null; evidencePublishedThrough: string | null };
 
 const dayMs = 86_400_000;
 const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
@@ -81,16 +97,22 @@ function safeReading({amount, limitValue, currency, unit}: Reading): Pick<Attent
   };
 }
 
-function collectAttention({connection,grace,createdAt}: Collector, now: number): Candidate | null {
+function scopedInstant(at: string, scope?: DashboardAttentionScope) {
+  return (!scope?.observedFrom || at >= scope.observedFrom) && (!scope?.observedTo || at < scope.observedTo);
+}
+
+function collectAttention({connection,grace,createdAt}: Collector, now: number, scope?: DashboardAttentionScope): Candidate | null {
+  if (scope?.currency || scope?.sectionMetrics) return null;
   const {id,providerId,label,lastCollectedAt,lastError} = connection;
   const common = {label:displayLabel(label),providerId,href:`/connections/${encodeURIComponent(id)}#collection-state-title`,
     atKind:'instant'} as const;
   if (lastError) {
+    if (scope?.from || scope?.to || scope?.observedFrom || scope?.observedTo) return null;
     return {...common,id:'collection:' + id,category:'collection',severity:'critical',at:null,
       errorCode:collectionErrorCodes.has(lastError) ? lastError : 'collection_failed'};
   }
   const at = lastCollectedAt === null ? createdAt : timestamp(lastCollectedAt);
-  if (!at || (createdAt && at < createdAt) || Date.parse(at) > now - grace) return null;
+  if (!at || (createdAt && at < createdAt) || Date.parse(at) > now - grace || !scopedInstant(at,scope)) return null;
   const category = lastCollectedAt === null ? 'no_data' : 'stale';
   return {...common,id:category + ':' + id,category,severity:'warning',at};
 }
@@ -110,8 +132,23 @@ const publishedAimlapiWallet = `c.provider_id='aimlapi' AND c.status IN ('connec
   AND (c.status='connected' OR c.last_attempt_at<=round(unixepoch(c.last_collected_at,'subsec')*1000))
   AND ${aimlapiSourceAvailable(aimlapiWalletBalanceSource)}`;
 
+/** A grouped candidate is selected inside its own, provider-specific index and date convention. */
+function scopedEventSql(scope: DashboardAttentionScope | undefined, parameter: string,
+  {metric,currency,at,day}: {metric:string;currency:string;at:string;day?:boolean}) {
+  if (!scope) return '';
+  const section = scope.sectionMetrics;
+  const from = parameter + (day ? " ->> '$.from'" : " ->> '$.observedFrom'");
+  const to = parameter + (day ? " ->> '$.to'" : " ->> '$.observedTo'");
+  const currencyFilter = `${parameter} ->> '$.currency'`;
+  return `AND (${currencyFilter} IS NULL OR ${currency} = (${currencyFilter}))
+    AND (${from} IS NULL OR ${at} >= (${from}))
+    AND (${to} IS NULL OR ${at} ${day ? '<=' : '<'} (${to}))
+    ${section ? `AND ${metric} IS NOT NULL AND (${metric}) ${section.other ? 'NOT IN' : 'IN'}
+      (SELECT value FROM json_each(${parameter},'$.sectionMetrics.ids'))` : ''}`;
+}
+
 async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],now:string,
-  closedVercelPeriod?:string,closedMoonshotPeriod?:string) {
+  closedVercelPeriod?:string,closedMoonshotPeriod?:string,scope?:DashboardAttentionScope) {
   const cloudflareIds=candidates.filter(row=>row.receiptProvider==='cloudflare').map(row=>row.connectionId);
   const vercelIds=candidates.filter(row=>row.receiptProvider==='vercel').map(row=>row.connectionId);
   const moonshotIds=candidates.filter(row=>row.receiptProvider==='moonshot').map(row=>row.connectionId);
@@ -140,11 +177,12 @@ async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],n
       a.metric_id=r.metric_id AND a.currency=r.currency AND a.threshold=r.threshold AND
       a.kind='budget_threshold' AND a.period_start=eligible.value ->> 3 AND a.period_end=eligible.value ->> 4
       AND a.resolved_at IS NULL AND a.created_at<=?2
+      ${scopedEventSql(scope,'?3',{metric:'a.metric_id',currency:'a.currency',at:'a.created_at'})}
       AND (eligible.value ->> 5<>'moonshot' OR (r.source_account_key=eligible.value ->> 7 AND a.source_account_key=r.source_account_key
         AND NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=r.connection_id
           AND (p.billing_account_key<>r.source_account_key OR p.currency<>r.currency))))
     JOIN connections c ON c.id=r.connection_id AND c.provider_id=eligible.value ->> 5 AND c.status<>'paused'
-  `).bind(JSON.stringify(keys),now).all<AlertReading & {assessedAmount:string}>();
+  `).bind(JSON.stringify(keys),now,...(scope ? [JSON.stringify(scope)] : [])).all<AlertReading & {assessedAmount:string}>();
   return results.flatMap(({assessedAmount:amount,...row}) => {
     if (!row.metricId || !row.currency) return [];
     const {limit} = safeReading(row);
@@ -153,11 +191,22 @@ async function verifiedBudgetAlerts(db:D1Database,candidates:BudgetCandidate[],n
   });
 }
 
-async function financialAttention(db: D1Database, collectors: Map<string, Collector>, now: string, take: number) {
+async function financialAttention(db: D1Database, collectors: Map<string, Collector>, now: string, take: number,
+  scope?: DashboardAttentionScope) {
   if (!collectors.size) return [];
   const allowed = JSON.stringify([...collectors.values()].map(({connection: c}) => [c.id,c.providerId]));
   const month = utcCalendarMonth(now);
   const date = new Date(now);
+  const params = scope ? [JSON.stringify({...scope,vercelLatest:vercelCostAnomalyDate(undefined,date)})] : [];
+  const scopedBudget = scopedEventSql(scope,'?10',{metric:'b.metric_id',currency:'b.currency',at:'b.created_at'});
+  // Keep the global legacy fallback until a saved organization can disprove that scope.
+  const legacyMoonshotPayer = `NOT EXISTS (SELECT 1 FROM moonshot_forecast_payers p WHERE p.connection_id=c.id
+    AND (p.billing_account_key IS NOT i.billing_account_key OR p.currency IS NOT i.currency))`;
+  const incident = (metric = 'i.metric_id', vercel = false, alias = 'i') => scope
+    ? `${scopedEventSql(scope,'?4',{metric,currency:alias+'.currency',at:alias+'.opened_day',day:true})}
+      AND ${alias}.opened_day=date(${alias}.opened_day,'+0 days') AND ${alias}.opened_day<=substr(?2,1,10)
+      ${vercel ? `AND ${alias}.opened_day>='0001-01-30' AND ${alias}.opened_day<=(?4 ->> '$.vercelLatest')` : ''}`
+    : '';
   const currentPacific = vercelBudgetMonth(date);
   const closedPacific = currentPacific.through === currentPacific.periodStart ? previousVercelBudgetMonth(date) : undefined;
   const pacific = closedPacific ?? currentPacific;
@@ -172,6 +221,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         CROSS JOIN threshold_alerts a ON a.id IN (
           SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
           WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
+          ${scopedBudget}
           ORDER BY b.created_at DESC,b.id LIMIT ?3)
         WHERE c.provider_id NOT IN ('cloudflare','vercel','moonshot')
         ORDER BY a.created_at DESC,a.id LIMIT ?3
@@ -183,10 +233,11 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       WHERE c.provider_id IN ('cloudflare','vercel','moonshot') AND EXISTS (
         SELECT 1 FROM threshold_alerts b INDEXED BY dashboard_open_budget
         WHERE b.connection_id=c.id AND b.kind='budget_threshold' AND b.resolved_at IS NULL AND b.created_at<=?2
+          ${scopedBudget}
           AND b.period_start=CASE c.provider_id WHEN 'vercel' THEN ?6 WHEN 'moonshot' THEN ?8 ELSE ?4 END
           AND b.period_end=CASE c.provider_id WHEN 'vercel' THEN ?7 WHEN 'moonshot' THEN ?9 ELSE ?5 END AND b.resource_id='account'
       )`).bind(allowed,now,take,month.periodStart,month.periodEnd,pacific.periodStart,pacific.periodEnd,
-        shanghai.periodStart,shanghai.periodEnd).all<BudgetCandidate>(),
+        shanghai.periodStart,shanghai.periodEnd,...params).all<BudgetCandidate>(),
     db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,d.metric_id AS metricId,
         NULLIF(d.currency,'') AS currency,'money' AS unit,d.amount,d.threshold AS limitValue
       ${eligibleCollectors}
@@ -194,8 +245,10 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         AND a.resolved_at IS NULL AND a.created_at <= ?2
       LEFT JOIN balance_alert_details d ON d.alert_id = a.id
       WHERE ${activeMoonshotBalanceEpisode('c','a','d')}
-      ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
-    db.prepare(`SELECT ${accountIncidentFields},c.label AS connectionLabel
+      ${scopedEventSql(scope,'?4',{metric:'d.metric_id',currency:'d.currency',at:'a.created_at'})}
+      ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take,...params).all<AlertReading>(),
+    db.prepare(`SELECT ${accountIncidentFields},c.label AS connectionLabel,NULL AS evidenceConnectionId,
+        NULL AS evidenceSourceRecordKey,NULL AS evidencePublishedThrough
       ${eligibleCollectors}
       CROSS JOIN cost_anomaly_incidents a ON a.id = (
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
@@ -205,36 +258,64 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           WHEN 'github' THEN '${githubPersonalMeteredMetric}'
           ELSE c.provider_id || '.daily_cost' END
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2 AND i.cloudflare_product_label IS NULL
+          ${scope ? '' : `AND (c.provider_id<>'moonshot' OR (${moonshotOrganizationConnection} AND ${legacyMoonshotPayer}))`}
+        ${incident()}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
-      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot','github','openai')
+      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','github','openai'${scope ? '' : ",'moonshot'"})
         AND (c.provider_id<>'openai' OR c.id=(SELECT openai_connection_id FROM cost_anomaly_notification_settings WHERE id=1))
       UNION ALL
-      SELECT ${accountIncidentFields},origin.label AS connectionLabel
+      SELECT ${accountIncidentFields},origin.label AS connectionLabel,NULL AS evidenceConnectionId,
+        NULL AS evidenceSourceRecordKey,NULL AS evidencePublishedThrough
       ${eligibleCollectors}
       LEFT JOIN cost_anomaly_progress p ON (p.connection_id,p.metric_id,p.currency)=(c.id,'${vercelBilledMetric}','USD')
       CROSS JOIN cost_anomaly_incidents a ON a.id = CASE
         WHEN p.last_assessed_billing_account_key IS NULL THEN (
           SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
-          WHERE i.connection_id=c.id AND ${actionableVercelIncident}
+          WHERE i.connection_id=c.id AND ${actionableVercelIncident} ${incident('i.metric_id',true)}
           ORDER BY i.opened_at DESC,i.id LIMIT 1)
         WHEN p.last_assessed_generation=c.generation THEN (
           SELECT i.id FROM cost_anomaly_incidents i INDEXED BY vercel_cost_anomaly_active_account
-          WHERE i.billing_account_key=p.last_assessed_billing_account_key AND ${actionableVercelIncident})
+          WHERE i.billing_account_key=p.last_assessed_billing_account_key AND ${actionableVercelIncident} ${incident('i.metric_id',true)})
       END
       JOIN connections origin ON origin.id=a.connection_id AND origin.provider_id='vercel'
       WHERE c.provider_id='vercel' AND c.id=(SELECT vercel_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
       UNION ALL
       SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
         NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
-        a.recovery_threshold AS limitValue,c.label AS connectionLabel
+        a.recovery_threshold AS limitValue,c.label AS connectionLabel,NULL AS evidenceConnectionId,
+        NULL AS evidenceSourceRecordKey,NULL AS evidencePublishedThrough
       ${eligibleCollectors}
       JOIN aimlapi_wallet_forecast_receipts wallet ON wallet.connection_id=c.id AND wallet.generation=c.generation
         AND wallet.collected_at<=c.last_collected_at
       JOIN cost_anomaly_incidents a ON a.billing_account_key=wallet.billing_account_key
         AND a.metric_id='${aimlapiWalletCharge}' AND a.currency='USD' AND a.resolved_at IS NULL AND a.acknowledged_at IS NULL AND a.opened_at<=?2
-      WHERE ${publishedAimlapiWallet}
+      WHERE ${publishedAimlapiWallet} ${incident('a.metric_id',false,'a')}
         AND c.id=(SELECT aimlapi_connection_id FROM cost_anomaly_notification_settings WHERE id=1)
-      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
+      ${scope ? `UNION ALL
+      SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
+        NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+        a.recovery_threshold AS limitValue,c.label AS connectionLabel,a.connection_id AS evidenceConnectionId,
+        json_array(a.metric_id,a.billing_account_key,a.opened_day) AS evidenceSourceRecordKey,
+        evidence.last_collected_at AS evidencePublishedThrough
+      ${eligibleCollectors}
+      JOIN moonshot_forecast_payers payer ON payer.connection_id=c.id AND payer.observed_at<=c.last_collected_at
+        AND c.last_collected_at<=?2
+      CROSS JOIN cost_anomaly_incidents a ON a.id=(
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY moonshot_cost_anomaly_active_account
+        WHERE i.billing_account_key=payer.billing_account_key AND i.currency=payer.currency AND i.metric_id='${moonshotDailyCharge}'
+          AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2
+          ${incident()}
+          -- A replacement credential can show a historical incident, but its origin must
+          -- still supply a published dated bill.
+          AND (i.connection_id=c.id OR EXISTS (
+            SELECT 1 FROM connections origin JOIN cost_records bill ON bill.connection_id=origin.id
+              AND bill.source_record_key=json_array(i.metric_id,i.billing_account_key,i.opened_day)
+            WHERE origin.id=i.connection_id AND origin.provider_id='moonshot' AND bill.billing_currency=i.currency
+              AND bill.billing_account_key=i.billing_account_key AND bill.observed_at<=origin.last_collected_at
+              AND origin.last_collected_at<=?2 AND bill.reported_cost IS NOT NULL AND ${verifiedMoonshotBill('bill')})))
+      JOIN connections evidence ON evidence.id=a.connection_id
+      WHERE ${moonshotOrganizationConnection}` : ''}
+      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take,...params).all<AccountIncident>(),
     // D1 accepts at most five terms in one compound SELECT.
     db.prepare(`WITH existing_dimensions AS (
       SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
@@ -245,6 +326,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       CROSS JOIN oci_cost_dimension_incidents a ON a.id = (
         SELECT i.id FROM oci_cost_dimension_incidents i INDEXED BY dashboard_open_oci_dimension
         WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+        ${incident("CASE i.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END")}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'oci'
       UNION ALL
@@ -256,6 +338,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_cloudflare_product
         WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
           AND i.cloudflare_product_label IS NOT NULL
+        ${incident('i.metric_id')}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'cloudflare'
       UNION ALL
@@ -267,6 +350,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_cloudflare_zone
         WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
           AND i.cloudflare_zone_id IS NOT NULL
+        ${incident(`'cloudflare.daily_zone_billed_usage_cost'`)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'cloudflare'
       UNION ALL
@@ -278,6 +362,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_openrouter_group
         WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
           AND i.openrouter_group_kind IS NOT NULL
+        ${incident(`'${openRouterActivityMetric}'`)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'openrouter' AND c.id = (SELECT openrouter_connection_id FROM cost_anomaly_notification_settings
         WHERE id=1 AND openrouter_group_connection_id=openrouter_connection_id)
@@ -289,7 +374,10 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       CROSS JOIN cost_anomaly_incidents a ON a.id = (
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_github_product
         WHERE i.github_product_last_connection_id=c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL
-          AND i.opened_at <= ?2 AND i.github_product_id IS NOT NULL
+          -- The incident writer verifies the exact evidence when stamping the receipt.
+          AND i.github_product_generation=c.generation AND i.github_product_last_receipt_at<=c.last_collected_at
+          AND c.last_collected_at<=?2 AND i.opened_at<=?2 AND i.github_product_id IS NOT NULL
+        ${incident(`'${githubPersonalMeteredMetric}'`)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'github' AND c.id = (SELECT github_connection_id FROM cost_anomaly_notification_settings
         WHERE id=1 AND github_product_connection_id=github_connection_id)
@@ -309,6 +397,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         WHERE i.aimlapi_model_last_connection_id=c.id AND i.aimlapi_model_generation=c.generation
           AND i.billing_account_key=wallet.billing_account_key AND i.aimlapi_model_last_receipt_at<=wallet.collected_at
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at<=?2 AND i.aimlapi_model_id IS NOT NULL
+        ${incident(`'${aimlapiWalletCharge}'`)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE s.id=1 AND s.aimlapi_model_connection_id=s.aimlapi_connection_id AND ${publishedAimlapiWallet}
         AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'aimlapi'))
@@ -326,6 +415,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           AND i.currency=payer.currency AND i.moonshot_product_generation=c.generation
           AND i.moonshot_product_last_receipt_at<=c.last_collected_at AND i.opened_at<=?2
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.moonshot_product_id IS NOT NULL
+        ${incident(`'${moonshotDailyCharge}'`)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE s.id=1 AND s.moonshot_product_connection_id=s.moonshot_connection_id
         AND ${moonshotOrganizationConnection} AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
@@ -348,6 +438,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           WHEN p.vercel_product_assessed_generation=c.generation THEN p.vercel_product_billing_account_key END
           AND i.vercel_product_generation=c.generation AND i.vercel_product_last_receipt_at<=c.last_collected_at AND i.opened_at<=?2
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.vercel_product_id IS NOT NULL
+        ${incident(`'${vercelBilledMetric}'`,true)}
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE s.id=1 AND s.vercel_product_connection_id=s.vercel_connection_id
         AND c.provider_id='vercel' AND c.status IN ('connected','partial') AND c.last_collected_at<=?2
@@ -355,7 +446,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         AND (p.pending_billing_account_key IS NULL OR p.pending_generation<>c.generation
           OR p.pending_billing_account_key=a.billing_account_key)
         AND EXISTS (SELECT 1 FROM json_each(?1) ids WHERE (ids.value ->> '$[0]',ids.value ->> '$[1]')=(c.id,'vercel'))
-      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
+      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take,...params).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {
     const {label,providerId} = collectors.get(id)!.connection;
@@ -393,23 +484,44 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       ...((vercel || aimlapi || row.productId) && {incidentHref}),
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
   }
-  const verified = await verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart,closedShanghai?.periodStart);
+  const accountsWithEvidence = async () => {
+    // The scoped route has one selected connection and the payer index admits at
+    // most one Kimi account candidate. Reuse the linked review's bounded bill read
+    // for a different credential, including mixed payer and contrary receipt checks.
+    const candidate = accounts.results.find(row=>row.metricId===moonshotDailyCharge &&
+      row.evidenceConnectionId && row.evidenceConnectionId!==row.connectionId);
+    if (!candidate?.evidenceConnectionId) return accounts.results;
+    const day = moonshotCostAnomalyDate(candidate.openedDay,date);
+    const evidence = day ? await loadMoonshotCostAnomalyEvidence(db,{observedThrough:now,date:day,connectionId:candidate.evidenceConnectionId}) : null;
+    if (evidence?.state==='ready' && evidence.candidate?.receiptState==='comparable' &&
+      evidence.rows.some(row=>row.date===day && row.sourceRecordKey===candidate.evidenceSourceRecordKey &&
+        row.currency===candidate.currency && row.observedAt<=(candidate.evidencePublishedThrough ?? ''))) return accounts.results;
+    return accounts.results.filter(row=>row!==candidate);
+  };
+  const [verified,verifiedAccounts] = await Promise.all([
+    verifiedBudgetAlerts(db,budgets.results,now,closedPacific?.periodStart,closedShanghai?.periodStart,scope),
+    accountsWithEvidence()
+  ]);
   const verifiedBudgets = [...budgets.results.filter(row => row.receiptProvider === null),...verified]
     .sort((a,b) => compare(b.at,a.at) || compare(a.id,b.id)).slice(0,take);
   return [...verifiedBudgets.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
-    ...[...accounts.results,...dimensions.results].map(incidentItem).filter(item => item !== null)];
+    ...[...verifiedAccounts,...dimensions.results].map(incidentItem).filter(item => item !== null)];
 }
 
-async function quotaAttention(db: D1Database, collectors: Map<string, Collector>, windows: readonly QuotaWindowView[], now: string) {
+async function quotaAttention(db: D1Database, collectors: Map<string, Collector>, windows: readonly QuotaWindowView[], now: string,
+  scope?: DashboardAttentionScope) {
   const eligible = windows.flatMap(window => {
     const collector = collectors.get(window.connectionId);
     if (!collector || collector.connection.providerId !== window.providerId || window.availability !== 'available' ||
       (window.kind !== 'free_tier' && window.kind !== 'included') || window.quality !== 'actual' || window.coverage !== 'complete' ||
       window.limitKind !== 'finite' || window.used === null || window.limit === null) return [];
+    const section = scope?.sectionMetrics;
+    if (scope?.currency && window.currency !== scope.currency ||
+      section && section.ids.includes(window.metricKey) === section.other) return [];
     const observedAt = timestamp(window.observedAt);
     const ended = [window.windowEnd,window.resetAt].some(value => value !== null && (timestamp(value) ?? '') <= now);
     const starts = window.windowStart === null ? null : timestamp(window.windowStart);
-    if (!observedAt || (collector.createdAt && observedAt < collector.createdAt) || observedAt > now ||
+    if (!observedAt || !scopedInstant(observedAt,scope) || (collector.createdAt && observedAt < collector.createdAt) || observedAt > now ||
       Date.parse(now) - Date.parse(observedAt) >= collector.grace ||
       ended || (window.windowStart !== null && (!starts || starts > observedAt))) return [];
     return [{collector,window,observedAt,used:window.used,limit:window.limit}];
@@ -476,7 +588,9 @@ export async function loadDashboardAttention(db: D1Database, options: {
   windows: readonly QuotaWindowView[];
   now: Date;
   expanded?: boolean;
-}): Promise<{items: AttentionItem[]; more: boolean}> {
+  scope?: DashboardAttentionScope;
+  readRenewals?: (limit:number)=>Promise<RenewalPreview>;
+}): Promise<{items: AttentionItem[]; more: boolean; unavailable?: true}> {
   const time = options.now.getTime();
   const now = options.now.toISOString();
   const tomorrow = new Date(time + dayMs).toISOString().slice(0,10);
@@ -491,15 +605,16 @@ export async function loadDashboardAttention(db: D1Database, options: {
     }
   }
   const [financial,quotas,renewals] = await Promise.all([
-    financialAttention(db,collectors,now,cap + 1),
-    quotaAttention(db,collectors,options.windows,now),
-    renewalAttention(db,now.slice(0,10),through,cap + 1)
+    financialAttention(db,collectors,now,cap + 1,options.scope),
+    quotaAttention(db,collectors,options.windows,now,options.scope),
+    options.readRenewals ? options.readRenewals(cap) : options.scope ? {items:[],more:false,unavailable:false}
+      : renewalAttention(db,now.slice(0,10),through,cap + 1).then(items=>({items,more:false,unavailable:false}))
   ]);
-  const collection = [...collectors.values()].map(collector => collectAttention(collector,time)).filter(item => item !== null);
-  const candidates = [...collection,...financial,...quotas,...renewals];
+  const collection = [...collectors.values()].map(collector => collectAttention(collector,time,options.scope)).filter(item => item !== null);
+  const candidates: Candidate[] = [...collection,...financial,...quotas,...renewals.items];
   candidates.sort((a,b) => compare(a.severity,b.severity) || priority(a,tomorrow) - priority(b,tomorrow) ||
     (a.category === 'renewal' ? compare(a.at!,b.at!) : compare(b.sortAt ?? b.at ?? '',a.sortAt ?? a.at ?? '')) || compare(a.id,b.id));
   const items = await Promise.all(candidates.slice(0,cap).map(async ({sortAt: _sortAt,...item}) =>
     item.category === 'quota' ? {...item,id:'quota:' + await digestToken(item.id)} : item));
-  return {items,more:candidates.length > cap};
+  return {items,more:candidates.length > cap || renewals.more,...(renewals.unavailable && {unavailable:true as const})};
 }

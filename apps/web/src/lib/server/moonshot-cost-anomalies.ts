@@ -86,16 +86,21 @@ MoonshotProductAnomalyReview {
     anomalous:findings.length,findings:findings.slice(0,maxProductFindings)};
 }
 
+export function loadMoonshotCostAnomalyEvidence(db:D1Database,{observedThrough,date,connectionId}:
+  {observedThrough:string;date:string;connectionId?:string}) {
+  const epoch = Date.parse(date);
+  // These values are Shanghai calendar labels. The evidence loader verifies their native charge boundaries.
+  const start = new Date(epoch - lookbackDays * dayMs).toISOString().slice(0,10);
+  const end = new Date(epoch + dayMs).toISOString().slice(0,10);
+  return loadMoonshotCostEvidence(db,{connectionId,start,end,candidateDate:date,observedThrough});
+}
+
 export async function loadMoonshotCostAnomalies(db:D1Database,now = new Date(),
   {connectionId,date:requested,focusedProduct}: {connectionId?:string;date?:string;focusedProduct?:string} = {}):
 Promise<MoonshotCostAnomalyReport> {
   const date = moonshotCostAnomalyDate(requested,now);
   if (!date) throw new RangeError('invalid_date');
-  const epoch = Date.parse(date);
-  // These values are Shanghai calendar labels. The evidence loader verifies their native charge boundaries.
-  const start = new Date(epoch - lookbackDays * dayMs).toISOString().slice(0,10);
-  const end = new Date(epoch + dayMs).toISOString().slice(0,10);
-  const evidence = await loadMoonshotCostEvidence(db,{connectionId,start,end,candidateDate:date,observedThrough:now.toISOString()});
+  const evidence = await loadMoonshotCostAnomalyEvidence(db,{observedThrough:now.toISOString(),date,connectionId});
   const report = {provider:'moonshot',date,reportingTimeZone,connection:evidence.connection} as const;
   if (evidence.state !== 'ready') return {...report,state:evidence.state,sourceRef:null,series:[]};
   const currency = evidence.currencies[0];

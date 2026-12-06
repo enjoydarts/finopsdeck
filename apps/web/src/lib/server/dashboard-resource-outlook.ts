@@ -6,6 +6,7 @@ import { allowanceForecastProviders, allowanceForecastRuleForMetric, cloudflareW
 import { balanceForecastProviders, loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
 import { loadScopedResourceBalances, type Metric } from './data.ts';
 import { listQuotaWindows, type QuotaWindowView } from './quota-windows.ts';
+import type { ScopedQuotaWindowReader } from './overview-scoped-attention.ts';
 
 type ForecastPreview<Row> = { rows: Row[]; truncated: boolean; more: boolean };
 type AllowancePreviewRow = AllowanceForecastRow & { utilizationPercent: string | null };
@@ -172,8 +173,10 @@ export async function loadScopedDashboardResourceOutlook(db:D1Database,options:{
   now:Date;
   authenticated:boolean;
   scope:ResourceScope;
+  readQuotaWindows?:ScopedQuotaWindowReader;
 }) {
   const {connection:{id,providerId},now,authenticated,scope}=options;
+  const readQuotaWindows=options.readQuotaWindows ?? (args=>listQuotaWindows(db,args));
   const provider=findProvider(providerId);
   if (!provider || provider.synthetic) return {outlook:emptyDashboardResourceOutlook,observedBalances:null,
     kinds:{balance:false,allowance:false,quotas:false}};
@@ -216,7 +219,7 @@ export async function loadScopedDashboardResourceOutlook(db:D1Database,options:{
   const [{forecast,rawBalances},allowances,windows]=await Promise.all([
     readWallets(),
     allowancePreview(db,now,calendarAllowances,cloudflareAllowances,scope),
-    canReadQuotas ? listQuotaWindows(db,{...scope,authenticated,connectionId:id,asOf:now.toISOString(),onlyIncluded:true})
+    canReadQuotas ? readQuotaWindows({...scope,authenticated,connectionId:id,asOf:now.toISOString(),onlyIncluded:true})
       .catch(() => {
         console.warn('dashboard_scoped_quota_windows_unavailable');
         return null;

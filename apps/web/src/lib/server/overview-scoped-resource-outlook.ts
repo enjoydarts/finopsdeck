@@ -4,6 +4,7 @@ import { connection, type Metric } from './data.ts';
 import { dashboardSectionMetricIds } from './dashboard-filters.ts';
 import { emptyDashboardResourceOutlook, loadScopedDashboardResourceOutlook, type DashboardResourceOutlook } from './dashboard-resource-outlook.ts';
 import { measurementWindow } from './measurement-window.ts';
+import type { ScopedQuotaWindowReader } from './overview-scoped-attention.ts';
 
 export interface DashboardResourceScope {
   state:'ready'|'choose_connection'|'no_connection'|'unsupported_scope'|'unsupported_period'|'paused'|'unavailable';
@@ -21,7 +22,7 @@ interface ScopedResourceOutlook {
 }
 
 export async function loadOverviewScopedResourceOutlook(db:D1Database,filterState:DashboardFilterState,options:{
-  now:Date; timeZone:string; authenticated:boolean;
+  now:Date; timeZone:string; authenticated:boolean; readQuotaWindows?:ScopedQuotaWindowReader;
 }):Promise<ScopedResourceOutlook|null> {
   if (!options.authenticated || !filterState.active || filterState.invalid) return null;
   const {accounts,filters}=filterState;
@@ -47,7 +48,7 @@ export async function loadOverviewScopedResourceOutlook(db:D1Database,filterStat
     if (!current || current.providerId!==provider.id) return empty('no_connection');
     if (current.status==='paused') return empty('paused');
     const {outlook,observedBalances,kinds}=await loadScopedDashboardResourceOutlook(db,{
-      connection:current,now:options.now,authenticated:options.authenticated,
+      connection:current,now:options.now,authenticated:options.authenticated,readQuotaWindows:options.readQuotaWindows,
       scope:{sectionMetrics,currency:filters.currency,observedFrom:window.from,observedTo:window.to}
     });
     return {outlook,scope:{...base,state:'ready',connection:{id:current.id,label:current.label},observedBalances,kinds}};

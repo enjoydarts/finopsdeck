@@ -38,7 +38,7 @@ async function unusedPort() {
   return port;
 }
 
-test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MCP reads', { timeout: 60_000 }, async () => {
+test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MCP reads', { timeout: 60_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'finopsdeck-worker-test-'));
   const setupToken = token();
   const administrator = token();
@@ -3578,8 +3578,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const emptyLayoutHtml = await (await request('/')).text();
     assert.deepEqual(widgetIds(emptyLayoutHtml),[]);
     assert.match(emptyLayoutHtml,/id="dashboard-layout-editor"/);
+    assert.equal(attentionPanel(emptyLayoutHtml),'');
     const hiddenScopedForecast = await (await request('/?'+new URLSearchParams({connection:costConnection,currency:'USD'}))).text();
     assert.doesNotMatch(hiddenScopedForecast,/id="overview-scoped-forecast"/);
+    const hiddenScopedAttention = await (await request('/?connection=d1-fixture')).text();
+    assert.equal(attentionPanel(hiddenScopedAttention),'');
     assert.equal((await request(overviewAction,{data:widgetsForm(2,[],[],'reset')})).status,303);
     assert.deepEqual(widgetIds(await (await request('/')).text()),overviewDefaults);
 
@@ -3751,6 +3754,246 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(invalidScope,/data-dashboard-filters/);
     assert.doesNotMatch(invalidScope,/data-calendar-month-costs|data-filtered-observations|id="dashboard-project-costs"|id="overview-scoped-spend"/);
     await executeSql(`DELETE FROM connections WHERE id='${scopeConnection}'; DELETE FROM projects WHERE id='${scopeProject}'`);
+
+    const attentionRows = panel => [...panel.matchAll(
+      /<li\b[^>]*data-attention-id="([^"]+)"[^>]*data-attention-category="([^"]+)"[^>]*>[\s\S]*?<\/li>/g
+    )].map(([html,id,category])=>({html,id,category}));
+    const loadAttentionPanel = async filters => {
+      const response = await request('/?'+new URLSearchParams(filters));
+      assert.equal(response.status,200);
+      const panel = attentionPanel(await response.text());
+      assert.ok(panel,'Expected the authenticated Overview to render scoped Attention');
+      return panel;
+    };
+    const scopedAttentionProject = 'attention-direct-project';
+    const scopedAttentionOtherProject = 'attention-other-project';
+    const attentionFixtureConnection = 'scoped-attention-oci';
+    const attentionStaleConnection = 'scoped-attention-stale';
+    const attentionSyntheticConnection = 'scoped-attention-synthetic';
+    const attentionFailedConnection = 'scoped-attention-failed';
+    const attentionPausedConnection = 'scoped-attention-paused';
+    const attentionDay = days => new Date(Date.parse(fxDate)+days*dayMilliseconds).toISOString().slice(0,10);
+    const attentionDueAt = Date.now()+3_600_000;
+    await executeSql(`
+      INSERT INTO projects(id,name) VALUES ('${scopedAttentionProject}','Direct Attention project'),
+        ('${scopedAttentionOtherProject}','Other Attention project');
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at,last_collected_at,last_error)
+      VALUES ('${attentionFixtureConnection}','oci','Scoped OCI evidence','connected','${attentionDay(-14)}',${attentionDueAt},'${observedAt}',NULL),
+        ('${attentionFailedConnection}','oci','Scoped collection failure','partial','${attentionDay(-14)}',${attentionDueAt},'${staleSince}','invalid_credentials'),
+        ('${attentionStaleConnection}','oci','Scoped stale collection','connected','${attentionDay(-14)}',${attentionDueAt},'${staleSince}',NULL),
+        ('${attentionPausedConnection}','oci','Scoped paused collection','paused','${attentionDay(-14)}',${attentionDueAt},'${staleSince}','upstream_error'),
+        ('${attentionSyntheticConnection}','fixture','Scoped synthetic collection','connected','${attentionDay(-14)}',${attentionDueAt},NULL,'upstream_error');
+    `);
+
+    await t.test('Overview scopes collection health to the selected connection and available evidence',async () => {
+      const healthCategories = ['collection','stale','no_data'];
+      const health = panel => attentionRows(panel).filter(({category})=>healthCategories.includes(category));
+      const filters = {provider:'oci',connection:attentionFailedConnection};
+      const failure = health(await loadAttentionPanel(filters));
+      assert.deepEqual(failure.map(({id})=>id),['collection:'+attentionFailedConnection]);
+      assert.ok(failure[0].html.includes(`href="/connections/${attentionFailedConnection}#collection-state-title"`));
+      for (const filter of [{currency:'USD'},{section:'billing'},{project:scopedAttentionProject},{from:attentionDay(-2)}]) {
+        assert.deepEqual(health(await loadAttentionPanel({...filters,...filter})),[],JSON.stringify(filter));
+      }
+      const staleFilters = {provider:'oci',connection:attentionStaleConnection};
+      const staleDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date(staleSince));
+      const stale = health(await loadAttentionPanel({...staleFilters,from:staleDay,to:staleDay}));
+      assert.deepEqual(stale.map(({id})=>id),['stale:'+attentionStaleConnection]);
+      assert.ok(stale[0].html.includes(`href="/connections/${attentionStaleConnection}#collection-state-title"`));
+      assert.deepEqual(health(await loadAttentionPanel({...staleFilters,to:attentionDay(-4)})),[]);
+      assert.deepEqual(health(await loadAttentionPanel({provider:'oci',connection:attentionPausedConnection})),[]);
+      assert.deepEqual(health(await loadAttentionPanel({provider:'oci'})),[]);
+      const synthetic = await request('/?connection='+attentionSyntheticConnection);
+      assert.equal(synthetic.status,200);
+      assert.equal(attentionPanel(await synthetic.text()),'');
+    });
+
+    await t.test('Overview filters OCI anomaly and budget candidates before the Attention limits',async () => {
+      const targetDay = attentionDay(-2);
+      const laterDay = attentionDay(-1);
+      const targetAt = targetDay+'T12:00:00.000Z';
+      const laterAt = laterDay+'T12:00:00.000Z';
+      const opening = JSON.stringify({kind:'spike',expected:'5',observed:'20'});
+      const payer = 'scoped-attention-oci-payer';
+      await executeSql(`
+        INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+          opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+        VALUES ('scoped-account','${attentionFixtureConnection}','oci.daily_cost','USD','${targetDay}','${targetAt}','${opening}','5','${targetDay}','${payer}'),
+          ('wrong-currency-account','${attentionFixtureConnection}','oci.daily_cost','EUR','${targetDay}','${targetDay}T13:00:00.000Z','${opening}','5','${targetDay}','${payer}');
+        INSERT INTO oci_cost_dimension_incidents(id,connection_id,billing_account_key,currency,scope_kind,resource_id,resource_label,
+          source_record_key,receipt_observed_at,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+          last_assessed_day,last_assessed_connection_id,last_assessed_generation,acknowledged_at,healthy_days,resolved_day,resolved_at)
+        VALUES ${[
+          ['scoped-dimension','Scoped OCI service',targetDay,targetAt,null,null],
+          ['outside-dimension','Outside date',laterDay,laterAt,null,null],
+          ['acknowledged-dimension','Acknowledged service',targetDay,targetDay+'T13:00:00.000Z',laterAt,null],
+          ['resolved-dimension','Resolved service',targetDay,targetDay+'T14:00:00.000Z',null,laterAt]
+        ].map(([id,label,day,at,acknowledged,resolved])=>`('${id}','${attentionFixtureConnection}','${payer}','USD','service',
+          'service/${id}','${label}','fixture:${id}','${at}','${day}','${at}','${opening}','5','${day}',
+          '${resolved ? laterDay : day}','${attentionFixtureConnection}',0,${acknowledged ? `'${acknowledged}'` : 'NULL'},
+          ${resolved ? `2,'${laterDay}','${resolved}'` : '0,NULL,NULL'})`).join(',')};
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30)
+        INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
+        SELECT printf('scoped-budget-%02d',i),'${attentionFixtureConnection}','budget_threshold','service/' || i,
+          'oci.daily_service_cost','USD','money','20','10','10','${targetDay}T00:00:00.000Z','${laterDay}T00:00:00.000Z','${targetAt}'
+        FROM n WHERE i<=9
+        UNION ALL
+        SELECT printf('outside-budget-%02d',i),'${attentionFixtureConnection}','budget_threshold','outside/' || i,
+          'oci.daily_service_cost','USD','money','21','10','10','${laterDay}T00:00:00.000Z','${attentionDay(0)}T00:00:00.000Z','${laterAt}' FROM n;
+      `);
+      const filters = {provider:'oci',connection:attentionFixtureConnection,section:'billing',currency:'USD',from:targetDay,to:targetDay,breakdown:'all'};
+      const budgets = Array.from({length:9},(_,index)=>'budget:scoped-budget-0'+(index+1));
+      const preview = await loadAttentionPanel(filters);
+      assert.deepEqual(attentionRows(preview).map(({id})=>id),budgets.slice(0,8));
+      const toggle = (panel, expanded) => {
+        const href = [...panel.matchAll(/href="([^"]+#dashboard-attention)"/g)].map(match=>match[1])[0];
+        assert.ok(href);
+        const url = new URL(href.replaceAll('&amp;','&'),base);
+        assert.deepEqual(Object.fromEntries(url.searchParams),expanded ? {...filters,attention:'all'} : filters);
+        assert.equal(url.hash,'#dashboard-attention');
+        return url.searchParams;
+      };
+      const expanded = await loadAttentionPanel(toggle(preview,true));
+      const rows = attentionRows(expanded);
+      assert.deepEqual(rows.map(({id})=>id),[...budgets,'anomaly:scoped-account','anomaly:scoped-dimension']);
+      assert.ok(rows.at(-1).html.includes('Scoped OCI service'));
+      assert.ok(rows.at(-1).html.includes('/costs?incident=scoped-dimension#cost-anomaly-scoped-dimension'));
+      toggle(expanded,false);
+    });
+
+    await t.test('Overview shows only current scoped quota and balance evidence',async () => {
+      // Pick an IANA offset whose midnight was less than an hour ago. Both observations remain fresh
+      // even when the test runs far from midnight in the administrator's usual time zone.
+      const hourStart = new Date();
+      const utcHour = hourStart.getUTCHours();
+      hourStart.setUTCMinutes(0,0,0);
+      const offset = utcHour <= 12 ? -utcHour : 24-utcHour;
+      const timeZone = offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+      const oldAt = new Date(hourStart.getTime()-60_000).toISOString();
+      const latestAt = hourStart.toISOString();
+      const through = new Date(hourStart.getTime()+dayMilliseconds).toISOString();
+      const oldDay = new Intl.DateTimeFormat('sv-SE',{timeZone}).format(new Date(oldAt));
+      const balanceId = 'd0000000-0000-4000-8000-000000000031';
+      const connection = 'scoped-quota-balance';
+      const updateTimeZone = async timeZone => {
+        assert.equal((await request('/settings?/save',{data:{locale:'ja',timeZone,displayCurrency:'JPY'}})).status,200);
+      };
+      await updateTimeZone(timeZone);
+      try {
+        await executeSql(`
+          INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at)
+          VALUES ('${connection}','oci','Scoped quota and balance','connected','${attentionDay(-14)}',${attentionDueAt},'${latestAt}');
+          INSERT INTO collection_resources(connection_id,resource_id,name,seen_at)
+          VALUES ('${connection}','service/keep','Scoped monetary quota','${oldAt}');
+          INSERT INTO quota_windows(connection_id,scope,scope_id,metric_key,kind,unit,currency,window_type,window_cadence,
+            origin,window_id,used,quota_limit,limit_kind,window_start,window_end,observed_at,quality,coverage,source_ref)
+          VALUES ${[
+            ['keep','money','USD','valid',oldAt,'complete'],
+            ['wrong-currency','money','EUR','valid',oldAt,'complete'],
+            ['no-currency','count','','valid',oldAt,'complete'],
+            ['superseded-date','money','USD','old',oldAt,'complete'],
+            ['superseded-date','money','USD','new',latestAt,'complete'],
+            ['superseded-coverage','money','USD','old',new Date(Date.parse(oldAt)-60_000).toISOString(),'complete'],
+            ['superseded-coverage','money','USD','new',oldAt,'partial']
+          ].map(([scope,unit,currency,id,at,coverage])=>`('${connection}','resource','service/${scope}','oci.daily_service_cost',
+            'included','${unit}','${currency}','rolling','day','provider','${id}','80','100','finite','${at}','${through}',
+            '${at}','actual','${coverage}','fixture')`).join(',')};
+          INSERT INTO alerts(id,connection_id,kind,created_at) VALUES ('${balanceId}','${connection}','low_balance','${oldAt}');
+          INSERT INTO balance_alert_details(alert_id,resource_id,metric_id,currency,amount,threshold)
+          VALUES ('${balanceId}','account','oci.daily_cost','USD','3','5');
+        `);
+        const filters = {connection,section:'billing',currency:'USD',from:oldDay,to:oldDay};
+        const panel = await loadAttentionPanel(filters);
+        const rows = attentionRows(panel);
+        assert.deepEqual(rows.map(({category})=>category),['balance','quota']);
+        assert.equal(rows[0].id,'balance:'+balanceId);
+        assert.ok(rows[0].html.includes(`/alerts?alert=${balanceId}#alert-${balanceId}`));
+        assert.ok(rows[1].html.includes('Scoped monetary quota'));
+        assert.ok(rows[1].html.includes('href="/usage#quotas"'));
+        await DB.prepare("UPDATE balance_alert_details SET currency='EUR' WHERE alert_id=?").bind(balanceId).run();
+        assert.deepEqual(categories(await loadAttentionPanel(filters)),['quota']);
+        await DB.prepare('DELETE FROM balance_alert_details WHERE alert_id=?').bind(balanceId).run();
+        assert.deepEqual(categories(await loadAttentionPanel(filters)),['quota']);
+        assert.deepEqual(categories(await loadAttentionPanel({connection,from:oldDay,to:oldDay})),
+          ['balance','quota','quota','quota']);
+      } finally {
+        await DB.prepare('DELETE FROM connections WHERE id=?').bind(connection).run();
+        await updateTimeZone('Asia/Tokyo');
+      }
+    });
+
+    await t.test('Overview uses direct renewal scope and reopens renewals when the source charge is corrected',async () => {
+      const paidId = 'd0000000-0000-4000-8000-000000000032';
+      const unknownTaxId = 'd0000000-0000-4000-8000-000000000033';
+      const manualId = 'd0000000-0000-4000-8000-000000000034';
+      const pausedId = 'd0000000-0000-4000-8000-000000000035';
+      const renewalDate = new Date().toISOString().slice(0,10);
+      const invoiceEnd = new Date(Date.parse(renewalDate)+dayMilliseconds).toISOString();
+      const contractDetail = '/costs/contracts/'+paidId;
+      const chargeKey = 'scoped-attention-invoice';
+      const contracts = [
+        [paidId,'Scoped paid renewal',costConnection,scopedAttentionProject,'USD',renewalDate,'included',false],
+        [unknownTaxId,'Scoped renewal tax unknown',costConnection,scopedAttentionProject,'USD',renewalDate,'unknown',false],
+        [manualId,'Scoped direct manual renewal',null,scopedAttentionProject,'USD',renewalDate,'included',false],
+        [pausedId,'Scoped renewal on paused account',attentionPausedConnection,scopedAttentionProject,'USD',renewalDate,'included',false],
+        ['scoped-other-project','Other project renewal',costConnection,scopedAttentionOtherProject,'USD',renewalDate,'included',false],
+        ['scoped-other-currency','Other currency renewal',costConnection,scopedAttentionProject,'EUR',renewalDate,'included',false],
+        ['scoped-archived','Archived scoped renewal',costConnection,scopedAttentionProject,'USD',renewalDate,'included',true],
+        ['scoped-outside-dates','Later scoped renewal',costConnection,scopedAttentionProject,'USD',invoiceEnd.slice(0,10),'included',false]
+      ];
+      await executeSql(`
+        INSERT INTO fixed_contracts (id,name,billing_mode,connection_id,project_id,cadence,starts_on,first_renewal_on,
+          amount,currency,tax_treatment,archived_at)
+        VALUES ${contracts.map(([id,name,connection,project,currency,renewal,tax,archived])=>`('${id}','${name}',
+          ${connection ? `'connection','${connection}'` : "'manual',NULL"},'${project}','monthly','${renewalDate}','${renewal}',
+          '17.53','${currency}','${tax}',${archived ? `'${observedAt}'` : 'NULL'})`).join(',')};
+        INSERT INTO cost_records(connection_id,resource_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+          billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ('${costConnection}','invoice/scope','${chargeKey}','anthropic/1','provider_api','fixture','USD','${renewalDate}T00:00:00.000Z',
+          '${invoiceEnd}','17.53','anthropic.contract_invoice','billing_cycle','account','complete','${observedAt}');
+      `);
+      try {
+        const renewalRows = panel => attentionRows(panel).filter(({category})=>category==='renewal');
+        const ids = panel => renewalRows(panel).map(({id})=>id);
+        const dates = {from:renewalDate,to:renewalDate};
+        const filters = {...dates,connection:costConnection,provider:'anthropic',currency:'USD',section:'billing',project:scopedAttentionProject};
+        const manualPanel = await loadAttentionPanel({project:scopedAttentionProject});
+        assert.ok(manualPanel.includes('data-attention-id="renewal:'+manualId+'"'));
+        const scopedPanel = await loadAttentionPanel(filters);
+        assert.deepEqual(ids(scopedPanel),['renewal:'+paidId,'renewal:'+unknownTaxId]);
+        const unknownTax = renewalRows(scopedPanel)[1].html;
+        assert.ok(unknownTax.includes('Scoped renewal tax unknown'));
+        assert.ok(unknownTax.includes(`datetime="${renewalDate}"`));
+        assert.ok(!unknownTax.includes(formatAlertValue('ja','17.53','USD','money')));
+        assert.deepEqual(ids(await loadAttentionPanel({...dates,connection:attentionPausedConnection,provider:'oci',
+          currency:'USD',section:'billing',project:scopedAttentionProject})),['renewal:'+pausedId]);
+
+        const matchPage = await (await request(contractDetail)).text();
+        const choice = matchPage.match(/<option value="([^"]*)">[^<]*scoped-attention-invoice<\/option>/)?.[1];
+        assert.ok(choice);
+        const match = choice.replaceAll('&quot;','"').replaceAll('&#34;','"').replaceAll('&amp;','&');
+        const linked = await request(contractDetail+'?/link',{data:{revision:'1',renewalOn:renewalDate,match}});
+        assert.equal(linked.status,200);
+        assert.deepEqual(ids(await loadAttentionPanel(filters)),['renewal:'+unknownTaxId]);
+        await DB.prepare('UPDATE cost_records SET billed_cost=? WHERE connection_id=? AND source_record_key=?')
+          .bind('19.53',costConnection,chargeKey).run();
+        const corrected = await loadAttentionPanel(filters);
+        assert.deepEqual(ids(corrected),['renewal:'+paidId,'renewal:'+unknownTaxId]);
+        assert.ok(renewalRows(corrected)[0].html.includes(`href="${contractDetail}"`));
+      } finally {
+        await DB.batch([
+          DB.prepare('DELETE FROM contract_charge_links WHERE contract_id=?').bind(paidId),
+          DB.prepare('DELETE FROM fixed_contracts WHERE project_id IN (?,?)').bind(scopedAttentionProject,scopedAttentionOtherProject),
+          DB.prepare('DELETE FROM cost_records WHERE connection_id=? AND source_record_key=?').bind(costConnection,chargeKey)
+        ]);
+      }
+    });
+    await DB.batch([
+      DB.prepare('DELETE FROM connections WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify([
+        attentionFixtureConnection,attentionFailedConnection,attentionStaleConnection,attentionPausedConnection,attentionSyntheticConnection
+      ])),
+      DB.prepare('DELETE FROM projects WHERE id IN (?,?)').bind(scopedAttentionProject,scopedAttentionOtherProject)
+    ]);
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');

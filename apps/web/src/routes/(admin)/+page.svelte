@@ -83,7 +83,10 @@
 
 {#if data.filters.active}
   {#each visibleWidgets as widget (widget.id)}
-    {#if widget.id === 'financialSummary' && data.scopedSpend}
+    {#if widget.id === 'attention' && data.scopedAttention}
+      <DashboardAttention {locale} {timeZone} attention={data.scopedAttention} expanded={data.attentionExpanded}
+        breakdownRequested={data.breakdownRequested} filters={data.filters.filters} />
+    {:else if widget.id === 'financialSummary' && data.scopedSpend}
       <OverviewScopedSpend report={data.scopedSpend} {locale} />
     {:else if widget.id === 'monthOutlook'}
       {#if data.scopedForecast}<OverviewScopedForecast report={data.scopedForecast} {locale} />{/if}

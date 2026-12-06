@@ -8,7 +8,11 @@ import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-b
 import { linkContractCharge, listEligibleCharges } from '../src/lib/server/contracts.ts';
 import { loadDashboardAttention } from '../src/lib/server/dashboard-attention.ts';
 import { connections, type Connection } from '../src/lib/server/data.ts';
-import type { QuotaWindowView } from '../src/lib/server/quota-windows.ts';
+import { quotaWindowWrites, type QuotaWindowView } from '../src/lib/server/quota-windows.ts';
+import type { DashboardFilterState } from '../src/lib/dashboard-filters.ts';
+import { loadOverviewScopedAttention, requestScopedQuotaReader } from '../src/lib/server/overview-scoped-attention.ts';
+import { loadOverviewScopedResourceOutlook } from '../src/lib/server/overview-scoped-resource-outlook.ts';
+import { loadMoonshotCostAnomalies } from '../src/lib/server/moonshot-cost-anomalies.ts';
 
 const now = new Date('2026-01-28T12:00:00.000Z');
 const observedAt = '2026-01-28T11:00:00.000Z';
@@ -21,12 +25,13 @@ function fixture() {
     sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
   sqlite.limits.exprDepth = 100;
+  const reads: string[] = [];
   function prepare(query: string, args: SQLInputValue[] = []) {
     const statement = sqlite.prepare(query);
     return {
       bind: (...values: SQLInputValue[]) => prepare(query, values),
-      all: () => ({results: statement.all(...args)}),
-      first: () => statement.get(...args) ?? null,
+      all: () => { reads.push(query); return {results:statement.all(...args)}; },
+      first: () => { reads.push(query); return statement.get(...args) ?? null; },
       run: () => ({meta: statement.run(...args)})
     };
   }
@@ -39,7 +44,7 @@ function fixture() {
   }
   const load = async (extra: {now?:Date; windows?: QuotaWindowView[]; expanded?: boolean; connections?: Connection[]} = {}) =>
     loadDashboardAttention(db,{now,windows:[],connections:await connections(db),...extra});
-  return {sqlite,db,connect,load,[Symbol.dispose]: () => sqlite.close()};
+  return {sqlite,db,connect,load,reads,[Symbol.dispose]: () => sqlite.close()};
 }
 
 test('collection freshness uses two snapshot intervals and suppresses conflicting or private evidence', async () => {
@@ -726,4 +731,223 @@ test('Kimi product attention follows the selected verified payer and links to th
   assert.deepEqual(await attention(),[]);
   f.sqlite.exec("UPDATE connections SET generation=0, status='paused' WHERE id='selected'");
   assert.deepEqual(await attention(),[]);
+});
+
+test('scoped Attention does not substitute timestamped staleness for an undated failure',async()=>{
+  using f = fixture();
+  f.connect('broken',{lastError:'timeout',lastCollectedAt:'2026-01-28T08:00:00.000Z'});
+  f.connect('stale',{lastCollectedAt:'2026-01-28T08:00:00.000Z'});
+  f.connect('paused',{status:'paused',lastError:'timeout'});
+  const base = {connections:await connections(f.db),windows:[],now};
+  const dated = await loadDashboardAttention(f.db,{...base,scope:{observedFrom:'2026-01-28T08:00:00.000Z',
+    observedTo:'2026-01-28T09:00:00.000Z'}});
+  assert.deepEqual(dated.items.map(item=>item.id),['stale:stale']);
+  const currency = await loadDashboardAttention(f.db,{...base,scope:{currency:'USD'}});
+  assert.deepEqual(currency.items,[]);
+});
+
+test('scoped financial Attention applies raw dates, currency and metric before anomaly and budget limits',async()=>{
+  using f = fixture();
+  f.connect('oci',{providerId:'oci'});
+  const opening = JSON.stringify({kind:'spike',expected:'1',observed:'10'});
+  const account = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,'oci','oci.daily_cost',?,?,?,?, '1',?,'tenant')`);
+  account.run('inside','USD','2026-01-24','2026-01-25T12:00:00.000Z',opening,'2026-01-24');
+  account.run('other-currency','EUR','2026-01-24',observedAt,opening,'2026-01-24');
+  const dimension = f.sqlite.prepare(`INSERT INTO oci_cost_dimension_incidents
+    (id,connection_id,billing_account_key,currency,scope_kind,resource_id,resource_label,source_record_key,receipt_observed_at,
+      opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,last_assessed_day,last_assessed_connection_id,last_assessed_generation)
+    VALUES (?,'oci','tenant','USD',?,?,?, 'key',?,?,?,?,'1',?,?,'oci',0)`);
+  dimension.run('included','service','service/included','Included',observedAt,'2026-01-24',
+    '2026-01-25T11:00:00.000Z',opening,'2026-01-24','2026-01-24');
+  dimension.run('outside-day','service','service/outside','Outside date',observedAt,'2026-01-28',observedAt,opening,'2026-01-28','2026-01-28');
+  dimension.run('outside-section','resource','resource/outside','Outside section',observedAt,'2026-01-24',
+    '2026-01-26T11:00:00.000Z',opening,'2026-01-24','2026-01-24');
+  const budget = f.sqlite.prepare(`INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,
+    amount,limit_value,threshold,period_start,period_end,created_at)
+    VALUES (?,'oci','budget_threshold',?,'oci.daily_cost','USD','money','10','1','1','2026-01-01','2026-02-01',?)`);
+  budget.run('valid','valid','2026-01-24T00:00:00.000Z');
+  for (let i = 0; i < 30; i++) budget.run('new-'+i,'new-'+i,observedAt);
+  const report = await loadDashboardAttention(f.db,{connections:await connections(f.db),windows:[],now,scope:{
+    currency:'USD',sectionMetrics:{ids:['oci.daily_cost','oci.daily_service_cost'],other:false},
+    from:'2026-01-24',to:'2026-01-24',observedFrom:'2026-01-24T00:00:00.000Z',observedTo:'2026-01-25T00:00:00.000Z'
+  }});
+  assert.deepEqual(report.items.map(item=>item.id),['budget:valid','anomaly:inside','anomaly:included']);
+  assert.equal(report.more,false);
+});
+
+
+test('scoped Overview widgets share one latest quota read without capping Attention at the resource preview',async()=>{
+  using f = fixture();
+  f.connect('usage',{providerId:'turso'});
+  f.sqlite.exec("UPDATE connections SET lease_token='quota-test' WHERE id='usage'");
+  const windows = Array.from({length:8},(_,index)=>quota('turso.organization_rows_read',{
+    used:'95',scope:'resource',scopeId:'order/'+index
+  }));
+  for (const statement of quotaWindowWrites(f.db,{connectionId:'usage',generation:0,leaseToken:'quota-test'},windows)) {
+    await statement.run();
+  }
+  const filters:DashboardFilterState = {active:true,invalid:false,accounts:[{id:'usage',label:'Usage',providerId:'turso'}],
+    projects:[],sections:[],filters:{connection:'usage'}};
+  const request = {now,timeZone:'UTC',authenticated:true};
+  const count = ()=>f.reads.filter(sql=>sql.includes('WITH latest AS') && sql.includes('FROM quota_windows q')).length;
+  const readQuotaWindows = requestScopedQuotaReader(f.db);
+  const [attention,resources] = await Promise.all([
+    loadOverviewScopedAttention(f.db,filters,{...request,readQuotaWindows}),
+    loadOverviewScopedResourceOutlook(f.db,filters,{...request,readQuotaWindows})
+  ]);
+  assert.equal(count(),1);
+  assert.equal(attention?.items.filter(row=>row.category==='quota').length,8);
+  assert.equal(resources?.outlook.freeQuotas.rows.length,6);
+
+  await loadOverviewScopedAttention(f.db,filters,{...request,readQuotaWindows:requestScopedQuotaReader(f.db)});
+  assert.equal(count(),2);
+  await loadOverviewScopedResourceOutlook(f.db,filters,{...request,readQuotaWindows:requestScopedQuotaReader(f.db)});
+  assert.equal(count(),3);
+});
+
+test('scoped Attention avoids connection and quota reads for invalid, unauthorized or unselected filters',async()=>{
+  using f = fixture();
+  f.connect('first');
+  f.connect('second');
+  const state:DashboardFilterState = {active:true,invalid:false,accounts:[
+    {id:'first',label:'First',providerId:'anthropic'},{id:'second',label:'Second',providerId:'anthropic'}
+  ],projects:[],sections:[],filters:{section:'balance'}};
+  const options = {now,timeZone:'UTC',authenticated:true};
+  assert.equal(await loadOverviewScopedAttention(f.db,state,{...options,authenticated:false}),null);
+  assert.equal(await loadOverviewScopedAttention(f.db,{...state,invalid:true},options),null);
+  assert.equal((await loadOverviewScopedAttention(f.db,state,options))?.state,'choose_connection');
+  assert.deepEqual(f.reads,[]);
+});
+
+test('Kimi account Attention verifies the current payer and currency before choosing an incident',async()=>{
+  using f = fixture();
+  f.connect('kimi',{providerId:'moonshot',status:'partial',lastError:'timeout'});
+  const payerA = 'a'.repeat(64);
+  const payerB = 'b'.repeat(64);
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,'kimi','moonshot.daily_billed_fee',?,?,?,?, '1','2026-01-25',?)`);
+  insert.run('former-payer','USD','2026-01-25','2026-01-27T11:00:00.000Z','{"kind":"spike","expected":"1","observed":"777"}',payerA);
+  const read = async (scoped:boolean) => (await loadDashboardAttention(f.db,{now,windows:[],connections:await connections(f.db),
+    ...(scoped && {scope:{}})})).items;
+  const anomalyIds = async (scoped:boolean) => (await read(scoped)).filter(item=>item.category==='anomaly').map(item=>item.id);
+  const legacy = await anomalyIds(false);
+  const unverified = await anomalyIds(true);
+  f.sqlite.prepare(`INSERT INTO moonshot_forecast_payers VALUES ('kimi',?,'USD',?)`).run(payerB,observedAt);
+  const afterSwitch = await Promise.all([anomalyIds(false),anomalyIds(true)]);
+  insert.run('wrong-native-currency','CNY','2026-01-25','2026-01-28T09:00:00.000Z','{"kind":"spike","expected":"1","observed":"33"}',payerB);
+  insert.run('current-payer','USD','2026-01-24','2026-01-26T10:00:00.000Z','{"kind":"spike","expected":"1","observed":"4"}',payerB);
+  const withCurrent = await Promise.all([anomalyIds(false),anomalyIds(true)]);
+
+  assert.deepEqual(afterSwitch,[[],[]],'the previous payer must be excluded with and without dashboard filters');
+  assert.deepEqual(legacy,['anomaly:former-payer']);
+  assert.deepEqual(unverified,[],'filtered Attention requires a saved organization checkpoint');
+  assert.deepEqual(withCurrent,[['anomaly:current-payer'],['anomaly:current-payer']]);
+  assert.equal((await read(true)).find(item=>item.category==='collection')?.errorCode,'timeout');
+});
+
+test('GitHub product Attention requires a current generation and a published receipt before selection',async()=>{
+  using f = fixture();
+  f.connect('gh',{providerId:'github'});
+  f.sqlite.exec(`UPDATE connections SET generation=1 WHERE id='gh';
+    UPDATE cost_anomaly_notification_settings SET github_connection_id='gh',github_product_connection_id='gh' WHERE id=1`);
+  const knownPayer = '4'.repeat(64);
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,github_product_id,github_product_label,github_product_last_day,github_product_last_receipt_at,
+      github_product_last_connection_id,github_product_generation)
+    VALUES (?,'gh',?,'USD','2026-01-25',?,'{"kind":"spike","expected":"1","observed":"4"}','1','2026-01-25',
+      ?,?,?,'2026-01-25',?,'gh',?)`);
+  const add = (id:string,openedAt:string,receiptAt:string,generation:number) =>
+    insert.run(id,'github.daily_metered_cost/product/'+id,openedAt,knownPayer,'product/'+id,id,receiptAt,generation);
+  add('old-generation','2026-01-28T11:50:00.000Z',observedAt,0);
+  add('unpublished','2026-01-28T11:51:00.000Z','2026-01-28T11:30:00.000Z',1);
+  const read = async (scoped:boolean) => (await loadDashboardAttention(f.db,{now,windows:[],connections:await connections(f.db),
+    ...(scoped && {scope:{currency:'USD'}})})).items.filter(item=>item.category==='anomaly').map(item=>item.id);
+  const before = await Promise.all([read(false),read(true)]);
+  add('current','2026-01-26T11:05:00.000Z',observedAt,1);
+  assert.deepEqual(before,[[],[]]);
+  assert.deepEqual(await Promise.all([read(false),read(true)]),[['anomaly:current'],['anomaly:current']]);
+});
+
+test('scoped Kimi account Attention follows a verified payer to a replacement credential',async()=>{
+  using f = fixture();
+  f.connect('origin',{providerId:'moonshot',lastCollectedAt:'2026-01-26T00:00:00.000Z'});
+  f.connect('replacement',{providerId:'moonshot',status:'partial',lastError:'timeout'});
+  const payer = 'b'.repeat(64);
+  const formerPayer = 'a'.repeat(64);
+  const day = '2026-01-25';
+  f.sqlite.prepare(`INSERT INTO moonshot_forecast_payers VALUES ('replacement',?,'USD',?)`).run(payer,observedAt);
+  const episode = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,?,'moonshot.daily_billed_fee','USD',?,?,'{"kind":"spike","expected":"1","observed":"9"}','1',?,?)`);
+  episode.run('matching-origin','origin',day,'2026-01-27T09:00:00.000Z',day,payer);
+  episode.run('former','replacement',day,'2026-01-28T09:00:00.000Z',day,formerPayer);
+  const receipt = '2026-01-26T01:00:00.000Z';
+  f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('origin',?,'moonshot/1','provider_api','https://platform.kimi.ai/docs/admin-api/billing-daily-bills',?,'USD',
+      '2026-01-24T16:00:00.000Z','2026-01-25T16:00:00.000Z',?,'9','moonshot.daily_billed_fee','daily','account','complete',?)`)
+    .run(JSON.stringify(['moonshot.daily_billed_fee',payer,day]),payer,day,receipt);
+  const read = async () => (await loadDashboardAttention(f.db,{now,windows:[],scope:{currency:'USD'},
+    connections:(await connections(f.db)).filter(connection=>connection.id==='replacement')}))
+    .items.filter(item=>item.category==='anomaly');
+  assert.deepEqual(await read(),[]);
+  f.sqlite.prepare("UPDATE connections SET last_collected_at=? WHERE id='origin'").run(receipt);
+  assert.deepEqual((await read()).map(item=>[item.id,item.href]),[
+    ['anomaly:matching-origin','/costs?moonshotAnomaly=1&moonshotConnection=origin&moonshotDate=2026-01-25#moonshot-cost-anomaly-title']
+  ]);
+  const actual = await loadMoonshotCostAnomalies(f.db,now,{connectionId:'origin',date:day});
+  assert.equal(actual.state,'assessed');
+  assert.equal(actual.series[0]?.assessment.observed,'9');
+  const replacement = await loadMoonshotCostAnomalies(f.db,now,{connectionId:'replacement',date:day});
+  assert.equal(replacement.series[0]?.assessment.observed,undefined);
+
+  // A current payer change does not erase the old dated evidence used by the link.
+  f.sqlite.prepare("INSERT INTO moonshot_forecast_payers VALUES ('origin',?,'USD',?)")
+    .run(formerPayer,'2026-01-28T09:00:00.000Z');
+  f.sqlite.prepare("UPDATE connections SET last_collected_at=? WHERE id='origin'").run('2026-01-28T09:00:00.000Z');
+  assert.deepEqual((await read()).map(item=>item.id),['anomaly:matching-origin']);
+
+  // An import of that other payer into the actual lookback makes the origin's review ambiguous.
+  const earlierDay = '2026-01-24';
+  f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('origin',?,'moonshot/1','provider_api','https://platform.kimi.ai/docs/admin-api/billing-daily-bills',?,'USD',
+      '2026-01-23T16:00:00.000Z','2026-01-24T16:00:00.000Z',?,'9','moonshot.daily_billed_fee','daily','account','complete',?)`)
+    .run(JSON.stringify(['moonshot.daily_billed_fee',formerPayer,earlierDay]),formerPayer,earlierDay,receipt);
+  assert.equal((await loadMoonshotCostAnomalies(f.db,now,{connectionId:'origin',date:day})).state,'ambiguous_scope');
+  assert.deepEqual(await read(),[]);
+});
+
+test('scoped Kimi account Attention excludes organization and origin publication after the request clock',async()=>{
+  using f = fixture();
+  const future = new Date(now.getTime()+1).toISOString();
+  f.connect('origin',{providerId:'moonshot'});
+  f.connect('selected',{providerId:'moonshot',lastCollectedAt:future});
+  const payer = 'b'.repeat(64);
+  const day = '2026-01-25';
+  f.sqlite.prepare(`INSERT INTO moonshot_forecast_payers VALUES ('selected',?,'USD',?)`).run(payer,future);
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES ('known-origin','origin','moonshot.daily_billed_fee','USD',?,?,'{"kind":"spike","expected":"1","observed":"9"}','1',?,?)`)
+    .run(day,'2026-01-27T09:00:00.000Z',day,payer);
+  f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('origin',?,'moonshot/1','provider_api','https://platform.kimi.ai/docs/admin-api/billing-daily-bills',?,'USD',
+      '2026-01-24T16:00:00.000Z','2026-01-25T16:00:00.000Z',?,'9','moonshot.daily_billed_fee','daily','account','complete',?)`)
+    .run(JSON.stringify(['moonshot.daily_billed_fee',payer,day]),payer,day,'2026-01-26T01:00:00.000Z');
+  const read = async () => (await loadDashboardAttention(f.db,{now,windows:[],scope:{currency:'USD'},
+    connections:(await connections(f.db)).filter(connection=>connection.id==='selected')}))
+    .items.filter(item=>item.category==='anomaly').map(item=>item.id);
+  const futureSelected = await read();
+  f.sqlite.prepare("UPDATE connections SET last_collected_at=? WHERE id='selected'").run(observedAt);
+  f.sqlite.prepare("UPDATE moonshot_forecast_payers SET observed_at=? WHERE connection_id='selected'").run(observedAt);
+  f.sqlite.prepare("UPDATE connections SET last_collected_at=? WHERE id='origin'").run(future);
+  const futureOrigin = await read();
+  f.sqlite.prepare("UPDATE connections SET last_collected_at=? WHERE id='origin'").run(observedAt);
+  const published = await read();
+  assert.deepEqual([futureSelected,futureOrigin,published],[[],[],['anomaly:known-origin']]);
 });
