@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
-import { encryptCredentials } from '../../../packages/core/src/security.ts';
+import { digestToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { accountKey, aimlapiWalletCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { githubOrganizationSummaryUrl } from '../../../packages/providers/github/billing.ts';
@@ -46,7 +46,7 @@ const token = () => randomBytes(32).toString('base64url');
 const privateLabel = provider => `Synthetic private ${provider} account`;
 const privateKey = provider => `synthetic-${provider}-private-key`;
 
-function offlineWorker(entrypoint) {
+function offlineWorker(entrypoint, httpTime) {
   return `
     import worker from ${JSON.stringify('./' + basename(entrypoint))};
     import { AsyncLocalStorage } from 'node:async_hooks';
@@ -58,7 +58,7 @@ function offlineWorker(entrypoint) {
     };
     const clocked = handler => (event, env, ctx) => context.run({
       DB: env.DB,
-      now: handler === 'scheduled' ? event.scheduledTime : ActualDate.parse(${JSON.stringify(setupAt)})
+      now: handler === 'scheduled' ? event.scheduledTime : ActualDate.parse(${JSON.stringify(httpTime)})
     }, () => worker[handler](event, handler === 'scheduled' ? {
       ...env, COLLECT_QUEUE: { async send() {
         await env.DB.prepare('INSERT INTO fixture_failed_enqueues DEFAULT VALUES').run();
@@ -79,6 +79,8 @@ function offlineWorker(entrypoint) {
       }
       await DB.prepare('INSERT INTO fixture_deliveries (channel, payload) VALUES (?, ?)')
         .bind(kind, await request.text()).run();
+      const limited = await DB.prepare('DELETE FROM fixture_rate_limits WHERE channel=? RETURNING channel').bind(kind).first();
+      if (limited) return new Response(null,{status:429,headers:{'Retry-After':'300'}});
       return kind === 'slack' ? new Response('ok') : Response.json({ id: '10000000000000002' });
     };
   `;
@@ -248,7 +250,7 @@ async function seedCostEvidence(db, encryptionKey) {
   };
 }
 
-test('weekly reports queue and deliver immutable native cost coverage to Slack and Discord', { timeout: 45_000 }, async t => {
+async function withOfflineReportWorker(httpTime, run) {
   const config = JSON.parse(await readFile(built, 'utf8'));
   const builtDir = dirname(fileURLToPath(built));
   config.assets.directory = resolve(builtDir, config.assets.directory);
@@ -257,7 +259,7 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
   const fixture = join(bundle, 'scheduled-report-fixture.mjs');
   const configPath = join(root, 'wrangler.json');
   await cp(builtDir, bundle, { recursive: true, filter: path => !basename(path).startsWith('.dev.vars') });
-  await writeFile(fixture, offlineWorker(config.main));
+  await writeFile(fixture, offlineWorker(config.main,httpTime));
   config.main = fixture;
   await writeFile(configPath, JSON.stringify(config));
   const setupToken = token();
@@ -275,12 +277,26 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
     }
     await DB.batch([
       DB.prepare('CREATE TABLE fixture_deliveries (channel TEXT NOT NULL, payload TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_rate_limits (channel TEXT PRIMARY KEY)'),
       DB.prepare('CREATE TABLE fixture_unexpected_fetches (id INTEGER PRIMARY KEY)'),
       DB.prepare('CREATE TABLE fixture_failed_enqueues (id INTEGER PRIMARY KEY)')
     ]);
-    const submit = (path, fields, cookie) => server.fetch(base + path, { method: 'POST', redirect: 'manual',
-      headers: { origin: base, ...(cookie ? { cookie, accept: 'application/json', 'x-sveltekit-action': 'true' } : { accept: 'text/html' }) },
+    const submit = (path, fields, cookie, origin = base) => server.fetch(base + path, { method: 'POST', redirect: 'manual',
+      headers: { origin, ...(cookie ? { cookie, accept: 'application/json', 'x-sveltekit-action': 'true' } : { accept: 'text/html' }) },
       body: new URLSearchParams(fields) });
+    const runCron = async at => {
+      const result = await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: new Date(at) });
+      assert.equal(result.outcome, 'ok');
+    };
+    await run({DB,submit,runCron,setupToken,encryptionKey});
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('weekly reports queue and deliver immutable native cost coverage to Slack and Discord', { timeout: 45_000 }, async t => {
+  await withOfflineReportWorker(setupAt, async ({DB,submit,runCron,setupToken,encryptionKey}) => {
     const setup = await submit('/setup', {
       setupToken, password: token(), locale: 'en', timeZone: 'America/Phoenix', displayCurrency: 'JPY'
     });
@@ -308,10 +324,6 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
       ORDER BY channel`).all().then(({ results }) => results);
     const deliveries = () => DB.prepare('SELECT channel,payload FROM fixture_deliveries ORDER BY channel').all()
       .then(({ results }) => results.map(row => [row.channel, JSON.parse(row.payload)]));
-    const runCron = async at => {
-      const result = await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: new Date(at) });
-      assert.equal(result.outcome, 'ok');
-    };
 
     await t.test('seven due collections leave the due digest unchanged', async () => {
       await DB.prepare(`WITH RECURSIVE due(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM due WHERE n<7)
@@ -434,8 +446,178 @@ test('weekly reports queue and deliver immutable native cost coverage to Slack a
       assert.match(JSON.parse(results[1].payload).text, /OCI.*USD\s+3\.25/u);
     });
     assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_unexpected_fetches').first('count'), 0);
-  } finally {
-    await server.close();
-    await rm(root, { recursive: true, force: true });
+  });
+});
+
+const datedCostWindow = (startDate,endDate,days) => ({startDate,endDate,timeZone:'UTC',days});
+const dailySources = snapshot => ({openai:snapshot.additionalCosts?.filter(row=>row.provider==='openai'),oci:snapshot.ociDailyCosts});
+
+async function configureDailyReport({DB,submit,setupToken},httpTime,timeZone,{checkPermissions=false}={}) {
+  const setup = await submit('/setup',{setupToken,password:token(),locale:'en',timeZone,displayCurrency:'JPY'});
+  assert.equal(setup.status,303);
+  const owner = setup.headers.getSetCookie().map(line=>line.split(';',1)[0]).join('; ');
+  assert.match(owner,/finopsdeck_session=/);
+  const path = '/alerts/channels?/saveScheduledReport';
+  const schedule = {cadence:'daily',revision:'',mode:'active',severity:'critical',timeZone};
+  if (checkPermissions) {
+    const viewer = token();
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES ('daily-report-viewer','viewer','active','en','UTC','USD',?)`).bind(httpTime),
+      DB.prepare(`INSERT INTO workspace_member_sessions(token_hash,member_id,expires_at)
+        VALUES (?,'daily-report-viewer',?)`).bind(await digestToken(viewer),Date.parse(httpTime)+dayMs)
+    ]);
+    const anonymous = await submit(path,schedule);
+    assert.equal(anonymous.status,303);
+    assert.equal(anonymous.headers.get('location'),'/login');
+    assert.equal((await submit(path,schedule,'finopsdeck_session='+viewer)).status,403);
+    assert.equal((await submit(path,schedule,owner,'https://unrelated.example')).status,403);
   }
+  for (const [kind,endpoint] of Object.entries(webhooks)) {
+    assert.equal((await submit('/alerts/channels?/save',{kind,revision:'',endpoint,enabled:'on'},owner)).status,200);
+  }
+  const saved = await submit(path,schedule,owner);
+  assert.equal(saved.status,200);
+  assert.equal((await saved.json()).type,'success');
+}
+
+async function dailyReceiptFixture(db,httpTime) {
+  const sourceRefs = {openai:openaiOrganizationCostRef,oci:ociCostAnalysisRef};
+  const ociPayer = await accountKey('oci','daily-report-synthetic-tenancy');
+  await db.batch(Object.keys(sourceRefs).map(provider=>db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,?,?,'connected',?,?)`).bind(connections[provider],provider,privateLabel(provider),httpTime,Date.parse('2027-01-01'))));
+  return (provider,date,currency,amount,observedAt) => db.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+     charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,?,'provider_api',?,?,?,?,?,?,?,'daily','account','complete',?)`)
+    .bind(connections[provider],JSON.stringify([date,currency,observedAt]),provider+'/1',sourceRefs[provider],
+      provider==='oci' ? ociPayer : null,currency,...utcBounds(date),amount,provider+'.daily_cost',observedAt);
+}
+
+const dailyOutbox = (db,periodEnd) => db.prepare(`SELECT channel,state,attempts,due_at AS dueAt,scheduled_report_payload AS payload
+  FROM notification_outbox WHERE scheduled_report_cadence='daily' AND scheduled_report_period_end=? ORDER BY channel`)
+  .bind(periodEnd).all().then(({results})=>results);
+
+test('daily UTC digests select eligible OpenAI and OCI dates and retry the saved snapshot', {timeout:45_000}, async () => {
+  const httpTime = '2026-12-05T12:00:00.000Z';
+  await withOfflineReportWorker(httpTime,async fixture => {
+    const {DB,runCron} = fixture;
+    await configureDailyReport(fixture,httpTime,'UTC',{checkPermissions:true});
+    const receipt = await dailyReceiptFixture(DB,httpTime);
+    const end = '2026-12-06T00:00:00.000Z';
+    const cutoff = '2026-12-05T00:00:00.000Z';
+    const exact = '-1.000000000000000005';
+    const event = (id,at) => DB.prepare(`INSERT INTO alerts(id,kind,connection_id,created_at,resolved_at)
+      VALUES (?,'connection_failed',?,?,?)`).bind(id,connections.openai,at,at);
+    await DB.batch([
+      event('before-daily-event','2026-12-04T23:59:59.999Z'),event('inside-daily-event',cutoff),event('next-daily-event',end),
+      receipt('openai','2026-12-03','USD','9','2026-12-04T23:59:59.999Z'),
+      receipt('openai','2026-12-03','USD','0',cutoff),
+      receipt('openai','2026-12-03','USD','97','2026-12-06T00:00:00.001Z'),
+      receipt('oci','2026-12-02','EUR','10','2026-12-04T23:59:59.999Z'),
+      receipt('oci','2026-12-02','EUR',exact,'2026-12-05T00:00:00.001Z'),
+      receipt('oci','2026-12-02','EUR','98','2026-12-06T00:00:00.001Z'),
+      receipt('openai','2026-12-04','USD','99','2026-12-05T23:59:59.999Z'),
+      receipt('oci','2026-12-03','EUR','100','2026-12-05T23:59:59.999Z')
+    ]);
+    await runCron('2026-12-05T23:59:59.999Z');
+    assert.deepEqual(await dailyOutbox(DB,'2026-12-06'),[]);
+    await runCron(end);
+    const queued = await dailyOutbox(DB,'2026-12-06');
+    assert.deepEqual(queued.map(({channel,state,attempts})=>[channel,state,attempts]),[['discord','pending',0],['slack','pending',0]]);
+    assert.equal(queued[0].payload,queued[1].payload);
+    const snapshot = JSON.parse(queued[0].payload);
+    assert.deepEqual(dailySources(snapshot),{
+      openai:[{provider:'openai',currency:'USD',amount:'0',observedDays:1,window:datedCostWindow('2026-12-03','2026-12-04',1),status:'complete'}],
+      oci:[{provider:'oci',currency:'EUR',amount:exact,observedDays:1,window:datedCostWindow('2026-12-02','2026-12-03',1),status:'complete'}]
+    });
+    assert.equal(snapshot.startDate,'2026-12-05');
+    assert.equal(snapshot.endDate,'2026-12-06');
+    assert.deepEqual(snapshot.counts.failures,{count:1,atLeast:false});
+    assert.ok(snapshot.costs.every(row=>row.provider!=='oci'));
+    assert.ok(Buffer.byteLength(queued[0].payload)<=8192);
+
+    await DB.prepare("INSERT INTO fixture_rate_limits VALUES ('slack')").run();
+    await runCron(end);
+    const waiting = await dailyOutbox(DB,'2026-12-06');
+    assert.deepEqual(waiting.map(({channel,state,attempts})=>[channel,state,attempts]),[['discord','sent',1],['slack','pending',1]]);
+    assert.equal(waiting[1].dueAt,Date.parse('2026-12-06T00:05:00.000Z'));
+    await DB.batch([
+      receipt('openai','2026-12-03','USD','41','2026-12-06T00:01:00.000Z'),
+      receipt('oci','2026-12-02','EUR','42','2026-12-06T00:01:00.000Z')
+    ]);
+    await runCron('2026-12-06T00:04:59.999Z');
+    assert.deepEqual(await dailyOutbox(DB,'2026-12-06'),waiting);
+    await runCron('2026-12-06T00:05:00.000Z');
+    const sent = await dailyOutbox(DB,'2026-12-06');
+    assert.deepEqual(sent.map(({channel,state,attempts,payload})=>[channel,state,attempts,payload]),
+      [['discord','sent',1,queued[0].payload],['slack','sent',2,queued[0].payload]]);
+    const attempts = await DB.prepare('SELECT channel,payload FROM fixture_deliveries ORDER BY channel,rowid').all().then(({results})=>results);
+    assert.deepEqual(attempts.map(({channel})=>channel),['discord','slack','slack']);
+    assert.equal(attempts[1].payload,attempts[2].payload);
+    const message = JSON.parse(attempts[0].payload).content;
+    assert.equal(message,JSON.parse(attempts[1].payload).text);
+    const openaiLine = message.split('\n').find(line=>line.includes('OpenAI Costs API')) ?? '';
+    const ociLine = message.split('\n').find(line=>line.includes('OCI')) ?? '';
+    assert.match(openaiLine,/Dec(?:ember)? 3\b.*UTC/u);
+    assert.match(openaiLine,/USD\s+0(?:\.0+)?(?![\d.])/u);
+    assert.match(ociLine,/Dec(?:ember)? 2\b.*UTC/u);
+    assert.match(ociLine,/-EUR\s+1\.000000000000000005(?![\d.])/u);
+    for (const line of [openaiLine,ociLine]) assert.match(line,/1\s*(?:\/|of)\s*1/u);
+
+    await runCron('2026-12-07T00:05:00.000Z');
+    const next = await dailyOutbox(DB,'2026-12-07');
+    assert.equal(next.length,2);
+    const nextSnapshot = JSON.parse(next[0].payload);
+    assert.deepEqual(dailySources(nextSnapshot),{
+      openai:[{provider:'openai',currency:'USD',amount:null,observedDays:0,window:datedCostWindow('2026-12-04','2026-12-05',1),status:'unavailable'}],
+      oci:[{provider:'oci',currency:'EUR',amount:null,observedDays:0,window:datedCostWindow('2026-12-03','2026-12-04',1),status:'unavailable'}]
+    });
+    assert.equal(nextSnapshot.startDate,'2026-12-06');
+    assert.equal(nextSnapshot.endDate,'2026-12-07');
+    assert.deepEqual(nextSnapshot.counts.failures,{count:1,atLeast:false});
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_unexpected_fetches').first('count'),0);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_failed_enqueues').first('count'),0);
+  });
+});
+
+test('daily London digests use zero or two UTC cost dates across DST changes', {timeout:45_000}, async () => {
+  const httpTime = '2026-03-29T12:00:00.000Z';
+  await withOfflineReportWorker(httpTime,async fixture => {
+    const {DB,runCron} = fixture;
+    await configureDailyReport(fixture,httpTime,'Europe/London');
+    const receipt = await dailyReceiptFixture(DB,httpTime);
+    await DB.batch([
+      receipt('openai','2026-03-27','EUR','90','2026-03-29T00:00:00.000Z'),
+      receipt('oci','2026-03-26','USD','91','2026-03-29T00:00:00.000Z'),
+      receipt('openai','2026-10-22','EUR','2.5','2026-10-24T00:00:00.000Z'),
+      receipt('oci','2026-10-21','USD','0','2026-10-24T00:00:00.000Z'),
+      receipt('oci','2026-10-22','USD','3.125000000000000009','2026-10-25T00:00:00.000Z')
+    ]);
+    await runCron('2026-03-29T23:05:00.000Z');
+    const spring = await dailyOutbox(DB,'2026-03-30');
+    assert.equal(spring.length,2);
+    const noDays = JSON.parse(spring[0].payload);
+    assert.equal(noDays.startDate,'2026-03-29');
+    assert.equal(noDays.endDate,'2026-03-30');
+    assert.deepEqual(dailySources(noDays),{
+      openai:[{provider:'openai',currency:null,amount:null,observedDays:0,window:datedCostWindow('2026-03-27','2026-03-27',0),status:'no_closed_days'}],
+      oci:[{provider:'oci',currency:null,amount:null,observedDays:0,window:datedCostWindow('2026-03-26','2026-03-26',0),status:'no_closed_days'}]
+    });
+    await runCron('2026-03-29T23:10:00.000Z');
+    assert.ok((await dailyOutbox(DB,'2026-03-30')).every(({state})=>state==='sent'));
+
+    await runCron('2026-10-26T00:05:00.000Z');
+    const autumn = await dailyOutbox(DB,'2026-10-26');
+    assert.equal(autumn.length,2);
+    const twoDays = JSON.parse(autumn[0].payload);
+    assert.equal(twoDays.startDate,'2026-10-25');
+    assert.equal(twoDays.endDate,'2026-10-26');
+    assert.deepEqual(dailySources(twoDays),{
+      openai:[{provider:'openai',currency:'EUR',amount:'2.5',observedDays:1,window:datedCostWindow('2026-10-22','2026-10-24',2),status:'partial'}],
+      oci:[{provider:'oci',currency:'USD',amount:'3.125000000000000009',observedDays:2,window:datedCostWindow('2026-10-21','2026-10-23',2),status:'complete'}]
+    });
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_unexpected_fetches').first('count'),0);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_failed_enqueues').first('count'),0);
+  });
 });

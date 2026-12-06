@@ -38,7 +38,8 @@ type SourceReportCost<Source extends AdditionalScheduledCostEvidence['provider']
 type AdditionalReportCost = SourceReportCost<keyof typeof additionalCostSourceKeys>;
 type BillingReportCost = SourceReportCost<keyof typeof billingCostSourceKeys>;
 type AimlapiReportCost = SourceReportCost<'aimlapi'>;
-type NativeReportCost = AdditionalReportCost | BillingReportCost | AimlapiReportCost;
+type OciDailyReportCost = SourceReportCost<'oci'>;
+type NativeReportCost = AdditionalReportCost | BillingReportCost | AimlapiReportCost | OciDailyReportCost;
 type LegacyReportCost = ReportAmount & {provider: Provider};
 type ReportCost = LegacyReportCost | NativeReportCost;
 
@@ -54,6 +55,7 @@ export interface ReportSnapshot {
   additionalCosts?: AdditionalReportCost[];
   billingCosts?: BillingReportCost[];
   aimlapiCosts?: AimlapiReportCost[];
+  ociDailyCosts?: OciDailyReportCost[];
   moreCosts: boolean;
   renewalStartDate?: string;
   renewalEndDate?: string;
@@ -173,7 +175,7 @@ function fitSnapshotCosts(snapshot: ReportSnapshot, costs: ReportCost[]): Report
   let remaining = snapshotLimit - JSON.stringify(snapshot).length;
   for (const cost of costs) {
     const key = !('window' in cost) ? 'costs' : cost.provider==='aimlapi' ? 'aimlapiCosts'
-      : Object.hasOwn(billingCostSourceKeys,cost.provider) ? 'billingCosts' : 'additionalCosts';
+      : cost.provider==='oci' ? 'ociDailyCosts' : Object.hasOwn(billingCostSourceKeys,cost.provider) ? 'billingCosts' : 'additionalCosts';
     const rows: ReportCost[] | undefined = snapshot[key];
     const overhead = rows ? Number(rows.length > 0) : `,"${key}":[]`.length;
     const size = JSON.stringify(cost).length + overhead;
@@ -190,7 +192,7 @@ function fitSnapshotCosts(snapshot: ReportSnapshot, costs: ReportCost[]): Report
 }
 
 export async function loadScheduledReport(db: D1Database, window: ScheduledReportWindow,
-  severity: ReportSeverity, now: number): Promise<ReportSnapshot> {
+  severity: ReportSeverity, now: number, cadence?: ReportCadence): Promise<ReportSnapshot> {
   // A UTC cost bucket belongs to the report if it closes in (startAt, endAt]. Both floors
   // therefore identify its charge-date bounds. Event dates instead use [startAt, endAt).
   const costStart = utcMidnight(Date.parse(window.startAt));
@@ -199,13 +201,14 @@ export async function loadScheduledReport(db: D1Database, window: ScheduledRepor
   const start = utcDate(costStart), end = utcDate(costEnd);
   const observedThrough = new Date(now).toISOString();
   const renewalStartDate = utcDate(now), renewalEndDate = utcDate(utcMidnight(now) + 7 * dayMs);
+  const legacyProviders:readonly Provider[] = cadence==='daily' ? ['anthropic'] : ['anthropic','oci'];
   const [counts,renewals,costs,additionalEvidence] = await Promise.all([
     loadEventCounts(db,window,severity),
     severity === 'all' ? loadRenewalCount(db,renewalStartDate,renewalEndDate) : null,
-    Promise.all((Object.keys(providers) as Provider[]).map(async provider => costDays
+    Promise.all(legacyProviders.map(async provider => costDays
       ? reportAmounts(await loadDailyCostEvidence(db,{provider,start,end,observedThrough})).map(amount => ({provider,...amount}))
       : [])),
-    loadAdditionalScheduledCostEvidence(db,window,observedThrough).catch(() => null)
+    loadAdditionalScheduledCostEvidence(db,window,observedThrough,cadence).catch(() => null)
   ]);
 
   const snapshot: ReportSnapshot = {
@@ -239,7 +242,7 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
     if (atLeast) number = count === 0 ? t(locale,'common.unknown') : t(locale,'scheduledReports.atLeast',{count:number});
     return `${t(locale,`scheduledReports.${category}`)} · ${number}`;
   };
-  const sourceCosts = [...(snapshot.additionalCosts ?? []),...(snapshot.billingCosts ?? []),...(snapshot.aimlapiCosts ?? [])];
+  const sourceCosts = [...(snapshot.additionalCosts ?? []),...(snapshot.billingCosts ?? []),...(snapshot.aimlapiCosts ?? []),...(snapshot.ociDailyCosts ?? [])];
   const expanded = sourceCosts.length > 0;
   const fixedStart = [
     t(locale,'scheduledReports.messageTitle',{cadence:t(locale,`scheduledReports.${cadence}`)}),
@@ -266,7 +269,7 @@ export function formatScheduledReport(locale: Locale, origin: string, cadence: R
   const allCostLines = expanded ? prioritizeProviders([...sourceCosts,...snapshot.costs]).map(cost => {
     const additional = 'window' in cost;
     const window = additional ? cost.window : legacyWindow;
-    const basis = additional ? t(locale,costSourceKeys[cost.provider]) : providers[cost.provider];
+    const basis = additional && cost.provider!=='oci' ? t(locale,costSourceKeys[cost.provider]) : providers[cost.provider];
     const {currency,amount,observedDays} = cost;
     if (additional && cost.status === 'no_closed_days') {
       return t(locale,'scheduledReports.costSourceNoDays',{basis,timeZone:window.timeZone});

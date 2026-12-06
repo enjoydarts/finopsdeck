@@ -221,7 +221,7 @@ export async function runScheduler(env: Env): Promise<void> {
     try {
       const window = buildScheduledReportWindow(scheduledReport, now);
       if (window) {
-        const report = await loadScheduledReport(env.DB, window, scheduledReport.severity, now);
+        const report = await loadScheduledReport(env.DB, window, scheduledReport.severity, now, scheduledReport.cadence);
         await enqueueScheduledReport(env.DB, scheduledReport, window, JSON.stringify(report), now);
       } else {
         await rescheduleInvalidScheduledReport(env.DB, scheduledReport, now);

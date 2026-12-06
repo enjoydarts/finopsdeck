@@ -3,17 +3,17 @@ import { utcDailyReportedCostSources } from '../../../../../packages/providers/s
 import { loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { connectionLimit } from './connection-limit.ts';
-import { loadDailyCostEvidence, type DailyCostEvidenceReport } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadOpenAiComparisonEvidence, type DailyCostEvidenceReport } from './daily-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount } from './openrouter-activity-evidence.ts';
-import type { ScheduledReportWindow } from './scheduled-reports.ts';
+import type { ReportCadence, ScheduledReportWindow } from './scheduled-reports.ts';
 import { loadVercelCostEvidence } from './vercel-cost-evidence.ts';
 
 const dayMs = 86_400_000;
 const maxDays = 32; // A monthly cadence can cross an extra native midnight when time zones change offset.
 const providers = ['openai','openrouter','vercel','cloudflare','github','moonshot','aimlapi'] as const;
-type Provider = typeof providers[number];
+type Provider = typeof providers[number] | 'oci';
 type Boundaries = Pick<ScheduledReportWindow,'startAt'|'endAt'>;
 interface NativeWindow {
   startDate:string;
@@ -27,14 +27,14 @@ export interface AdditionalScheduledCostEvidence {
   evidence:DailyCostEvidenceReport|null;
 }
 
-function nativeWindow({startAt,endAt}:Boundaries,timeZone:NativeWindow['timeZone']):NativeWindow {
+function nativeWindow({startAt,endAt}:Boundaries,timeZone:NativeWindow['timeZone'],placementDays=0):NativeWindow {
   // The charge dates closing in (startAt,endAt] form [nativeDate(startAt),nativeDate(endAt)).
   // A Pacific midnight always has the same UTC date label as the Pacific date it opens.
   const date = (at:string) => {
     if (timeZone==='America/Los_Angeles') return previousPacificDay(at).periodEnd.slice(0,10);
     // The Kimi daily-bill API defines its reporting calendar at UTC+08:00.
     const offset = timeZone==='Asia/Shanghai' ? 8*3_600_000 : 0;
-    return new Date(Date.parse(at)+offset).toISOString().slice(0,10);
+    return new Date(Date.parse(at)+offset-placementDays*dayMs).toISOString().slice(0,10);
   };
   const startDate=date(startAt),endDate=date(endAt);
   return {startDate,endDate,timeZone,days:(Date.parse(endDate)-Date.parse(startDate))/dayMs};
@@ -68,7 +68,7 @@ async function openRouterEvidence(db:D1Database,window:NativeWindow,asOf:string)
   return {state:'ready',connection:{id,label},currencies:['USD'],rows};
 }
 
-async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,observedThrough:string) {
+async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,observedThrough:string,daily:boolean) {
   if (!(window.days>0 && window.days<=maxDays)) return null;
   const start=window.startDate,end=window.endDate;
   const range={start,end,observedThrough};
@@ -80,6 +80,13 @@ async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,
   if (provider==='vercel') return loadVercelCostEvidence(db,{start,end},observedThrough);
   if (provider==='openrouter') return openRouterEvidence(db,window,observedThrough);
   if (provider==='aimlapi') return loadAimlapiPostedCostEvidence(db,start,end,observedThrough);
+  if (provider==='oci') {
+    const evidence=await loadDailyCostEvidence(db,{provider,...range,canonicalObservedAt:true,limitReportedAmount:true,limitInput:true});
+    // OCI's maturity/withdrawal checks run after ranking the day's candidate receipts.
+    const rows=evidence.rows.filter(({date})=>Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date);
+    return {...evidence,rows};
+  }
+  if (daily) return loadOpenAiComparisonEvidence(db,range);
   const evidence=await loadDailyCostEvidence(db,{provider,start,end,observedThrough,canonicalObservedAt:true,limitReportedAmount:true});
   const lag=utcDailyReportedCostSources.openai.maturityDays*dayMs;
   const asOf=Date.parse(observedThrough);
@@ -90,17 +97,22 @@ async function readProvider(db:D1Database,provider:Provider,window:NativeWindow,
   return {...evidence,rows};
 }
 
-export async function loadAdditionalScheduledCostEvidence(db:D1Database,boundaries:Boundaries,observedThrough:string):
+export async function loadAdditionalScheduledCostEvidence(db:D1Database,boundaries:Boundaries,observedThrough:string,cadence?:ReportCadence):
 Promise<AdditionalScheduledCostEvidence[]> {
   // Connection creation enforces a workspace-wide limit. Bound this single inventory scan even for imported data.
   const {results}=await db.prepare(`SELECT provider_id AS provider FROM connections LIMIT ${connectionLimit+1}`).all<{provider:string}>();
   if (results.length>connectionLimit) throw new RangeError('connection_limit_exceeded');
   const existing=new Set(results.map(row=>row.provider));
   const through=new Date(observedThrough).toISOString();
-  return Promise.all(providers.filter(provider=>existing.has(provider)).map(async provider=>{
-    const window=nativeWindow(boundaries,provider==='vercel' ? 'America/Los_Angeles' : provider==='moonshot' ? 'Asia/Shanghai' : 'UTC');
+  const daily=cadence==='daily';
+  const datedProviders:readonly Provider[]=daily ? [...providers,'oci'] : providers;
+  return Promise.all(datedProviders.filter(provider=>existing.has(provider)).map(async provider=>{
+    const timeZone=provider==='vercel' ? 'America/Los_Angeles' : provider==='moonshot' ? 'Asia/Shanghai' : 'UTC';
+    // Place mature UTC charges a day later to leave one UTC day for collection.
+    const placementDays=daily && (provider==='openai' || provider==='oci') ? utcDailyReportedCostSources[provider].maturityDays+1 : 0;
+    const window=nativeWindow(boundaries,timeZone,placementDays);
     try {
-      const evidence=await readProvider(db,provider,window,through);
+      const evidence=await readProvider(db,provider,window,through,daily);
       return {provider,window,evidence};
     } catch {
       return {provider,window,evidence:null};

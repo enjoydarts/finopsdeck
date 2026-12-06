@@ -38,7 +38,7 @@ function fixture() {
       VALUES (?,?,'Private connection name','connected','2026-01-01',0)`).run(id,provider);
   }
   function reading(provider: 'anthropic' | 'oci', date: string, amount: string, options: {
-    key?: string; currency?: string; revision?: string; completeness?: string; account?: string;
+    key?: string; currency?: string; revision?: string; completeness?: string; account?: string; observedAt?: string;
   } = {}) {
     const oci = provider === 'oci';
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,source_revision,source_type,mapping_version,
@@ -46,7 +46,7 @@ function fixture() {
       VALUES (?,?,?,'provider_api',?,?,?,?,?,?,?,?,'daily','account',?,?)`)
       .run(provider,options.key ?? date,oci ? null : options.revision ?? dateAt(date,1),provider+'/1',
         oci ? ociCostAnalysisRef : anthropicAnalyticsCostRef,oci ? options.account ?? 'private-tenancy' : null,options.currency ?? 'USD',
-        dateAt(date),dateAt(date,1),amount,provider+'.daily_cost',options.completeness ?? 'complete',new Date(now).toISOString());
+        dateAt(date),dateAt(date,1),amount,provider+'.daily_cost',options.completeness ?? 'complete',options.observedAt ?? new Date(now).toISOString());
   }
   return {sql,db,plans,connect,reading,[Symbol.dispose]:() => sql.close()};
 }
@@ -112,6 +112,44 @@ test('snapshots supplemental cost coverage, exact native amounts, and ambiguous 
   assert.ok(report.costs.every(row => row.provider === 'anthropic' || row.provider === 'oci'));
   assert.equal(Object.hasOwn(report,'billingCosts'),false);
   assert.doesNotMatch(JSON.stringify(report),/private|https:\/\//i);
+});
+
+test('stores daily OCI and OpenAI charge dates apart from the common event reporting dates',async()=>{
+  const {loadScheduledReport,formatScheduledReport}=await import('../src/lib/server/scheduled-report-data.ts');
+  using f=fixture();
+  f.connect('openai');
+  f.connect('oci');
+  const firstDate='2026-12-05';
+  const after='2026-12-06';
+  const daily={startDate:firstDate,endDate:after,startAt:dateAt(firstDate),endAt:dateAt(after),nextRunAt:Date.parse(dateAt(after,1))};
+  const observedAt='2026-12-05T06:00:00.000Z';
+  f.reading('oci','2026-12-02','-1.000000000000000005',{currency:'EUR',observedAt});
+  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('openai','receipt','openai/1','provider_api',?,'USD',?,?,'0','openai.daily_cost','daily','account','complete',?)`)
+    .run(openaiOrganizationCostRef,dateAt('2026-12-03'),dateAt('2026-12-04'),observedAt);
+  f.sql.prepare(`INSERT INTO alerts(id,connection_id,kind,created_at,resolved_at)
+    VALUES ('inside','oci','connection_failed',?,?),
+      ('outside','oci','connection_failed',?,NULL)`).run(dateAt(firstDate),dateAt(firstDate),dateAt(after));
+  const saved=await loadScheduledReport(f.db,daily,'critical',Date.parse(dateAt(after)),'daily');
+  assert.equal(saved.costStartDate,firstDate);
+  assert.equal(saved.costEndDate,after);
+  assert.deepEqual(saved.counts.failures,{count:1,atLeast:false});
+  assert.ok(saved.costs.every(({provider})=>provider!=='oci'));
+  assert.deepEqual(saved.additionalCosts,[{provider:'openai',currency:'USD',amount:'0',observedDays:1,status:'complete',
+    window:{startDate:'2026-12-03',endDate:'2026-12-04',timeZone:'UTC',days:1}}]);
+  assert.deepEqual(saved.ociDailyCosts,[{provider:'oci',currency:'EUR',amount:'-1.000000000000000005',observedDays:1,status:'complete',
+    window:{startDate:'2026-12-02',endDate:'2026-12-03',timeZone:'UTC',days:1}}]);
+
+  const serialized=JSON.stringify(saved);
+  const message=formatScheduledReport('en','https://example.invalid','daily','UTC',JSON.parse(serialized));
+  assert.match(message,/^OpenAI Costs API · Dec 3, 2026 – Dec 3, 2026 \(UTC\) · USD 0.00 · 1\/1 days covered$/m);
+  assert.match(message,/^OCI · Dec 2, 2026 – Dec 2, 2026 \(UTC\) · -EUR 1.000000000000000005 · 1\/1 days covered$/m);
+  f.sql.exec("UPDATE cost_records SET reported_cost='777' WHERE connection_id IN ('openai','oci')");
+  assert.equal(formatScheduledReport('en','https://example.invalid','daily','UTC',JSON.parse(serialized)),message);
+  const legacy=await loadScheduledReport(f.db,daily,'critical',now,'weekly');
+  assert.equal(legacy.ociDailyCosts,undefined);
+  assert.ok(legacy.costs.some(({provider})=>provider==='oci'));
 });
 
 test('stores the three new billing providers in a separate optional snapshot field', async () => {
@@ -328,6 +366,25 @@ test('accounts for all cost arrays at exactly 8 KiB and drops a row on a one-byt
   assert.equal(over.costs.some(row => row.currency === 'ZAR'),false);
   assert.deepEqual(over.additionalCosts,exact.additionalCosts);
   assert.deepEqual(over.billingCosts,exact.billingCosts);
+});
+
+test('daily dated OCI rows share the 8 KiB snapshot and 1999-character delivery limits',async()=>{
+  const {loadScheduledReport,formatScheduledReport}=await import('../src/lib/server/scheduled-report-data.ts');
+  using f=fixture();
+  f.connect('oci');
+  const observedAt='2026-12-05T00:00:00.000Z';
+  const startDate='2026-12-05',endDate='2026-12-06';
+  const daily={startDate,endDate,startAt:dateAt(startDate),endAt:dateAt(endDate),nextRunAt:Date.parse(dateAt(endDate,1))};
+  const currencies=Intl.supportedValuesOf('currency').slice(0,64);
+  for (const currency of currencies) f.reading('oci','2026-12-02','0.'+'1'.repeat(200),{key:currency,currency,observedAt});
+  const snapshot=await loadScheduledReport(f.db,daily,'critical',Date.parse(daily.endAt),'daily');
+  assert.ok(snapshot.ociDailyCosts && snapshot.ociDailyCosts.length>0 && snapshot.ociDailyCosts.length<currencies.length);
+  assert.equal(snapshot.moreCosts,true);
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshot))<=8192);
+  const message=formatScheduledReport('en','https://example.invalid','daily','UTC',snapshot);
+  assert.ok(message.length<=1999);
+  assert.match(message,/^OCI · Dec 2, 2026 – Dec 2, 2026 \(UTC\)/m);
+  assert.ok(message.includes(t('en','scheduledReports.moreCosts')));
 });
 
 test('counts created and opened events within the local window, excluding fixtures and omitting warnings in critical mode', async () => {

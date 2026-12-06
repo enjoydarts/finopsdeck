@@ -4,9 +4,10 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
-import { accountKey, aimlapiWalletCharge, moonshotDailyCharge, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, aimlapiWalletCharge, moonshotDailyCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { openRouterActivityMetric, openRouterActivitySourceRef } from '../src/lib/server/openrouter-activity-evidence.ts';
+import { buildScheduledReportWindow,type ReportCadence } from '../src/lib/server/scheduled-reports.ts';
 import { vercelBilledMetric, vercelChargeDocs } from '../src/lib/server/vercel-billing-coverage.ts';
 
 const midnight = (date:string) => date+'T00:00:00.000Z';
@@ -56,6 +57,13 @@ function fixture() {
       VALUES ('openai',?,'openai/1','provider_api',?,?,?,?,?, 'openai.daily_cost','daily','account',?,?)`)
       .run(JSON.stringify([date,observedAt,currency]),openaiOrganizationCostRef,currency,midnight(date),next(date),amount,completeness,observedAt);
   }
+  function oci(date:string,amount:string,observedAt:string,{currency='USD',completeness='complete',
+    payer='a'.repeat(64),key=observedAt}:{currency?:string;completeness?:string;payer?:string;key?:string}={}) {
+    sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('oci',?,'oci/1','provider_api',?,?,?,?,?,?,'oci.daily_cost','daily','account',?,?)`)
+      .run(JSON.stringify([date,currency,key]),ociCostAnalysisRef,payer,currency,midnight(date),next(date),amount,completeness,observedAt);
+  }
   function activity(date:string,amount:string,proof:string|null) {
     const start=midnight(date),end=next(date);
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
@@ -96,11 +104,11 @@ function fixture() {
       .run(id,JSON.stringify([moonshotDailyCharge,payer,date]),amount===null?'moonshot/empty_daily_bill':'moonshot/1',
         ref,payer,currency,periodStart,periodEnd,date,amount,moonshotDailyCharge,amount===null?'unknown':'complete',observedAt??readyAt);
   }
-  async function read(window=november,through=asOf) {
+  async function read(window=november,through=asOf,cadence?:ReportCadence) {
     const {loadAdditionalScheduledCostEvidence} = await import('../src/lib/server/scheduled-report-cost-evidence.ts');
-    return loadAdditionalScheduledCostEvidence(db,window,through);
+    return loadAdditionalScheduledCostEvidence(db,window,through,cadence);
   }
-  return {sql,plans,connect,wallet,posted,openai,activity,billed,cloudflare,github,kimi,read,[Symbol.dispose]:()=>sql.close()};
+  return {sql,plans,connect,wallet,posted,openai,oci,activity,billed,cloudflare,github,kimi,read,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('AI/ML API scheduled evidence counts exact posted charges and zero in the same verified USD wallet only',async()=>{
@@ -139,6 +147,136 @@ test('an unrelated or empty workspace needs only the inventory read',async () =>
   f.connect('oci');
   assert.deepEqual(await f.read(),[]);
   assert.equal(f.plans.length,1);
+});
+
+const utcDaily={startAt:midnight('2026-12-05'),endAt:midnight('2026-12-06')};
+const dailyAsOf='2026-12-06T00:01:00.000Z';
+
+test('daily UTC placement finds the older OpenAI and OCI charge dates without weakening receipt maturity',async()=>{
+  using f=fixture();
+  f.connect('openai');
+  f.connect('oci');
+  const early='2026-12-04T23:59:59.999Z';
+  const cutoff=midnight('2026-12-05');
+  const later='2026-12-05T09:00:00.000Z';
+  const future='2026-12-06T00:01:00.001Z';
+  f.openai('2026-12-03','99',early,'EUR');
+  f.oci('2026-12-02','99',early,{currency:'EUR'});
+  const before=await f.read(utcDaily,dailyAsOf,'daily');
+  assert.deepEqual(before.map(({provider,window,evidence})=>[provider,window.startDate,window.endDate,evidence?.rows.length]),[
+    ['openai','2026-12-03','2026-12-04',0],['oci','2026-12-02','2026-12-03',0]
+  ]);
+
+  assert.equal(f.plans.length,3,'inventory plus one indexed read per provider');
+  const plans=f.plans.slice(1).flat();
+  for (const index of ['cost_records_openai_charge_days','oci_cost_anomaly_scope_by_day']) {
+    assert.ok(plans.includes(`SEARCH m USING INDEX ${index} (connection_id=? AND charge_period_start>? AND charge_period_start<?)`));
+  }
+
+  f.openai('2026-12-03','0',cutoff,'USD');
+  f.oci('2026-12-02','0',cutoff);
+  f.openai('2026-12-03','900',future,'USD');
+  f.oci('2026-12-02','900',future);
+  const at=await f.read(utcDaily,dailyAsOf,'daily');
+  assert.deepEqual(at.map(({evidence})=>evidence?.rows.map(({currency,amount})=>[currency,amount])),
+    [[['USD','0']],[['USD','0']]]);
+
+  const credit='-1.000000000000000005';
+  f.openai('2026-12-03',credit,later,'EUR');
+  f.oci('2026-12-02',credit,later,{currency:'EUR'});
+  const revised=await f.read(utcDaily,dailyAsOf,'daily');
+  assert.deepEqual(revised.map(({evidence})=>evidence?.rows.map(({currency,amount})=>[currency,amount])),
+    [[['EUR',credit]],[['EUR',credit]]]);
+  assert.deepEqual((await f.read(utcDaily,'2026-12-06T00:02:00.000Z','daily')).map(({window})=>window),revised.map(({window})=>window));
+
+  for (const cadence of ['weekly','monthly'] as const) {
+    const unchanged=await f.read(utcDaily,dailyAsOf,cadence);
+    assert.deepEqual(unchanged.map(({provider,window})=>[provider,window.startDate,window.endDate]),
+      [['openai','2026-12-05','2026-12-06']]);
+  }
+
+});
+
+test('daily OCI and OpenAI do not revive tied, partial, withdrawn, or unsafe ledger evidence',async()=>{
+  using f=fixture();
+  f.connect('openai');
+  f.connect('oci');
+  const cutoff=midnight('2026-12-05');
+  const later='2026-12-05T12:00:00.000Z';
+  f.openai('2026-12-03','1',cutoff);
+  f.oci('2026-12-02','1',cutoff);
+  f.openai('2026-12-03','1',cutoff,'EUR');
+  f.oci('2026-12-02','7',cutoff,{key:'duplicate'});
+  const read=()=>f.read(utcDaily,dailyAsOf,'daily');
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.rows),[[],[]]);
+  f.openai('2026-12-03','0',later);
+  f.oci('2026-12-02','0',later);
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.rows[0]?.amount),['0','0']);
+
+  const partial='2026-12-05T13:00:00.000Z';
+  f.openai('2026-12-03','25',partial,'USD','partial');
+  f.oci('2026-12-02','25',partial,{completeness:'partial'});
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.rows),[[],[]]);
+
+  const withheld='2026-12-05T14:00:00.000Z';
+  f.openai('2026-12-03','3',withheld);
+  f.oci('2026-12-02','3',withheld);
+  f.sql.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)').run('openai','2026-12-03',withheld);
+  f.sql.prepare('INSERT INTO oci_cost_empty_receipts VALUES (?,?,?)').run('oci','2026-12-02',withheld);
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.rows),[[],[]]);
+  f.openai('2026-12-03','0','2026-12-05T15:00:00.000Z');
+  f.oci('2026-12-02','0','2026-12-05T15:00:00.000Z');
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.rows[0]?.amount),['0','0']);
+  f.oci('2026-12-02','1','2026-12-05T16:00:00.000Z',{currency:'EUR',payer:'b'.repeat(64)});
+  f.connect('openai','other-openai');
+  assert.deepEqual((await read()).map(({evidence})=>evidence?.state),['ambiguous_scope','ambiguous_scope']);
+});
+
+test('daily OCI input cap fails closed before ranking its report rows',async()=>{
+  using f=fixture();
+  f.connect('oci');
+  const start=Date.parse(midnight('2026-12-05'));
+  for (let revision=0;revision<512;revision++) {
+    f.oci('2026-12-02','1',new Date(start+revision).toISOString());
+  }
+  const read=()=>f.read(utcDaily,dailyAsOf,'daily');
+  assert.equal((await read())[0]?.evidence?.rows[0]?.amount,'1');
+  f.oci('2026-12-02','2',new Date(start+512).toISOString());
+  assert.equal((await read())[0]?.evidence?.state,'too_many');
+});
+
+test('daily London DST placement has no gaps or repeated charge dates',async()=>{
+  using f=fixture();
+  f.connect('openai');
+  f.connect('oci');
+  const windows=async(cutoffs:string[])=>{
+    const costWindows=[];
+    for (const iso of cutoffs) {
+      const nextRunAt=Date.parse(iso);
+      const boundaries=buildScheduledReportWindow({cadence:'daily',mode:'active',severity:'all',timeZone:'Europe/London',
+        revision:'fixture',lastPeriodEnd:null,nextRunAt},nextRunAt);
+      assert.ok(boundaries);
+      const number=f.plans.length;
+      const evidence=await f.read(boundaries,iso,'daily');
+      if (evidence.every(({window})=>window.days===0)) {
+        assert.equal(f.plans.length-number,1,'zero-day interval reads inventory only');
+      }
+      costWindows.push(evidence.map(({window})=>window));
+    }
+    return costWindows;
+  };
+  const spring=await windows(['2026-03-29T00:00:00Z','2026-03-29T23:00:00Z','2026-03-30T23:00:00Z']);
+  const autumn=await windows(['2026-10-24T23:00:00Z','2026-10-26T00:00:00Z','2026-10-27T00:00:00Z']);
+  for (const change of [spring,autumn]) {
+    assert.equal(change.length,3);
+    for (const source of [0,1]) {
+      assert.equal(change[0]?.[source]?.endDate,change[1]?.[source]?.startDate);
+      assert.equal(change[1]?.[source]?.endDate,change[2]?.[source]?.startDate);
+    }
+  }
+  assert.deepEqual(spring[1]?.map(({days})=>days),[0,0]);
+  assert.deepEqual(autumn[1]?.map(({startDate,endDate,days})=>[startDate,endDate,days]),
+    [['2026-10-22','2026-10-24',2],['2026-10-21','2026-10-23',2]]);
 });
 
 test('OpenAI uses the latest local revision as of generation and requires a mature acquisition',async () => {
