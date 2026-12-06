@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "지정한 연결에 저장된 Neon 컴퓨팅 비용 추정치를 읽습니다.",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "공개 정가로 Neon 조직의 컴퓨팅 비용 소계를 추정합니다. 세금, 할인 및 다른 제품 비용은 제외됩니다. 실제 청구 금액은 Neon 청구서를 확인하세요.",
+  "neonCompute.scopeRequired": "FinOpsDeck에서 Neon 조직 전체에 대한 접근 권한을 확인할 수 없습니다. 활성 상태인 조직 관리자의 개인 API 키 또는 조직 전체에 접근할 수 있는 API 키를 사용하세요. 조직 API 키로 프로젝트가 하나만 표시되면 관리자의 개인 API 키를 사용하세요.",
   "neonCompute.subtotal": "컴퓨팅 비용 추정 소계",
   "neonCompute.title": "Neon 컴퓨팅 비용 추정치",
   "neonCompute.unavailable": "사용량을 확인하려면 활성 Neon 연결을 사용할 권한이 필요합니다.",

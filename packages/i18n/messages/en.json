@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "Read the saved Neon compute estimate for one connection.",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "Estimate your Neon organization’s compute subtotal at public list prices. Taxes, discounts, and other products are excluded. See your Neon invoice for actual charges.",
+  "neonCompute.scopeRequired": "FinOpsDeck could not confirm access to the entire Neon organization. Use the personal API key of an active organization admin or an API key for the entire organization. If the organization key shows only one project, use the admin’s personal API key.",
   "neonCompute.subtotal": "Estimated compute subtotal",
   "neonCompute.title": "Neon compute estimate",
   "neonCompute.unavailable": "Checking requires permission to use an active Neon connection.",

@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "Liest die gespeicherte Neon-Compute-Kostenschätzung für eine Verbindung.",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "Schätzen Sie die Zwischensumme der Rechenkosten Ihrer Neon-Organisation anhand der öffentlichen Listenpreise. Steuern, Rabatte und andere Produkte sind ausgeschlossen. Die tatsächlichen Kosten stehen auf Ihrer Neon-Rechnung.",
+  "neonCompute.scopeRequired": "FinOpsDeck konnte den Zugriff auf die gesamte Neon-Organisation nicht bestätigen. Verwende den persönlichen API-Schlüssel eines aktiven Organisationsadministrators oder einen API-Schlüssel mit Zugriff auf die gesamte Organisation. Wenn der Organisationsschlüssel nur ein Projekt anzeigt, verwende den persönlichen API-Schlüssel des Administrators.",
   "neonCompute.subtotal": "Geschätzte Zwischensumme für Rechenkosten",
   "neonCompute.title": "Neon-Schätzung für Rechenkosten",
   "neonCompute.unavailable": "Für die Prüfung benötigen Sie Zugriff auf eine aktive Neon-Verbindung.",

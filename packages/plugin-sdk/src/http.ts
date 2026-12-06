@@ -687,12 +687,19 @@ async function getNeonEvidence(url:URL,credentials:Record<string,string>,fetcher
   }),fetcher,timeoutMs,'neon-evidence')).payload
 }
 
-export async function fetchNeonFreeStorageScopePage(manifest:Manifest,credentials:Record<string,string>,
-  read:'auth'|'members',fetcher:typeof fetch) {
+export async function fetchNeonOrgScopePage(manifest:Manifest,credentials:Record<string,string>,
+  read:'auth'|'members'|'projects',fetcher:typeof fetch) {
   const orgId = neonOrganizationId(manifest,credentials)
-  if (read !== 'auth' && read !== 'members') throw new ProviderError('invalid_response')
-  const path = read === 'auth' ? '/api/v2/auth' : '/api/v2/organizations/' + orgId + '/members'
-  return getNeonEvidence(new URL(path,neonOrigin),credentials,fetcher)
+  let path:string
+  switch (read) {
+    case 'auth': path = '/api/v2/auth'; break
+    case 'members': path = '/api/v2/organizations/' + orgId + '/members'; break
+    case 'projects': path = '/api/v2/projects'; break
+    default: throw new ProviderError('invalid_response')
+  }
+  const url = new URL(path,neonOrigin)
+  if (read === 'projects') url.search = new URLSearchParams({org_id:orgId,limit:'2'}).toString()
+  return getNeonEvidence(url,credentials,fetcher)
 }
 
 export async function fetchNeonBranchPage(manifest:Manifest,credentials:Record<string,string>,projectId:string,

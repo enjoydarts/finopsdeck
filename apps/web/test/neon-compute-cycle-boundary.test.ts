@@ -24,13 +24,14 @@ function quoteFor(ids:string[]):NeonComputeQuote {
 
 function fixture(quote=quoteFor(['alpha','beta'])) {
   const sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial.sql','0013_collection_inventory.sql','0140_neon_compute_quotes.sql','0141_neon_compute_cycle_issues.sql']) {
+  for (const name of ['0001_initial.sql','0013_collection_inventory.sql','0140_neon_compute_quotes.sql','0141_neon_compute_cycle_issues.sql',
+    '0144_neon_organization_compute.sql']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name,import.meta.url),'utf8'));
   }
   sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at,generation,resource_inventory_at) VALUES ('one','neon','Neon','connected',?,0,3,?)")
     .run(periodStart,stamp('11:01'));
   sql.exec("INSERT INTO credentials VALUES ('one','sealed')");
-  sql.prepare("INSERT INTO neon_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible) VALUES ('one',3,?,?,1)").run(stamp('10:28'),JSON.stringify(quote));
+  sql.prepare("INSERT INTO neon_organization_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible) VALUES ('one',3,?,?,1)").run(stamp('10:28'),JSON.stringify(quote));
   const root = sql.prepare("INSERT INTO collection_resources VALUES ('one',?,'name',?)");
   const metric = sql.prepare(`INSERT INTO metric_current
     (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at,period_start,period_end,reset_at)
@@ -54,8 +55,8 @@ test('a completed multi-page inventory and every current project detail agree on
 test('withholds a boundary when the saved quote, credential generation or active connection changes',async()=>{
   for (const change of [
     "UPDATE connections SET generation=4","DELETE FROM credentials","UPDATE connections SET status='paused'",
-    "UPDATE connections SET provider_id='fixture'","DELETE FROM neon_compute_quotes","UPDATE neon_compute_quotes SET cycle_eligible=0",
-    "UPDATE neon_compute_quotes SET quote=json_set(quote,'$.plan','scale')"
+    "UPDATE connections SET provider_id='fixture'","DELETE FROM neon_organization_compute_quotes","UPDATE neon_organization_compute_quotes SET cycle_eligible=0",
+    "UPDATE neon_organization_compute_quotes SET quote=json_set(quote,'$.plan','scale')"
   ]) {
     using f = fixture();
     f.sql.exec(change);

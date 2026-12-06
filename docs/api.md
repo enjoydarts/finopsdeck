@@ -198,13 +198,13 @@ The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and c
 
 ### Neon compute estimate
 
-`GET /api/v1/neon-compute-estimate?connectionId=<uuid>` reads the latest estimate saved for an active Neon connection. An authenticated request with a valid UUID returns `data: null` when no saved estimate is available. The endpoint uses local data and makes no provider request.
+`GET /api/v1/neon-compute-estimate?connectionId=<uuid>` reads the latest estimate with confirmed organization access for an active Neon connection. An authenticated request with a valid UUID returns `data: null` when no qualifying estimate is available. Migration 0144 withholds estimates saved before organization scope was verified. A workspace administrator or owner can run a new manual check with an eligible Neon API key. The endpoint reads local data. [Eligible Neon API keys](audits/neon.md#compute-estimate)
 
 The result uses the method `neon_compute_public_list_price` and includes the selected UTC dates (start inclusive, end exclusive), observed billing-period bounds and plan, and the published rate and source. The total, daily breakdown and project breakdown contain CU-seconds and USD estimates as exact decimal strings. An open billing period has a null `periodEnd`. The estimate covers compute on Launch and Scale. It excludes other products, adjustments, negotiated discounts and taxes. [Neon evidence requirements](audits/neon.md#compute-estimate)
 
 ### Neon compute cycle forecast
 
-`GET /api/v1/neon-compute-cycle?connectionId=<uuid>` reads the local public USD compute forecast and the most recent eligible backtest for one Neon connection. The response includes `data.forecast`, `data.backtest`, and `meta.asOf`. A missing quote or inactive connection has a null forecast. An open quote that cannot qualify returns `unavailable` and a reason. The read does not create an archive or contact Neon.
+`GET /api/v1/neon-compute-cycle?connectionId=<uuid>` reads the local public USD compute forecast and the most recent eligible backtest for one Neon connection. The response includes `data.forecast`, `data.backtest`, and `meta.asOf`. A missing qualifying estimate or inactive connection has a null forecast. An open estimate that cannot qualify returns `unavailable` and a reason. Migration 0144 withholds forecast history saved before organization scope was verified. The endpoint reads local data and returns only existing eligible backtests.
 
 A ready projection specifies the native UTC boundary, the exact covered dates with an exclusive end, the observed subtotal, remaining estimate, total projection, and scenario range as decimal strings. The backtest reports a saved comparison when one is available, or the latest issued forecast while waiting for a complete matching cycle. A comparison includes its observation time and absolute error in the public compute estimate, in source USD. [Evidence and issuance rules](audits/neon.md#compute-billing-cycle-forecast)
 

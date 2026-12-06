@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "讀取指定連線已儲存的 Neon 運算費用估算。",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "以公開定價估算 Neon 組織的運算費用小計。不含稅金、折扣及其他產品費用。實際收費請查閱 Neon 帳單。",
+  "neonCompute.scopeRequired": "FinOpsDeck 無法確認是否具備整個 Neon 組織的存取權。請使用目前有效的組織管理員的個人 API 金鑰，或使用可存取整個組織的 API 金鑰。如果組織金鑰只能顯示一個專案，請使用管理員的個人 API 金鑰。",
   "neonCompute.subtotal": "運算費用估算小計",
   "neonCompute.title": "Neon 運算費用估算",
   "neonCompute.unavailable": "查詢用量需要有權使用有效的 Neon 連線。",

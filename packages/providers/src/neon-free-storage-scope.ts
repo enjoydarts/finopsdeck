@@ -1,5 +1,5 @@
-import {fetchNeonFreeStorageScopePage,instant,object,type Manifest} from '../../plugin-sdk/src/index.ts'
-import {neonAccountCredentials} from './neon-account.ts'
+import {fetchNeonOrgScopePage,instant,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
+import {neonAccountCredentials,neonInventoryPage} from './neon-account.ts'
 import {neonExactInstant} from './neon-time.ts'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -32,20 +32,45 @@ function hasActiveAdmin(payload:unknown,accountId:string,orgId:string,observedAt
 // https://neon.com/docs/reference/api/users/get-auth-details
 // https://neon.com/docs/manage/api-keys#types-of-api-keys
 // https://neon.com/docs/manage/user-permissions#organization-roles
-// The caller counts distinct projects whose org_id matches on the same key's first inventory page.
-// A project-scoped key can access only one project. An org-wide key reaches all its organization's projects.
+// A project-scoped organization key reaches only one project. Use the same key's first inventory
+// page for this proof. Free storage has already read that page during inventory discovery.
+export async function readNeonOrgScopeWitnesses(manifest:Manifest,account:Record<string,string>,observedAt:string,
+  fetcher:typeof fetch,matchingFirstPageCount?:number):Promise<{id:string;createdAt:string}[]|null> {
+  const orgId = account.organizationId!
+  const auth = await fetchNeonOrgScopePage(manifest,account,'auth',fetcher)
+  if (!auth || typeof auth !== 'object' || !('auth_method' in auth) || !('account_id' in auth) ||
+    typeof auth.account_id !== 'string') return null
+  const orgKey = auth.auth_method === 'api_key_org'
+  if (orgKey) {
+    if (auth.account_id !== orgId) return null
+    if (matchingFirstPageCount !== undefined) return matchingFirstPageCount >= 2 ? [] : null
+  } else if (auth.auth_method !== 'api_key_user' || !uuid.test(auth.account_id)) return null
+
+  const proof = await fetchNeonOrgScopePage(manifest,account,orgKey ? 'projects' : 'members',fetcher)
+  try {
+    if (!orgKey) return hasActiveAdmin(proof,auth.account_id,orgId,neonExactInstant(observedAt)) ? [] : null
+    const page = object(proof)
+    const {neonMatchedProjects} = neonInventoryPage(page,orgId,2)
+    if (neonMatchedProjects !== 2 || !Array.isArray(page.projects)) return null
+    return page.projects.map(raw => {
+      const project = object(raw)
+      const id = project.id as string // Validated by neonInventoryPage.
+      return {id,createdAt:neonExactInstant(project.created_at)}
+    })
+  } catch (error) {
+    // Incomplete identity fields cannot establish scope. HTTP errors from the reads above propagate.
+    if (error instanceof ProviderError && error.code === 'invalid_response') return null
+    throw error
+  }
+}
+
 export async function verifyNeonFreeStorageOrgScope(manifest:Manifest,credentials:Record<string,string>,
   matchingFirstPageCount:number,observedAt:string,fetcher:typeof fetch = fetch):Promise<boolean> {
   try {
     if (!Number.isSafeInteger(matchingFirstPageCount) || matchingFirstPageCount < 0) return false
     instant(observedAt,true)
     const account = neonAccountCredentials(manifest,credentials)
-    const orgId = account.organizationId!
-    const auth = object(await fetchNeonFreeStorageScopePage(manifest,account,'auth',fetcher))
-    if (auth.auth_method === 'api_key_org') return auth.account_id === orgId && matchingFirstPageCount >= 2
-    if (auth.auth_method !== 'api_key_user' || typeof auth.account_id !== 'string' || !uuid.test(auth.account_id)) return false
-    const members = await fetchNeonFreeStorageScopePage(manifest,account,'members',fetcher)
-    return hasActiveAdmin(members,auth.account_id,orgId,neonExactInstant(observedAt))
+    return (await readNeonOrgScopeWitnesses(manifest,account,observedAt,fetcher,matchingFirstPageCount)) !== null
   } catch {
     // A failed optional check leaves project readings available without asserting organization-wide coverage.
     return false

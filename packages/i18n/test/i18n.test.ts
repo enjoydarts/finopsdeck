@@ -58,6 +58,17 @@ test('uses separate Simplified and Traditional Chinese messages', () => {
   assert.match(t('zh-TW', 'error.invalidSetupToken'), /設定/);
 });
 
+test('renders localized guidance when a Neon compute check cannot confirm organization access', () => {
+  const key = 'neonCompute.scopeRequired';
+  assert.ok(isPlainMessageKey(key));
+  const english = t('en', key);
+  for (const locale of locales) {
+    const message = t(locale, key);
+    assert.ok(message.trim().length, locale);
+    if (locale !== 'en') assert.notEqual(message, english, locale);
+  }
+});
+
 test('falls back to English when a selected catalog is missing a key', () => {
   const catalog = japanese as Partial<typeof japanese>;
   const key = 'error.invalidSetupToken';

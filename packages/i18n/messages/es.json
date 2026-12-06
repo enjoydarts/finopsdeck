@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "Consulta la estimación guardada del coste de cómputo de Neon para una conexión.",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "Estima el subtotal de cómputo de tu organización de Neon con los precios de lista públicos. Se excluyen los impuestos, los descuentos y otros productos. Consulta tu factura de Neon para ver los cargos reales.",
+  "neonCompute.scopeRequired": "FinOpsDeck no pudo confirmar el acceso a toda la organización de Neon. Usa la clave de API personal de un administrador activo de la organización o una clave de API con acceso a toda la organización. Si la clave de la organización solo muestra un proyecto, usa la clave de API personal del administrador.",
   "neonCompute.subtotal": "Subtotal de cómputo estimado",
   "neonCompute.title": "Estimación de cómputo de Neon",
   "neonCompute.unavailable": "Para consultar el uso, necesitas permiso para usar una conexión activa de Neon.",

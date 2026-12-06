@@ -9,7 +9,7 @@ import { neonComputeQuote, neonComputeRateEffectiveDate, type NeonComputeQuote }
 
 const neon = findProvider('neon')!;
 const quotaKey = 'admin:neon-compute-evidence';
-const readsPerMinute = 6;
+const readsPerMinute = 8;
 const neonConnection = "c.id = ? AND c.provider_id = 'neon'";
 const activeNeonConnection = neonConnection + " AND c.status <> 'paused'";
 export const neonComputeQuoteScope = z.strictObject({connectionId:z.uuid()});
@@ -20,7 +20,7 @@ type Grant = {
   retry_not_before: number;
   manualRetrySeconds: number | null;
 };
-type ReviewError = ProviderErrorCode | 'no_data' | 'incomplete' | 'mixed_period' | 'unsupported_plan' |
+type ReviewError = ProviderErrorCode | 'no_data' | 'incomplete' | 'mixed_period' | 'unsupported_plan' | 'scope_required' |
   'connectionNotFound' | 'credentials_changed' | 'forbidden';
 type Failure = {error:ReviewError;status:number;retryAt:number|null};
 type Window = NonNullable<ReturnType<typeof neonComputeWindow>>;
@@ -40,7 +40,7 @@ export async function loadNeonComputeEstimate(db:D1Database,id:string) {
   const row = await db.prepare(`SELECT c.id,c.label,(c.status <> 'paused' AND k.connection_id IS NOT NULL) AS active,q.quote
     FROM connections c
     LEFT JOIN credentials k ON k.connection_id = c.id
-    LEFT JOIN neon_compute_quotes q ON q.connection_id = c.id AND q.generation = c.generation
+    LEFT JOIN neon_organization_compute_quotes q ON q.connection_id = c.id AND q.generation = c.generation
       AND c.status <> 'paused' AND k.connection_id IS NOT NULL
     WHERE ${neonConnection}`).bind(id).first<{id:string;label:string;active:0|1;quote:string|null}>();
   return row ? {
@@ -119,12 +119,12 @@ export async function runNeonComputeReview(env:Env,id:string,window:Window,
   if (stale) return stale;
   if (evidence.state !== 'ready') return failure(evidence.state,422);
   const quote = neonComputeQuote(evidence,window,new Date().toISOString());
-  const saved = await DB.prepare(`INSERT INTO neon_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible)
+  const saved = await DB.prepare(`INSERT INTO neon_organization_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible)
     SELECT c.id,c.generation,?,?,1 FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE ${activeNeonConnection} AND c.generation = ? AND k.encrypted = ?
     ON CONFLICT(connection_id) DO UPDATE SET
       generation = excluded.generation, requested_at = excluded.requested_at, quote = excluded.quote, cycle_eligible = excluded.cycle_eligible
-    WHERE neon_compute_quotes.generation <> excluded.generation OR neon_compute_quotes.requested_at < excluded.requested_at
+    WHERE neon_organization_compute_quotes.generation <> excluded.generation OR neon_organization_compute_quotes.requested_at < excluded.requested_at
     RETURNING connection_id`)
     .bind(now.toISOString(),JSON.stringify(quote),id,current.generation,current.encrypted).first();
   if (saved) return {quote};

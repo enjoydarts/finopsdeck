@@ -37,7 +37,7 @@ export async function loadNeonComputeCycleBoundary(db:D1Database,connectionId:st
     SELECT r.resource_id AS id,r.seen_at AS seenAt,c.resource_inventory_at AS inventoryAt,
       m.observed_at AS observedAt,m.period_start AS periodStart,m.period_end AS periodEnd,m.reset_at AS resetAt
     FROM connections c JOIN credentials k ON k.connection_id=c.id
-    JOIN neon_compute_quotes q ON q.connection_id=c.id AND q.generation=c.generation AND q.cycle_eligible=1 AND q.quote=?2
+    JOIN neon_organization_compute_quotes q ON q.connection_id=c.id AND q.generation=c.generation AND q.cycle_eligible=1 AND q.quote=?2
     CROSS JOIN inventory r
     LEFT JOIN metric_current m ON m.connection_id=c.id AND m.resource_id=r.resource_id
       AND m.metric_id='neon.billing_period_compute_unit_seconds' AND m.currency=''

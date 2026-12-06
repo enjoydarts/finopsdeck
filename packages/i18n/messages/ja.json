@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "指定した接続に保存されているNeonのコンピュート料金の見積もりを読み取ります。",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "Neon 組織のコンピュート料金の小計を公開単価で見積もります。税金、割引、他の製品の料金は対象外です。実際の請求額は Neon の請求書で確認できます。",
+  "neonCompute.scopeRequired": "Neon 組織全体へのアクセスを確認できませんでした。有効な組織管理者の個人用 API キー、または組織全体にアクセスできる API キーを使用してください。組織用キーで表示されるプロジェクトが 1 件だけの場合は、管理者の個人用 API キーを使用してください。",
   "neonCompute.subtotal": "コンピュート料金の見積もり小計",
   "neonCompute.title": "Neon コンピュート料金の見積もり",
   "neonCompute.unavailable": "取得するには、有効な Neon 接続を利用する権限が必要です。",

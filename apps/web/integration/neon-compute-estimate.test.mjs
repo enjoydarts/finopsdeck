@@ -18,6 +18,8 @@ const apiKey = 'neon-compute-fixture-token';
 const replacementKey = 'neon-compute-replacement-fixture-token';
 const organizationPath = '/api/v2/organizations/' + organizationId;
 const consumptionPath = '/api/v2/consumption_history/v2/projects';
+const authPath = '/api/v2/auth';
+const inventoryPath = '/api/v2/projects';
 const cursor = 'next+/=page&value';
 const now = '2026-12-06T08:00:00.000Z';
 const from = '2026-12-03';
@@ -36,7 +38,8 @@ const disabled = /(?:^|\s)disabled(?:[=\s]|$)/;
 
 // Serialized into the Workerd fixture with the explicit values below.
 function fixtureUpstream(context, settings) {
-  const { organizationId, organizationPath, consumptionPath, apiKey, replacementKey, cursor, start, middle, end } = settings;
+  const { organizationId, organizationPath, consumptionPath, authPath, inventoryPath,
+    apiKey, replacementKey, cursor, start, middle, end } = settings;
   const periods = [
     { period_id: '11111111-1111-4444-8444-111111111111', period_plan: 'launch', period_start: '2026-12-01T00:00:00Z' },
     { period_id: '22222222-2222-4444-8444-222222222222', period_plan: 'launch', period_start: '2026-12-01T00:00:00Z' }
@@ -63,6 +66,19 @@ function fixtureUpstream(context, settings) {
       if (state.mode === 'limited') return new Response(null, { status: 429, headers: { 'Retry-After': '180' } });
       return Response.json({ id: organizationId, plan: 'launch', managed_by: 'console' });
     }
+    if (url.pathname === authPath && !url.search) {
+      return Response.json({ auth_method: 'api_key_org', account_id: organizationId });
+    }
+    if (url.pathname === inventoryPath) {
+      const actual = Object.fromEntries(url.searchParams);
+      if (actual.org_id !== organizationId || actual.limit !== '2' || url.searchParams.size !== 2) {
+        throw new Error('Unexpected Neon scope inventory query');
+      }
+      if (state.mode === 'scope-limited') return new Response(null, { status: 429, headers: { 'Retry-After': '180' } });
+      const ids = state.mode === 'project-scope' ? ['alpha-fixture'] : ['alpha-fixture', 'beta-fixture'];
+      return Response.json({ projects: ids.map(id => ({ id, name: id, org_id: organizationId,
+        owner_id: organizationId, created_at: '2026-11-01T00:00:00Z' })) });
+    }
     if (url.pathname !== consumptionPath) throw new Error('Unexpected Neon compute fixture route');
     const page = url.searchParams.get('cursor');
     if (cycle) {
@@ -80,6 +96,9 @@ function fixtureUpstream(context, settings) {
       })) });
     }
     if (page === null) {
+      if (state.mode === 'project-scope' || state.mode === 'missing-witness') {
+        return Response.json({ projects: [project('alpha-fixture', 0, 3600, 0)] });
+      }
       return Response.json({ projects: [project('alpha-fixture', 0, 3600, 0)], pagination: { cursor } });
     }
     if (page === cursor) {
@@ -90,8 +109,8 @@ function fixtureUpstream(context, settings) {
 }
 
 function fixtureWorker(main) {
-  const values = { organizationId, organizationPath, consumptionPath, apiKey, replacementKey, cursor, start, middle, end,
-    cycleStart, cycleEnd };
+  const values = { organizationId, organizationPath, consumptionPath, authPath, inventoryPath,
+    apiKey, replacementKey, cursor, start, middle, end, cycleStart, cycleEnd };
   return `
     import worker from ${JSON.stringify('./' + basename(main))};
     import { AsyncLocalStorage } from 'node:async_hooks';
@@ -199,12 +218,25 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
         return result.result.structuredContent;
       };
       const mcp = async () => (await callMcp('get_neon_compute_estimate')).data;
+      const cyclePath = '/api/v1/neon-compute-cycle?connectionId=' + connectionId;
+      const cycleRead = async at => {
+        const response = await request(cyclePath, { headers: bearer });
+        assert.equal(response.status, 200);
+        const envelope = await response.json();
+        const tool = await callMcp('get_neon_compute_cycle');
+        assert.equal(envelope.meta.asOf, at);
+        assert.equal(tool.asOf, at);
+        assert.deepEqual(tool.data, envelope.data);
+        return envelope.data;
+      };
       const assertPages = (rows, mode) => {
         assert.deepEqual(rows.map(row => [row.mode, row.path]), [
-          [mode, organizationPath], [mode, consumptionPath], [mode, consumptionPath]
+          [mode, organizationPath], [mode, authPath], [mode, inventoryPath], [mode, consumptionPath], [mode, consumptionPath]
         ]);
         assert.equal(rows[0].query, '');
-        for (const [index, row] of rows.slice(1).entries()) {
+        assert.equal(rows[1].query, '');
+        assert.deepEqual(Object.fromEntries(new URLSearchParams(rows[2].query)), { org_id: organizationId, limit: '2' });
+        for (const [index, row] of rows.slice(3).entries()) {
           const query = new URLSearchParams(row.query);
           assert.deepEqual(Object.fromEntries(query), {
             org_id: organizationId, granularity: 'daily', from: start, to: end, metrics: 'compute_unit_seconds', limit: '10',
@@ -234,13 +266,47 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(await mcp(), null);
       assert.deepEqual(await reads(), []);
 
+      await setState(now, 'project-scope');
+      const scoped = await check();
+      assert.equal(scoped.status, 422, 'a project-scoped key cannot create an organization quote');
+      assert.deepEqual(parse((await scoped.json()).data), { error: 'scope_required', from, to, retryAt: null });
+      assert.equal(await rest(), null);
+      assert.equal(await mcp(), null);
+      assert.match(await readPage(), emptyEstimate);
+      assert.deepEqual((await reads()).map(row => row.path), [organizationPath, authPath, inventoryPath]);
+
+      const legacyIssuedAt = '2026-12-06T06:00:00.000Z';
+      const legacyQuote = {
+        method: 'neon_compute_public_list_price', start: from, end: '2026-12-05',
+        periodStart: cycleStart, periodEnd: null, plan: 'launch', observedAt: legacyIssuedAt,
+        rate: { ...usd('0.106'), effectiveDate: '2025-11-03',
+          sourceUrl: 'https://neon.com/blog/major-compute-price-reduction-on-neon' },
+        total: { projectCount: 1, cuSeconds: '3600', estimatedCost: usd('0.106') },
+        projects: [{ id: 'alpha-fixture', cuSeconds: '3600', estimatedCost: usd('0.106') }],
+        daily: [{ date: from, cuSeconds: '3600', estimatedCost: usd('0.106') }]
+      };
+      const legacyForecast = { issuedAt: legacyIssuedAt, periodStart: cycleStart, periodEnd: cycleEnd, forecast: usd('0.95') };
+      await DB.batch([
+        DB.prepare(`INSERT INTO neon_compute_quotes(connection_id,generation,requested_at,quote,cycle_eligible)
+          SELECT id,generation,?,?,1 FROM connections WHERE id=?`).bind(legacyIssuedAt, JSON.stringify(legacyQuote), connectionId),
+        DB.prepare(`INSERT INTO neon_compute_cycle_issues(connection_id,generation,period_end,issued_at,forecast)
+          SELECT id,generation,?,?,? FROM connections WHERE id=?`).bind(cycleEnd, legacyIssuedAt, JSON.stringify(legacyForecast), connectionId)
+      ]);
+      assert.equal(await rest(), null);
+      assert.equal(await mcp(), null);
+      assert.deepEqual(await cycleRead(now), { forecast: null, backtest: null });
+      assert.match(await readPage(), emptyEstimate);
+      await DB.prepare('DELETE FROM fixture_neon_reads').run();
+      const checkedAt = '2026-12-06T08:02:00.000Z';
+      await setState(checkedAt, 'complete');
+
       const checked = await (await check()).json();
       assert.equal(checked.type, 'success');
       assertPages(await reads(), 'complete');
       const quote = await rest();
       assert.deepEqual(quote, {
         method: 'neon_compute_public_list_price', start: from, end: '2026-12-05',
-        periodStart: '2026-12-01T00:00:00.000Z', periodEnd: null, plan: 'launch', observedAt: now,
+        periodStart: '2026-12-01T00:00:00.000Z', periodEnd: null, plan: 'launch', observedAt: checkedAt,
         rate: { ...usd('0.106'), effectiveDate: '2025-11-03',
           sourceUrl: 'https://neon.com/blog/major-compute-price-reduction-on-neon' },
         total: { projectCount: 2, cuSeconds: '5400', estimatedCost: usd('0.159') },
@@ -261,13 +327,35 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       const incomplete = await (await check()).json();
       assert.equal(incomplete.type, 'failure');
       const afterIncomplete = await reads();
-      assertPages(afterIncomplete.slice(3), 'missing');
+      assertPages(afterIncomplete.slice(5), 'missing');
       assert.deepEqual(await rest(), quote);
       assert.deepEqual(await mcp(), quote);
       assert.match(await readPage(), savedTotal);
       assert.deepEqual(await reads(), afterIncomplete);
       assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM cost_records WHERE connection_id = ?')
         .bind(connectionId).first('n'), 0);
+
+      await setState('2026-12-06T08:12:00Z', 'missing-witness');
+      const incompleteWitness = await (await check()).json();
+      assert.equal(incompleteWitness.status, 422);
+      assert.deepEqual(parse(incompleteWitness.data), { error: 'incomplete', from, to, retryAt: null });
+      assert.deepEqual(await rest(), quote);
+      assert.deepEqual(await mcp(), quote);
+      const afterMissingWitness = await reads();
+      assert.deepEqual(afterMissingWitness.slice(afterIncomplete.length).map(row => row.path),
+        [organizationPath, authPath, inventoryPath, consumptionPath]);
+
+      await setState('2026-12-06T08:15:00Z', 'scope-limited');
+      const authThrottled = await (await check()).json();
+      assert.equal(authThrottled.status, 429);
+      assert.deepEqual(parse(authThrottled.data), {
+        error: 'rate_limited', from, to, retryAt: Date.parse('2026-12-06T08:18:00Z')
+      });
+      const afterAuthThrottled = await reads();
+      assert.deepEqual(afterAuthThrottled.slice(afterMissingWitness.length).map(row => row.path), [organizationPath, authPath, inventoryPath]);
+      assert.deepEqual(await (await check()).json(), authThrottled);
+      assert.deepEqual(await rest(), quote);
+      assert.deepEqual(await reads(), afterAuthThrottled);
 
       await setState('2026-12-06T08:20:00Z', 'limited');
       const throttled = await (await check()).json();
@@ -276,7 +364,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       assert.equal(throttled.status, 429);
       assert.deepEqual(parse(throttled.data), { error: 'rate_limited', from, to, retryAt });
       const afterThrottled = await reads();
-      assert.deepEqual(afterThrottled.slice(afterIncomplete.length), [{ mode: 'limited', path: organizationPath, query: '' }]);
+      assert.deepEqual(afterThrottled.slice(afterAuthThrottled.length), [{ mode: 'limited', path: organizationPath, query: '' }]);
 
       const premature = await (await check()).json();
       assert.deepEqual(premature, throttled);
@@ -318,25 +406,14 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       await DB.prepare("UPDATE connections SET status = 'connected' WHERE id = ?").bind(connectionId).run();
       const cycleReview = lastDate => post(pagePath, { from: cycleStart.slice(0,10), to: lastDate }, admin);
       const capture = cookie => post(pagePath, { operation: 'record_cycle_forecast' }, cookie);
-      const cyclePath = '/api/v1/neon-compute-cycle?connectionId=' + connectionId;
-      const cycleRead = async at => {
-        const response = await request(cyclePath, { headers: bearer });
-        assert.equal(response.status, 200);
-        const envelope = await response.json();
-        const tool = await callMcp('get_neon_compute_cycle');
-        assert.equal(envelope.meta.asOf, at);
-        assert.equal(tool.asOf, at);
-        assert.deepEqual(tool.data, envelope.data);
-        return envelope.data;
-      };
       const issues = async () => (await DB.prepare(
-        'SELECT issued_at, forecast, outcome FROM neon_compute_cycle_issues WHERE connection_id = ? ORDER BY period_end'
+        'SELECT issued_at, forecast, outcome FROM neon_organization_compute_cycle_issues WHERE connection_id = ? ORDER BY period_end'
       ).bind(connectionId).all()).results;
 
       await setState('2026-12-06T09:00:00Z', 'cycle-open');
       assert.equal((await (await cycleReview('2026-12-05')).json()).type, 'success');
       const openReads = await reads();
-      assert.deepEqual(openReads.slice(afterReplacement.length).map(row => row.path), [organizationPath, consumptionPath]);
+      assert.deepEqual(openReads.slice(afterReplacement.length).map(row => row.path), [organizationPath, authPath, inventoryPath, consumptionPath]);
       const inventoryAt = '2026-12-06T09:04:00.000Z';
       const detailAt = '2026-12-06T09:05:00.000Z';
       await DB.batch([
@@ -385,7 +462,7 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       await setState(closedAt, 'cycle-closed');
       assert.equal((await (await cycleReview('2026-12-07')).json()).type, 'success');
       const closedReads = await reads();
-      assert.deepEqual(closedReads.slice(openReads.length).map(row => row.path), [organizationPath, consumptionPath]);
+      assert.deepEqual(closedReads.slice(openReads.length).map(row => row.path), [organizationPath, authPath, inventoryPath, consumptionPath]);
       const after = await cycleRead(closedAt);
       assert.equal(after.forecast, null);
       assert.deepEqual(after.backtest.score, {
@@ -395,6 +472,10 @@ test('Neon compute checks persist complete quotes for passive readers of the sam
       const [scored] = await issues();
       assert.equal(scored.forecast, frozen[0].forecast);
       assert.deepEqual(JSON.parse(scored.outcome), after.backtest.score);
+      assert.deepEqual(JSON.parse(await DB.prepare('SELECT quote FROM neon_compute_quotes WHERE connection_id = ?')
+        .bind(connectionId).first('quote')), legacyQuote);
+      assert.deepEqual(JSON.parse(await DB.prepare('SELECT forecast FROM neon_compute_cycle_issues WHERE connection_id = ?')
+        .bind(connectionId).first('forecast')), legacyForecast);
       assert.deepEqual(await reads(), closedReads);
       await DB.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(connectionId).run();
       assert.deepEqual(await cycleRead(closedAt), {forecast:null, backtest:null});

@@ -17,7 +17,10 @@ const buckets = [
 ]
 const period = {period_id:uuid,period_plan:'launch',period_start:start,consumption:buckets}
 const project = (id:string,override:Record<string,unknown> = {}) => ({project_id:id,periods:[{...period,...override}]})
-async function read(pages:unknown[], organization:unknown = org, urls:URL[] = []) {
+const orgKey = {auth_method:'api_key_org',account_id:org.id}
+const inventory = {projects:['a','b'].map(id=>({id,name:id,org_id:org.id,owner_id:org.id,created_at:'2026-12-04T00:00:00Z'}))}
+const proofResponse = (value:unknown) => value instanceof Response ? value : Response.json(value)
+async function read(pages:unknown[], organization:unknown = org, urls:URL[] = [], auth:unknown = orgKey, proof:unknown = inventory) {
   return readNeonComputeEvidence(manifest,credentials,window,now,async (input,init) => {
     const url = new URL(String(input))
     urls.push(url)
@@ -28,6 +31,18 @@ async function read(pages:unknown[], organization:unknown = org, urls:URL[] = []
     if (urls.length === 1) {
       assert.equal(url.pathname,'/api/v2/organizations/org-example')
       return Response.json(organization)
+    }
+    if (url.pathname === '/api/v2/auth') {
+      assert.equal(url.search,'')
+      return proofResponse(auth)
+    }
+    if (url.pathname === '/api/v2/projects') {
+      assert.equal(url.search,'?org_id=org-example&limit=2')
+      return proofResponse(proof)
+    }
+    if (url.pathname === '/api/v2/organizations/org-example/members') {
+      assert.equal(url.search,'')
+      return proofResponse(proof)
     }
     assert.equal(url.pathname,'/api/v2/consumption_history/v2/projects')
     assert.deepEqual([...url.searchParams.keys()].filter(key=>key !== 'cursor').sort(),['from','granularity','limit','metrics','org_id','to'])
@@ -64,8 +79,9 @@ test('opaque project pagination retains exact local period and explicit zero, wi
       {id:'y',daily:[{date:'2026-12-01',cuSeconds:'0'},{date:'2026-12-02',cuSeconds:'9007199254740993'}]}
     ]
   })
-  assert.equal(urls.length,3)
-  assert.equal(urls[2]!.searchParams.get('cursor'),cursor)
+  assert.deepEqual(urls.map(url=>url.pathname),['/api/v2/organizations/org-example','/api/v2/auth','/api/v2/projects',
+    '/api/v2/consumption_history/v2/projects','/api/v2/consumption_history/v2/projects'])
+  assert.equal(urls[4]!.searchParams.get('cursor'),cursor)
 })
 
 test('historical terms can differ from the current organization plan while open terms need corroboration', async () => {
@@ -79,6 +95,12 @@ test('historical terms can differ from the current organization plan while open 
     assert.deepEqual(await read([],{...org,managed_by}),{state:'unsupported_plan'})
   }
   await assert.rejects(()=>read([],{...org,id:'other'}),{code:'invalid_response'})
+})
+
+test('a currently Free plan cannot use the paid Consumption API or require broader credentials',async()=>{
+  const urls:URL[] = []
+  assert.deepEqual(await read([],{...org,plan:'free'},urls),{state:'unsupported_plan'})
+  assert.deepEqual(urls.map(url=>url.pathname),['/api/v2/organizations/org-example'])
 })
 
 test('an empty organization is distinct from a project with incomplete daily or period evidence',async()=>{
@@ -116,8 +138,8 @@ test('a saturated final page, a remaining sixth continuation and upstream errors
   const urls:URL[] = []
   const continued = Array.from({length:5},(_,i)=>({projects:[project('p'+i)],pagination:{cursor:'cursor-'+i}}))
   assert.deepEqual(await read(continued,org,urls),{state:'incomplete'})
-  assert.equal(urls.length,6)
-  const limit = Number(urls[1]!.searchParams.get('limit'))
+  assert.equal(urls.length,8)
+  const limit = Number(urls[3]!.searchParams.get('limit'))
   assert.ok(limit >= 1 && limit <= 100)
   assert.deepEqual(await read([{projects:Array.from({length:limit},(_,i)=>project('p'+i))}]),{state:'incomplete'})
   await assert.rejects(()=>read([{projects:[project('one')],pagination:{cursor:'next'}},
@@ -146,4 +168,64 @@ test('a partial-project indication or conflicting organization ID cannot establi
 test('a future period_end cannot bypass corroboration as a historical term',async()=>{
   const future = project('p',{period_plan:'scale',period_end:'2026-12-06T08:00:00.000000001Z'})
   assert.deepEqual(await read([{projects:[future]}]),{state:'incomplete'})
+})
+
+test('a project-scoped organization key cannot turn its one visible project into an organization estimate',async () => {
+  const urls:URL[] = []
+  assert.deepEqual(await read([{projects:[project('a')]}],org,urls,orgKey,{projects:[inventory.projects[0]],pagination:{cursor:'next'}}),
+    {state:'scope_required'})
+  assert.deepEqual(urls.map(url=>url.pathname),['/api/v2/organizations/org-example','/api/v2/auth','/api/v2/projects'])
+})
+
+test('two distinct projects must explicitly belong to the authenticated organization before reading consumption',async () => {
+  for (const projects of [[],[inventory.projects[0],inventory.projects[0]],
+    [inventory.projects[0],{id:'b',name:'B'}],[inventory.projects[0],{...inventory.projects[1],org_id:'org-other'}],
+    [inventory.projects[0],{...inventory.projects[1],owner_id:'org-other'}],
+    [inventory.projects[0],{...inventory.projects[1],created_at:undefined}]]) {
+    assert.deepEqual(await read([],org,[],orgKey,{projects}),{state:'scope_required'})
+  }
+  for (const auth of [{...orgKey,account_id:'org-other'},{auth_method:'oauth',account_id:org.id},{}]) {
+    const urls:URL[] = []
+    assert.deepEqual(await read([],org,urls,auth),{state:'scope_required'})
+    assert.deepEqual(urls.map(url=>url.pathname),['/api/v2/organizations/org-example','/api/v2/auth'])
+  }
+})
+
+test('a terminal consumption report must account for inventory witnesses that predate the request window',async () => {
+  const [a,b] = inventory.projects;
+  const alreadyExisted = {...a,created_at:'2026-12-01T00:00:00.000Z'};
+  const proof = {projects:[alreadyExisted,b]};
+  assert.deepEqual(await read([{projects:[project('b')]}],org,[],orgKey,proof),{state:'incomplete'});
+  assert.deepEqual(await read([{projects:[]}],org,[],orgKey,proof),{state:'incomplete'});
+  assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,proof)).state,'ready');
+  const ownerOnly = {projects:[{...alreadyExisted,org_id:undefined},{...b,org_id:undefined}]};
+  assert.equal((await read([{projects:[project('a')]}],org,[],orgKey,ownerOnly)).state,'ready');
+  const justCreated = {projects:[{...alreadyExisted,created_at:'2026-12-01T00:00:00.000000001Z'},b]};
+  assert.equal((await read([{projects:[]}],org,[],orgKey,justCreated)).state,'no_data');
+});
+
+test('only the personal key of an active organization admin can quote a one-project organization',async () => {
+  const auth = {auth_method:'api_key_user',account_id:'9b43cc81-24a0-433c-9e1c-f6bfe4c28433'}
+  const member = {id:uuid,user_id:auth.account_id,org_id:org.id,role:'admin'}
+  const user = {email:'user@example.invalid'}
+  const urls:URL[] = []
+  const estimate = await read([{projects:[project('a')]}],org,urls,auth,{members:[{member,user}]})
+  assert.equal(estimate.state,'ready')
+  assert.deepEqual(urls.map(url=>url.pathname),['/api/v2/organizations/org-example','/api/v2/auth',
+    '/api/v2/organizations/org-example/members','/api/v2/consumption_history/v2/projects'])
+  for (const membership of [{member:{...member,role:'member'},user},{member:{...member,user_id:uuid},user},
+    {member:{...member,org_id:'org-other'},user},{member,user:{...user,deactivated_at:'2026-11-01T00:00:00Z'}},
+    {member},{member:{...member,joined_at:'unknown'},user}]) {
+    assert.deepEqual(await read([],org,[],auth,{members:[membership]}),{state:'scope_required'})
+  }
+})
+
+test('manual scope reads preserve upstream status and retry deadlines',async () => {
+  const limited = () => new Response(null,{status:429,headers:{'retry-after':'120'}})
+  for (const [auth,proof] of [[limited(),inventory],[orgKey,limited()],
+    [{auth_method:'api_key_user',account_id:uuid},limited()]]) {
+    await assert.rejects(()=>read([],org,[],auth,proof),
+      (error:unknown)=>error instanceof ProviderError && error.code==='rate_limited' && error.httpStatus===429 && error.retryAt! > 0)
+  }
+  await assert.rejects(()=>read([],org,[],orgKey,Response.json(inventory,{status:206})),{code:'invalid_response'})
 })

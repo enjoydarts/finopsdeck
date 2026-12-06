@@ -1,12 +1,13 @@
 import {decimal,fetchNeonComputePage,JsonNumber,neonComputePageSize,object,ProviderError,type Manifest} from '../../plugin-sdk/src/index.ts'
 import {neonAccountCredentials,neonHistoryFloor} from './neon-account.ts'
+import {readNeonOrgScopeWitnesses} from './neon-free-storage-scope.ts'
 import {neonAiGatewayDegraded} from './usage-adapters.ts'
 import {neonExactInstant as exactInstant} from './neon-time.ts'
 
 type Window = {start:string;end:string}
 type DailyCompute = {date:string;cuSeconds:string}
 type Term = {plan:'launch'|'scale';periodStart:string;periodEnd:string|null}
-type Unavailable = {state:'no_data'|'incomplete'|'mixed_period'|'unsupported_plan'}
+type Unavailable = {state:'no_data'|'incomplete'|'mixed_period'|'unsupported_plan'|'scope_required'}
 export type NeonComputeEvidence = Unavailable | (Term & {state:'ready';projects:{id:string;daily:DailyCompute[]}[]})
 
 const day = 86_400_000
@@ -73,7 +74,12 @@ export async function readNeonComputeEvidence(manifest:Manifest,credentials:Reco
   const org = object(await fetchNeonComputePage(manifest,account,fetcher))
   if (org.id !== orgId) throw new ProviderError('invalid_response')
   if (typeof org.managed_by !== 'string' || typeof org.plan !== 'string' || !org.plan) return {state:'incomplete'}
-  if (org.managed_by !== 'console') return {state:'unsupported_plan'}
+  if (org.managed_by !== 'console' || org.plan === 'free') return {state:'unsupported_plan'}
+
+  const scope = await readNeonOrgScopeWitnesses(manifest,account,now.toISOString(),fetcher)
+  if (!scope) return {state:'scope_required'}
+  const windowStart = (window.start + midnight).slice(0,-1)
+  const expectedProjects = scope.filter(project => project.createdAt.slice(0,-1) <= windowStart)
 
   let cursor:string|undefined
   const projects = new Map<string,DailyCompute[]>()
@@ -108,6 +114,8 @@ export async function readNeonComputeEvidence(manifest:Manifest,credentials:Reco
     }
     if (payload.pagination === undefined) {
       if (payload.projects.length === neonComputePageSize) return {state:'incomplete'}
+      // Current inventory can disprove historical coverage even when the usage response ended cleanly.
+      if (expectedProjects.some(project=>!projects.has(project.id))) return {state:'incomplete'}
       if (!term) return {state:'no_data'}
       return {state:'ready',...term,projects:[...projects].map(([id,daily])=>({id,daily}))}
     }

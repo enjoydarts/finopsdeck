@@ -47,6 +47,11 @@ export async function listNeonResources(manifest: Manifest, credentials: Record<
   if (cursor) params.set('cursor',cursor)
   const payload = object(await createProviderHttp(manifest,{auth:'bearer',path:projectPath + '?' + params},
     account,fetcher,undefined,now).get())
+  const {neonMatchedProjects,...inventory} = neonInventoryPage(payload,account.organizationId!,limit,cursor)
+  return trackOrganization ? {...inventory,neonMatchedProjects} : inventory
+}
+
+export function neonInventoryPage(payload:Record<string,unknown>,orgId:string,limit:number,cursor?:string) {
   if (!Array.isArray(payload.projects) || payload.projects.length > limit) throw new ProviderError('invalid_response')
   if (payload.unavailable_project_ids != null) {
     if (!Array.isArray(payload.unavailable_project_ids)) throw new ProviderError('invalid_response')
@@ -57,19 +62,21 @@ export async function listNeonResources(manifest: Manifest, credentials: Record<
   let matchedProjects = 0
   const resources = payload.projects.map(value => {
     const row = object(value)
-    validateOrganization(row,account.organizationId)
+    validateOrganization(row,orgId)
+    if (typeof row.owner_id === 'string' && row.owner_id.startsWith('org-') && row.owner_id !== orgId) {
+      throw new ProviderError('invalid_response')
+    }
     if (typeof row.id !== 'string' || !projectIdPattern.test(row.id) || seen.has(row.id) ||
       typeof row.name !== 'string' || !row.name.trim()) throw new ProviderError('invalid_response')
     seen.add(row.id)
-    if (row.org_id === account.organizationId) matchedProjects++
+    if (row.org_id === orgId || row.owner_id === orgId) matchedProjects++
     return {id:'project/' + row.id,name:row.name}
   })
-  const scope = trackOrganization ? {neonMatchedProjects:matchedProjects} : {}
   const next = payload.pagination == null ? null : object(payload.pagination).cursor
   // The Neon SDK terminates on an empty list even when the server returns a cursor.
-  if (!resources.length || next == null || next === '') return {resources,...scope}
+  if (!resources.length || next == null || next === '') return {resources,neonMatchedProjects:matchedProjects}
   if (typeof next !== 'string' || !cursorPattern.test(next) || next === cursor) throw new ProviderError('invalid_response')
-  return {resources,nextCursor:next,...scope}
+  return {resources,nextCursor:next,neonMatchedProjects:matchedProjects}
 }
 
 type NeonRead = {

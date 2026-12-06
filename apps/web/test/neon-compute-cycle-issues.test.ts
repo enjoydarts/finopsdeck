@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { NeonComputeQuote } from '../src/lib/server/neon-compute-quote.ts';
 import { neonComputeCycleForecast, type NeonCycleProjection } from '../src/lib/server/neon-compute-cycle-model.ts';
+import { loadNeonComputeEstimate } from '../src/lib/server/neon-compute-estimate.ts';
 import { loadNeonComputeCycleIssues, recordNeonComputeCycleIssue, recordNeonComputeCycleOutcome } from '../src/lib/server/neon-compute-cycle-issues.ts';
 
 const id = 'neon-1';
@@ -30,7 +31,7 @@ function quote(start:string,end:string,observedAt:string,periodEnd:string|null, 
   };
 }
 
-function store() {
+function store(seedLegacy?: (db:DatabaseSync) => void) {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial','0140_neon_compute_quotes','0141_neon_compute_cycle_issues']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/'+migration+'.sql',import.meta.url),'utf8'));
@@ -38,6 +39,8 @@ function store() {
   sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
     VALUES ('neon-1','neon','Neon','connected','2027-01-01',0);
     INSERT INTO credentials(connection_id,encrypted) VALUES ('neon-1','test-ciphertext');`);
+  seedLegacy?.(sqlite);
+  sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/0144_neon_organization_compute.sql',import.meta.url),'utf8'));
   const db = {prepare(text:string) {
     const statement = sqlite.prepare(text);
     return {bind(...args:SQLInputValue[]){
@@ -55,7 +58,7 @@ function store() {
     }
   }} as unknown as D1Database;
   const save = (data:NeonComputeQuote,eligible = 1) => {
-    sqlite.prepare(`INSERT OR REPLACE INTO neon_compute_quotes
+    sqlite.prepare(`INSERT OR REPLACE INTO neon_organization_compute_quotes
       SELECT id,generation,?,?,? FROM connections WHERE id = ?`).run(data.observedAt,JSON.stringify(data),eligible,id);
   };
   return {sqlite,db,save};
@@ -71,6 +74,37 @@ function projection(open:NeonComputeQuote):NeonCycleProjection {
     remaining:usd('2.438'),forecast:usd('3.286'),scenarioRange:{low:usd('3.286'),high:usd('3.286')}
   };
 }
+
+test('a migrated quote and receipt stay private when a verified receipt is issued for the same period',async()=>{
+  const open = openQuote();
+  const issued = projection(open);
+  const legacy = JSON.stringify({...issued,issuedAt:opened});
+  const {sqlite,db,save} = store(sql=>{
+    sql.prepare(`INSERT INTO neon_compute_quotes (connection_id,generation,requested_at,quote,cycle_eligible)
+      SELECT id,generation,?,?,1 FROM connections WHERE id = ?`).run(opened,JSON.stringify(open),id);
+    sql.prepare(`INSERT INTO neon_compute_cycle_issues (connection_id,generation,period_end,issued_at,forecast)
+      SELECT id,generation,?,?,? FROM connections WHERE id = ?`).run(end,opened,legacy,id);
+  });
+  using connection = sqlite;
+  assert.deepEqual(await loadNeonComputeCycleIssues(db,id,new Date(checked)),[]);
+  assert.equal((await loadNeonComputeEstimate(db,id))?.quote,null);
+  assert.equal(await recordNeonComputeCycleIssue(db,id,open,issued),false);
+  const full = quote(start,end,closed,end,'7200');
+  save(full);
+  assert.equal(await recordNeonComputeCycleOutcome(db,id,full),false);
+  save(open);
+  assert.equal(await recordNeonComputeCycleIssue(db,id,open,issued),true);
+  assert.equal(await recordNeonComputeCycleIssue(db,id,open,{...issued,issuedAt:closed}),false);
+  assert.deepEqual((await loadNeonComputeCycleIssues(db,id,new Date(closed))).map(i=>i.issuedAt),[checked]);
+  connection.prepare('UPDATE neon_compute_quotes SET quote=? WHERE connection_id=?').run(JSON.stringify(full),id);
+  assert.equal(await recordNeonComputeCycleOutcome(db,id,full),false);
+  assert.deepEqual((await loadNeonComputeEstimate(db,id))?.quote,open);
+  save(full);
+  assert.equal(await recordNeonComputeCycleOutcome(db,id,full),true);
+  const retained = connection.prepare('SELECT forecast,outcome FROM neon_compute_cycle_issues WHERE connection_id=?').get(id);
+  assert.equal(retained?.forecast,legacy);
+  assert.equal(retained?.outcome,null);
+});
 
 test('Neon issue writes require the exact current eligible quote and keep the first forecast',async()=>{
   const {sqlite,db,save} = store();
@@ -140,5 +174,5 @@ test('Neon issuance prunes to two cycles without replacing a later artifact',asy
   }
   assert.deepEqual((await loadNeonComputeCycleIssues(db,id,new Date('2027-03-20'))).map(issue=>issue.periodEnd),
     ['2027-04-11T00:00:00.000Z','2027-03-11T00:00:00.000Z']);
-  assert.equal(connection.prepare("SELECT count(*) AS total FROM neon_compute_cycle_issues WHERE connection_id = ?").get(id)?.total,2);
+  assert.equal(connection.prepare("SELECT count(*) AS total FROM neon_organization_compute_cycle_issues WHERE connection_id = ?").get(id)?.total,2);
 });

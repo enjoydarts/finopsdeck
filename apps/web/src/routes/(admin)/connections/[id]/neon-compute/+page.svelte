@@ -25,6 +25,7 @@
     incomplete: 'neonCompute.incomplete',
     mixed_period: 'neonCompute.mixedPeriod',
     unsupported_plan: 'neonCompute.unsupportedPlan',
+    scope_required: 'neonCompute.scopeRequired',
     credentials_changed: 'neonCompute.credentialsChanged',
     connectionNotFound: 'error.connectionNotFound',
     forbidden: 'error.forbidden'

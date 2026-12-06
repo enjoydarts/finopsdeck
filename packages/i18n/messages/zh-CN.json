@@ -2349,6 +2349,7 @@
   "neonCompute.savedDescription": "读取指定连接已保存的 Neon 计算费用估算。",
   "neonCompute.scale": "Scale",
   "neonCompute.scope": "按公开标价估算 Neon 组织的计算费用小计。不含税费、折扣和其他产品的费用。实际收费请查看 Neon 账单。",
+  "neonCompute.scopeRequired": "FinOpsDeck 无法确认是否有权访问整个 Neon 组织。请使用在任组织管理员的个人 API 密钥，或使用可访问整个组织的 API 密钥。如果组织密钥只能显示一个项目，请使用管理员的个人 API 密钥。",
   "neonCompute.subtotal": "计算费用估算小计",
   "neonCompute.title": "Neon 计算费用估算",
   "neonCompute.unavailable": "查询用量需要有权使用有效的 Neon 连接。",
