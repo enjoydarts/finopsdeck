@@ -67,11 +67,26 @@ type UnavailableState = 'no_connection' | 'ambiguous_scope' | 'too_many';
 export type DailyCostEvidenceReport = {
   rows: DailyCostReading[];
   currencies: string[];
+  currentCurrencies?: string[];
+  previousCurrencies?: string[];
   reportedForecastIdentity?: { generation:number; billingAccountKey:string|null };
 } & (
   {state: 'ready'; connection: Connection} |
   {state: UnavailableState; connection: Connection | null}
 );
+
+// Callers use this only when their receipt query excludes the days between both cuts.
+export function evidenceWindowCurrencies(currentStart:string|undefined,
+  witnessed:Iterable<{date:string|null;currency?:string|null}>,
+  {fixedCurrency,implicitCurrentCurrency}:{fixedCurrency?:string;implicitCurrentCurrency?:string}={}) {
+  if (currentStart === undefined) return {};
+  const current = new Set(implicitCurrentCurrency ? [implicitCurrentCurrency] : []), previous = new Set<string>();
+  for (const {date,currency:code} of witnessed) {
+    const currency = fixedCurrency ?? code;
+    if (date && currency) (date >= currentStart ? current : previous).add(currency);
+  }
+  return {currentCurrencies:[...current].sort(),previousCurrencies:[...previous].sort()};
+}
 
 type DailyCostProvider = 'oci' | 'anthropic' | 'openai' | 'openrouter';
 
@@ -141,7 +156,7 @@ export function dailyCostLedgerCtes(provider:DailyCostProvider,
 export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: DailyCostProvider; start: string; end: string; observedThrough: string;
   canonicalObservedAt?: true; limitReportedAmount?: true; limitInput?: true;
-  exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
+  exclude?: {start: string; end: string}; currentStart?: string; includeProjects?: boolean; connectionId?: string; projectId?: string;
   includeReportedForecastIdentity?: true;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId,includeReportedForecastIdentity} = options;
@@ -210,7 +225,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   }]);
   if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
   const currencies = [...new Set(results.flatMap(row => row.currency ? [row.currency] : []))].sort();
-  return {state:'ready',connection,rows,currencies,...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
+  return {state:'ready',connection,rows,currencies,...evidenceWindowCurrencies(options.currentStart,results),...(includeReportedForecastIdentity && account.forecastGeneration!==null &&
     {reportedForecastIdentity:{generation:account.forecastGeneration,billingAccountKey:payers?.values().next().value ?? null}})};
 }
 

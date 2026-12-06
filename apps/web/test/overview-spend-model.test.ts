@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DailyCostEvidenceReport,DailyCostReading } from '../src/lib/server/daily-cost-evidence.ts';
-import { overviewSpendDateRange,summarizeOverviewSpend,type OverviewSpendWindow } from '../src/lib/server/overview-spend-model.ts';
+import { overviewSpendComparisonWindows, overviewSpendDateRange, summarizeOverviewSpend,
+  summarizeOverviewSpendComparison, type OverviewSpendWindow } from '../src/lib/server/overview-spend-model.ts';
+import { overviewSpendSource } from '../src/lib/server/overview-spend-sources.ts';
 
 const clock = {today:'2027-01-03',readyEnd:'2027-01-02',timeZone:'Asia/Shanghai'} as const;
 const window = (from: string,to: string): OverviewSpendWindow => ({from,to,timeZone:clock.timeZone});
@@ -126,4 +128,108 @@ test('an explicit unobserved currency and too many native currencies have distin
     {state:'too_many',series:[]});
   assert.deepEqual(summarizeOverviewSpend(range,clock.readyEnd,{state:'too_many',connection,rows:[],currencies:[]}),
     {state:'too_many',series:[]});
+});
+
+test('comparison follows the provider civil date and publication cutoff at UTC, Pacific and Shanghai month boundaries', () => {
+  const cases = [
+    ['cloudflare','2027-01-02T00:01:00.000Z','UTC','2027-01-01','2026-12-01'],
+    ['vercel','2027-01-02T00:01:00.000Z','America/Los_Angeles',null,null],
+    ['vercel','2027-01-02T08:01:00.000Z','America/Los_Angeles','2027-01-01','2026-12-01'],
+    ['moonshot','2027-01-01T16:01:00.000Z','Asia/Shanghai',null,null],
+    ['moonshot','2027-01-02T16:01:00.000Z','Asia/Shanghai','2027-01-01','2026-12-01'],
+    ['oci','2027-01-03T12:00:00.000Z','UTC',null,null],
+    ['oci','2027-01-04T12:00:00.000Z','UTC','2027-01-01','2026-12-01']
+  ] as const;
+  for (const [provider,now,timeZone,current,previous] of cases) {
+    const source = overviewSpendSource(provider,new Date(now));
+    assert.ok(source);
+    const range = overviewSpendDateRange({to:source.today},source);
+    assert.equal(range.state,'ready');
+    assert.deepEqual(overviewSpendComparisonWindows(range.window,source),current && previous ? {
+      current:{from:current,to:current,timeZone},previous:{from:previous,to:previous,timeZone}
+    } : null,`${provider} ${now}`);
+  }
+});
+
+test('date eligibility keeps explicit monthly prefixes and rejects mid-month, historical, cross-month and future choices', () => {
+  const delayed = {...clock,today:'2027-01-05',readyEnd:'2027-01-03'};
+  for (const [from,to,comparableEnd] of [
+    ['2027-01-01','2027-01-01','2027-01-01'],
+    ['2027-01-01','2027-01-04','2027-01-02'],
+    ['2027-01-01','2027-01-05','2027-01-02'],
+    ['2027-01-01','2027-01-06',null],
+    ['2027-01-02','2027-01-04',null],
+    ['2026-12-01','2026-12-04',null],
+    ['2026-12-25','2027-01-05',null]
+  ] as const) {
+    const range = overviewSpendDateRange({from,to},delayed);
+    assert.equal(range.state,'ready');
+    assert.equal(range.window.to,to);
+    assert.equal(overviewSpendComparisonWindows(range.window,delayed)?.current.to ?? null,comparableEnd);
+  }
+});
+
+test('a short previous month truncates both comparison periods while the scoped total keeps overflow days', () => {
+  for (const [year,comparisonEnd,overflowDay] of [['2027','28','29'],['2028','29','30']]) {
+    const from = `${year}-03-01`;
+    const to = `${year}-03-30`;
+    const readyEnd = `${year}-03-31`;
+    const rows = Array.from({length:Number(comparisonEnd)},(_,index)=>String(index+1).padStart(2,'0'))
+      .flatMap(day => [reading(`${year}-02-${day}`,'1'),reading(`${year}-03-${day}`,'2')]);
+    rows.push(reading(`${year}-03-${overflowDay}`,'100'));
+    if (overflowDay === '29') rows.push(reading(to,'0'));
+    const windows = overviewSpendComparisonWindows(window(from,to),{today:readyEnd,readyEnd});
+    assert.deepEqual(windows,{
+      current:window(from,`${year}-03-${comparisonEnd}`),
+      previous:window(`${year}-02-01`,`${year}-02-${comparisonEnd}`)
+    });
+    const current = summarizeOverviewSpend(window(from,to),readyEnd,evidence(rows));
+    const previous = summarizeOverviewSpend(windows.previous,readyEnd,evidence(rows));
+    assert.equal(current.series[0]?.total,year === '2027' ? '156' : '158');
+    const summary = summarizeOverviewSpendComparison(windows,current.series,previous.series);
+    assert.deepEqual(summary.series.map(row=>[row.current,row.previous,row.delta,row.relativeChange]),
+      [year === '2027' ? ['56','28','28','1'] : ['58','29','29','1']]);
+  }
+});
+
+test('full comparisons keep exact signed amounts, real zeros and a signed ratio only on positive previous spend', () => {
+  const windows = {current:window('2027-01-01','2027-01-01'),previous:window('2026-12-01','2026-12-01')};
+  const currencies = ['USD','JPY','EUR','CAD'];
+  const rows = [
+    reading('2027-01-01','9007199254740993.00000000000000000001'),
+    reading('2026-12-01','9007199254740993'),
+    reading('2027-01-01','-12.34567890123456789012','JPY'),
+    reading('2026-12-01','0.000','JPY'),
+    reading('2027-01-01','-30','EUR'),
+    reading('2026-12-01','-20','EUR'),
+    reading('2027-01-01','-0.1','CAD'),
+    reading('2026-12-01','2','CAD')
+  ];
+  const current = summarizeOverviewSpend(windows.current,clock.readyEnd,evidence(rows,currencies));
+  const previous = summarizeOverviewSpend(windows.previous,clock.readyEnd,evidence(rows,currencies));
+  const summary = summarizeOverviewSpendComparison(windows,current.series,previous.series);
+  assert.equal(summary.state,'ready');
+  assert.deepEqual(summary.series.map(row=>[row.currency,row.current,row.previous,row.delta,row.relativeChange]),[
+    ['CAD','-0.1','2','-2.1','-1.05'],
+    ['EUR','-30','-20','-10',null],
+    ['JPY','-12.34567890123456789012','0','-12.34567890123456789012',null],
+    ['USD','9007199254740993.00000000000000000001','9007199254740993','0.00000000000000000001','0']
+  ]);
+});
+
+test('comparison gaps preserve missing current and previous dates and distinguish currency mismatch', () => {
+  const windows = {current:window('2027-01-01','2027-01-02'),previous:window('2026-12-01','2026-12-02')};
+  const cutoff = '2027-01-03';
+  const current = summarizeOverviewSpend(windows.current,cutoff,evidence([
+    reading('2027-01-01','4'),reading('2027-01-01','4'),reading('2027-01-02','1'),
+    reading('2027-01-01','2','JPY'),reading('2027-01-02','3','JPY')],['USD','JPY']));
+  const previous = summarizeOverviewSpend(windows.previous,cutoff,evidence([
+    reading('2026-12-01','3'),reading('2026-12-01','9','EUR'),reading('2026-12-02','10','EUR')],['USD','EUR']),'USD');
+  const summary = summarizeOverviewSpendComparison(windows,current.series,previous.series,['USD','EUR']);
+  assert.equal(summary.state,'unavailable');
+  assert.deepEqual(summary.series.map(row=>[row.currency,row.reason,row.currentMissingDates,row.previousMissingDates]),[
+    ['JPY','different_currency',[],['2026-12-01','2026-12-02']],
+    ['USD','missing_days',['2027-01-01'],['2026-12-02']]
+  ]);
+  assert.ok(summary.series.every(row=>row.current === null && row.previous === null && row.delta === null && row.relativeChange === null));
 });

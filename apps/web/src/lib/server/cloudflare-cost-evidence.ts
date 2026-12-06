@@ -2,7 +2,7 @@ import { isCloudflareSubscriptionId } from '../../../../../packages/providers/cl
 import type { CollectionPage, CostEvidence, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
-import type { DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, type DailyCostReading } from './daily-cost-evidence.ts';
 import { cloudflareReceiptLease } from './cloudflare-daily-billing.ts';
 import { encodeCloudflareZoneCharges, readCloudflareZoneCharges } from './cloudflare-zone-evidence.ts';
 
@@ -315,15 +315,15 @@ export function invalidCloudflareZoneReceiptDays(daysBinding:string) {
 }
 
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; currentStart?:string; connectionId?:string;
   includeServices?:boolean; includeResources?:boolean; includeIndependentProducts?:boolean;
   rejectConflictingPeers?:boolean; requireAdjustmentProvenance?:boolean; allowOversizedGaps?:boolean;
   ordinaryZoneResourcesOnly?:boolean; expectedBillingAnchor?:string; requireSubscriptionScope?:boolean;
-  includeReceiptProof?:boolean;
+  includeReceiptProof?:boolean; witnessedProductMetricId?:string;
 }) {
   const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeResources = false,includeIndependentProducts = false,
     rejectConflictingPeers = false,requireAdjustmentProvenance = false,allowOversizedGaps = false,ordinaryZoneResourcesOnly = false,
-    expectedBillingAnchor,requireSubscriptionScope = false,includeReceiptProof = false} = options;
+    expectedBillingAnchor,requireSubscriptionScope = false,includeReceiptProof = false,witnessedProductMetricId} = options;
   // Zone diagnosis needs matching account adjustment evidence, even if peer zone amounts agree.
   const zoneAccountPeers = includeResources && ordinaryZoneResourcesOnly && !rejectConflictingPeers;
   const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges') : "'[]'";
@@ -363,6 +363,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   if (accounts.size > 1) return {...empty,state:'ambiguous_scope' as const};
 
   const currencies = new Set<string>();
+  const witnessed: {date:string;currency:string}[] = [];
   const misaligned = new Set<string>();
   const usableScopes = new Map<string,string>();
   const scopeUnavailable = new Set<string>();
@@ -380,6 +381,8 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
       currencies.add(currency);
+      if (options.currentStart !== undefined && (witnessedProductMetricId === undefined ||
+        partition.some(([,metric])=>metric===witnessedProductMetricId))) witnessed.push({date:receipt.date,currency});
       const billingScope = receipt.subscriptionScope;
       if (requireSubscriptionScope) {
         const knownScope = usableScopes.get(currency);
@@ -407,6 +410,6 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   const receiptProof = includeReceiptProof ? results.flatMap(({date,observedAt,charges})=>date && charges!==null
     ? [[date,observedAt,charges] as [string,string,string]] : []) : undefined;
   return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,
-    currencies:[...currencies].sort(),misalignedCurrencies:[...misaligned].sort(),subscriptionScopeUnavailableCurrencies:[...scopeUnavailable].sort(),
+    currencies:[...currencies].sort(),...evidenceWindowCurrencies(options.currentStart,witnessed),misalignedCurrencies:[...misaligned].sort(),subscriptionScopeUnavailableCurrencies:[...scopeUnavailable].sort(),
     latestDate,receiptProof};
 }

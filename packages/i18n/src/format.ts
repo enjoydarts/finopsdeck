@@ -52,10 +52,12 @@ export function formatNumber(locale: Locale, value: DecimalValue, options?: Intl
 }
 
 /** Create a formatter for normalized metered decimals that preserves their precision. */
-export function exactNumberFormatter(locale: Locale, currency?: string): (value: string) => string {
+export function exactNumberFormatter(locale: Locale, currency?: string,
+  signDisplay: Intl.NumberFormatOptions['signDisplay'] = 'auto'
+): (value: string) => string {
   const currencyOptions = currency ? { style: 'currency', currency, currencyDisplay: 'code' } as const : {};
   const maximumFractionDigits = 100;
-  const formatter = new Intl.NumberFormat(locale, { ...currencyOptions, maximumFractionDigits });
+  const formatter = new Intl.NumberFormat(locale, { ...currencyOptions, maximumFractionDigits, signDisplay });
   const digits = new Intl.NumberFormat(locale, { useGrouping: false });
   return value => {
     const [whole, fraction = ''] = value.split('.');

@@ -1,9 +1,9 @@
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
-import { loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
+import { loadAimlapiCostEvidence, loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
-import { loadDailyCostEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, loadDailyCostEvidence, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { historyDate } from './history.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
@@ -14,6 +14,7 @@ const dayMs = 86_400_000;
 const maxDays = 62;
 const civilDate = (time:number) => new Date(time).toISOString().slice(0,10);
 type Range = {start:string;end:string};
+type SourceSelection = Range & {connectionId:string;observedThrough:string;exclude?:Range;currentStart?:string};
 type OverviewSpendSource = {
   basis:'billed'|'reported';
   timeZone:'UTC'|'America/Los_Angeles'|'Asia/Shanghai';
@@ -54,36 +55,40 @@ export function overviewSpendSource(providerId:string,now:Date):OverviewSpendSou
   }
 }
 
-async function readOpenRouterEvidence(db:D1Database,{start,end}:Range,connectionId:string,observedThrough:string):
+async function readOpenRouterEvidence(db:D1Database,{start,end,connectionId,observedThrough,exclude,currentStart}:SourceSelection):
 Promise<DailyCostEvidenceReport> {
   // The Activity receipt, its ledger amount and withdrawals must agree for the selected connection.
   const {results} = await db.prepare(`WITH RECURSIVE
-    days(date) AS (SELECT ?1 UNION ALL SELECT date(date,'+1 day') FROM days
-      WHERE date(date,'+1 day')<?2 LIMIT ${maxDays})
+    windows(start,end) AS (VALUES (?1,?5),(?6,?2)),
+    days(date,end) AS (SELECT start,end FROM windows WHERE start<end UNION ALL SELECT date(date,'+1 day'),end FROM days
+      WHERE date(date,'+1 day')<end LIMIT ${maxDays})
     SELECT a.id,a.label,d.date,m.charge_period_start AS chargeStart,m.charge_period_end AS chargeEnd,
       m.source_record_key AS sourceRecordKey,
       CASE WHEN length(CAST(r.observed_at AS BLOB))=24 AND r.observed_at BETWEEN m.charge_period_end AND ?3 THEN r.observed_at END AS observedAt,
-      CASE WHEN length(CAST(m.reported_cost AS BLOB))<=228 THEN ${openRouterMatchedAmount('d.date')} END AS amount
+      CASE WHEN length(CAST(m.reported_cost AS BLOB))<=228 THEN ${openRouterMatchedAmount('d.date')} END AS amount,
+      CASE WHEN r.observed_at BETWEEN d.date AND ?3 OR w.observed_at IS NOT NULL THEN 'USD' END AS currency
     FROM connections a CROSS JOIN days d
     ${openRouterDayJoins('a.id','d.date','?3')}
     WHERE a.provider_id='openrouter' AND a.id=?4
-    ORDER BY d.date`).bind(start,end,observedThrough,connectionId).all<{
+    ORDER BY d.date`).bind(start,end,observedThrough,connectionId,exclude?.start ?? end,exclude?.end ?? end).all<{
       id:string;label:string;date:string;chargeStart:string|null;chargeEnd:string|null;
-      sourceRecordKey:string|null;observedAt:string|null;amount:string|null;
+      sourceRecordKey:string|null;observedAt:string|null;amount:string|null;currency:string|null;
     }>();
   const account = results[0];
   if (!account) return {state:'no_connection',connection:null,currencies:[],rows:[]};
   const rows = results.flatMap(({date,chargeStart,chargeEnd,sourceRecordKey,observedAt,amount}) =>
     chargeStart && chargeEnd && sourceRecordKey && observedAt && amount!==null && isOpenRouterLedgerAmount(amount,observedAt)
       ? [{date,chargeStart,chargeEnd,sourceRecordKey,observedAt,amount,currency:'USD',projects:[]}] : []);
-  return {state:'ready',connection:{id:account.id,label:account.label},currencies:['USD'],rows};
+  return {state:'ready',connection:{id:account.id,label:account.label},currencies:['USD'],rows,
+    ...evidenceWindowCurrencies(currentStart,results,{implicitCurrentCurrency:'USD'})};
 }
 
-async function readCloudflareEvidence(db:D1Database,selected:Range & {connectionId:string;observedThrough:string},
+async function readCloudflareEvidence(db:D1Database,selected:SourceSelection,
   productMetricId?:string):Promise<DailyCostEvidenceReport> {
   const includeProduct = productMetricId!==undefined;
   const evidence = await loadCloudflareCostEvidence(db,{...selected,includeServices:includeProduct,
-    includeIndependentProducts:includeProduct,rejectConflictingPeers:true,requireAdjustmentProvenance:true,allowOversizedGaps:true});
+    includeIndependentProducts:includeProduct,rejectConflictingPeers:true,requireAdjustmentProvenance:true,allowOversizedGaps:true,
+    witnessedProductMetricId:productMetricId});
   if (!includeProduct || evidence.state!=='ready') return evidence;
 
   const readings = new Map<string,DailyCostReading>();
@@ -102,11 +107,13 @@ async function readCloudflareEvidence(db:D1Database,selected:Range & {connection
     readings.set(sourceRecordKey,{date,currency,observedAt,amount,sourceRecordKey,chargeStart,chargeEnd,projects:[]});
   }
   const rows = [...readings.values()].sort((a,b)=>a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
-  return {state:'ready',connection:evidence.connection,currencies:evidence.currencies,rows};
+  const {currentCurrencies,previousCurrencies}=evidence;
+  return {state:'ready',connection:evidence.connection,currencies:evidence.currencies,rows,
+    ...(currentCurrencies && {currentCurrencies}),...(previousCurrencies && {previousCurrencies})};
 }
 
 export async function readOverviewSpendEvidence(db:D1Database,providerId:string,connectionId:string,range:Range,now:Date,
-  {productMetricId}:{productMetricId?:string}={}):Promise<DailyCostEvidenceReport|null> {
+  {productMetricId,previousRange}:{productMetricId?:string;previousRange?:Range}={}):Promise<DailyCostEvidenceReport|null> {
   const source = overviewSpendSource(providerId,now);
   if (!source || !connectionId || (productMetricId!==undefined && providerId!=='cloudflare') ||
     !historyDate(range.start) || !historyDate(range.end) ||
@@ -114,14 +121,26 @@ export async function readOverviewSpendEvidence(db:D1Database,providerId:string,
   const start = range.start;
   const end = range.end < source.readyEnd ? range.end : source.readyEnd;
   if (start>=end) return null;
+  let previous:Range|undefined;
+  if (previousRange) {
+    // The external comparison range is inclusive. All saved source readers use half-open ranges.
+    if (!historyDate(previousRange.start) || !historyDate(previousRange.end) ||
+      previousRange.start<'0001-01-01' || previousRange.start>previousRange.end || previousRange.end>=start ||
+      Date.parse(end)-Date.parse(previousRange.start)>maxDays*dayMs) return null;
+    previous = {start:previousRange.start,end:civilDate(Date.parse(previousRange.end)+dayMs)};
+  }
   const observedThrough = now.toISOString();
-  const selected = {start,end,connectionId,observedThrough};
+  const current = {start,end};
+  const windows = previous ? {current,previous} : undefined;
+  const selected:SourceSelection = {start:previous?.start ?? start,end,connectionId,observedThrough,
+    ...(previous && {currentStart:start,exclude:{start:previous.end,end:start}})};
 
   // Billed sources supply their saved BilledCost axis. Other sources supply exact provider-reported spend.
   // Forecasts and estimates use different evidence and do not contribute to either axis.
   switch (providerId) {
     case 'aimlapi':
-      return loadAimlapiPostedCostEvidence(db,start,end,observedThrough,{connectionId});
+      return windows ? loadAimlapiCostEvidence(db,windows,observedThrough,connectionId,false,{currentStart:start})
+        : loadAimlapiPostedCostEvidence(db,start,end,observedThrough,{connectionId});
     case 'cloudflare':
       return readCloudflareEvidence(db,selected,productMetricId);
     case 'github':
@@ -129,9 +148,9 @@ export async function readOverviewSpendEvidence(db:D1Database,providerId:string,
     case 'moonshot':
       return loadMoonshotCostEvidence(db,selected);
     case 'openrouter':
-      return readOpenRouterEvidence(db,{start,end},connectionId,observedThrough);
+      return readOpenRouterEvidence(db,selected);
     case 'vercel':
-      return loadVercelCostEvidence(db,{start,end},observedThrough,connectionId);
+      return loadVercelCostEvidence(db,windows ?? current,observedThrough,connectionId,{currentStart:selected.currentStart});
     case 'anthropic':
     case 'oci':
     case 'openai': {

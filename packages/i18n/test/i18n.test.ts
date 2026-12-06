@@ -164,6 +164,14 @@ test('preserves metered decimals beyond the Intl fraction digit limit', () => {
   assert.equal(exactNumberFormatter('en', 'USD')('0'), 'USD\u00a00.00');
 });
 
+test('formats signed currency changes without rounding or adding a sign to zero', () => {
+  const delta = exactNumberFormatter('de', 'USD', 'exceptZero');
+  const fraction = '0'.repeat(101) + '15';
+  assert.equal(delta('0.' + fraction), '+0,' + fraction + '\u00a0USD');
+  assert.equal(delta('-0.' + fraction), '-0,' + fraction + '\u00a0USD');
+  assert.equal(delta('0'), '0,00\u00a0USD');
+});
+
 test('rounds large decimals with the independent currency precision', () => {
   assert.equal(formatMoney('en', 'USD', '9007199254740993.155'), '$9,007,199,254,740,993.16');
   assert.match(formatMoney('ja', 'JPY', '153.5'), /[¥￥]154$/);

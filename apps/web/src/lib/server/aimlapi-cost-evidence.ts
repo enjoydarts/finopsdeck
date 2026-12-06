@@ -3,7 +3,7 @@ import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src
 import { modelId } from '../../../../../packages/providers/aimlapi/data.ts';
 import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiChargeLedger, aimlapiEvidenceCtes } from './aimlapi-cost-forecast.ts';
-import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { projectRulesAt, uniqueAimlapiProjectCharge } from './project-history.ts';
 
 type ModelCoverage='complete'|'unavailable'|'too_many';
@@ -70,11 +70,12 @@ interface EvidenceRow {
   accounts:number; id:string|null; label:string|null; payer:string|null;
   date:string|null; amount:string|null; observedAt:string|null; chargeEnd:string|null;
   charges?:string|null; rules?:string;
+  witnessedDate?:string|null; witnessed?:number; payerConflict?:number;
 }
 
 async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,{
-  connectionId,includeModels=false,projectId
-}: {connectionId?:string;includeModels?:boolean;projectId?:string}={}):Promise<AimlapiCostEvidence> {
+  connectionId,includeModels=false,projectId,currentStart
+}: {connectionId?:string;includeModels?:boolean;projectId?:string;currentStart?:string}={}):Promise<AimlapiCostEvidence> {
   const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges('?3') : undefined});
   const cutoff="strftime('%Y-%m-%dT%H:%M:%fZ',d.chargeEnd,'-0.001 seconds')";
   // Scan the selected connection's history once, then evaluate only rules that intersect the verified date window.
@@ -90,17 +91,33 @@ async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
     'c.id',"d.date||'T00:00:00.000Z'",'d.chargeEnd',`json_array('${aimlapiWalletCharge}',w.payer,d.date)`
   )} THEN ${projectRulesAt('c.id',cutoff,2,'?4','selected_project_rules')}
     ELSE '[]' END AS rules`;
+  // A posting is witnessed by both saved sources even if a peer vetoes its amount.
+  // Independently confirm a different payer's posting only on requested charge days.
+  const posted=(samePayer:boolean)=>`EXISTS (
+    SELECT 1 FROM aimlapi_model_cost_days p
+    JOIN cost_records m ON m.connection_id=p.connection_id
+      AND m.source_record_key=json_array('${aimlapiWalletCharge}',p.billing_account_key,d.date)
+    WHERE p.connection_id=w.id AND p.generation=w.generation AND p.posting_date=d.date
+      AND p.billing_account_key${samePayer ? '=' : '<>'}w.payer AND p.observed_at<=?3
+      AND m.billing_account_key=p.billing_account_key AND m.reported_date=d.date
+      AND m.observed_at=p.observed_at AND m.reported_cost=p.amount
+      AND ${aimlapiChargeLedger('m','p.billing_account_key')})`;
+  const jointFields=currentStart === undefined ? '' :
+    `,d.date AS witnessedDate,${posted(true)} AS witnessed,${posted(false)} AS payerConflict`;
   const {results}=await db.prepare(`WITH ${ctes}${projectCtes}
     SELECT scope.n AS accounts,c.id,c.label,w.payer,e.date,e.observedAt,e.amount,d.chargeEnd
-      ${includeModels ? modelResult : ''}${rules}
+      ${includeModels ? modelResult : ''}${rules}${jointFields}
     FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
-    LEFT JOIN evidence e ON 1 LEFT JOIN days d ON d.date=e.date
+    ${currentStart === undefined ? 'LEFT JOIN evidence e ON 1 LEFT JOIN days d ON d.date=e.date' :
+      'LEFT JOIN days d ON w.id IS NOT NULL LEFT JOIN evidence e ON e.date=d.date'}
     ORDER BY e.date`).bind(connectionId??null,JSON.stringify(dates),asOf,...(projectId===undefined ? [] : [projectId])).all<EvidenceRow>();
   const scope=results[0]!;
   if (scope.accounts!==1 || scope.id===null || scope.label===null) {
     return {state:scope.accounts>1 ? 'ambiguous_scope' : 'no_connection',connection:null,rows:[],currencies:[],
       ...(includeModels && {modelCoverage:'unavailable'})};
   }
+  const connection={id:scope.id,label:scope.label};
+  if (results.some(row=>row.payerConflict)) return {state:'ambiguous_scope',connection,rows:[],currencies:[]};
   let modelCoverage:ModelCoverage|undefined=includeModels ? (scope.charges==='too_many' ? 'too_many' : 'complete') : undefined;
   const rows:DailyCostReading[]=[];
   const resources:NonNullable<DailyCostReading['resources']>[]=[];
@@ -119,11 +136,15 @@ async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
     if (rows.length===dates.length) rows.forEach((row,i)=>{row.resources=resources[i]!;});
     else modelCoverage='unavailable';
   }
-  return {state:'ready',connection:{id:scope.id,label:scope.label},currencies:['USD'],rows,...(modelCoverage && {modelCoverage})};
+  return {state:'ready',connection,currencies:['USD'],rows,
+    ...evidenceWindowCurrencies(currentStart,results.filter(row=>row.witnessed)
+      .map(row=>({date:row.witnessedDate ?? null,currency:'USD'})),{implicitCurrentCurrency:scope.payer ? 'USD' : undefined}),
+    ...(modelCoverage && {modelCoverage})};
 }
 
-export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,connectionId?:string,includeModels=false) {
-  return readAimlapiCostEvidence(db,evidenceDates([windows.previous,windows.current]),asOf,{connectionId,includeModels});
+export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,connectionId?:string,includeModels=false,
+  {currentStart}:{currentStart?:string}={}) {
+  return readAimlapiCostEvidence(db,evidenceDates([windows.previous,windows.current]),asOf,{connectionId,includeModels,currentStart});
 }
 
 export async function loadAimlapiPostedCostEvidence(db:D1Database,start:string,end:string,asOf:string,

@@ -1,7 +1,7 @@
 import { githubAccountIdPattern, githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { connectionLimit } from './connection-limit.ts';
-import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import type { Connection } from './data.ts';
 import { canonicalGitHubLedgerAmount, githubPersonalAbsence, githubPersonalMarkerKey,
   githubPersonalMeteredMetric } from './github-cost-coverage.ts';
@@ -173,7 +173,7 @@ export function githubPersonalReceiptCtes(start:string,end:string,observedThroug
 }
 
 type EvidenceOptions = {
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean; includeForecastIdentity?:boolean;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; currentStart?:string; includeProjects?:boolean; includeForecastIdentity?:boolean;
   connectionId?:string; candidateDate?:string;
 };
 
@@ -230,7 +230,8 @@ Promise<GitHubEvidenceReport & {candidate?:GitHubCandidate}> {
     if (projects.length > projectLimit) return empty('too_many');
     rows.push({date,amount,currency:'USD',sourceRecordKey,chargeStart,chargeEnd,observedAt,projects});
   }
-  const report:GitHubEvidenceReport = {state:'ready',connection,rows,currencies:scope.total ? ['USD'] : []};
+  const report:GitHubEvidenceReport = {state:'ready',connection,rows,currencies:scope.total ? ['USD'] : [],
+    ...evidenceWindowCurrencies(options.currentStart,results,{fixedCurrency:'USD'})};
   if (options.includeForecastIdentity) report.forecastIdentity = {kind:'personal',payer:scope.accountKey};
   return {...report,candidate};
 }

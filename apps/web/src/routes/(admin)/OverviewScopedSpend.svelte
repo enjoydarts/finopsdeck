@@ -6,6 +6,33 @@
 
   let { report, locale }: {report: NonNullable<PageData['scopedSpend']>; locale: Locale} = $props();
 
+  const comparison = $derived(report.comparison);
+
+  const comparisonReasons = {
+    missing_days: 'costChanges.coverage',
+    different_currency: 'overviewSpend.comparisonCurrencyMismatch',
+    ambiguous_scope: 'costChanges.ambiguous',
+    too_many: 'costChanges.tooMany',
+    source_unavailable: 'costChanges.unavailable'
+  } as const;
+
+  function percentage(ratio: string) {
+    const options = { signDisplay: 'exceptZero', maximumFractionDigits: 2 } as const;
+    if (Number.isFinite(Number(ratio) * 100)) {
+      return formatNumber(locale, ratio, { ...options, style: 'percent' });
+    }
+    // Move the decimal point without converting the ratio to a floating-point value.
+    const [whole, fraction = ''] = ratio.split('.');
+    const scaled = BigInt(whole + fraction.slice(0, 2).padEnd(2, '0'));
+    const remainder = fraction.slice(2);
+    const formatter = new Intl.NumberFormat(locale, {
+      ...options, style: 'unit', unit: 'percent', unitDisplay: 'narrow', minimumFractionDigits: remainder.length
+    });
+    return formatter.formatToParts(scaled)
+      .map(part => part.type === 'fraction' ? remainder.replace(/\d/g, digit => formatNumber(locale, digit)) : part.value)
+      .join('');
+  }
+
   const stateMessages = {
     unavailable: 'overviewSpend.unavailable',
     choose_connection: 'overviewSpend.chooseConnection',
@@ -124,6 +151,73 @@
       {@render dateList(report.pendingDates, 'overviewSpend.pendingDates')}
     </div>
   {/if}
+  {#if comparison}
+    <section class="comparison" id="overview-spend-comparison" aria-labelledby="overview-spend-comparison-title"
+      data-overview-spend-comparison-state={comparison.state}>
+      <h3 id="overview-spend-comparison-title">{t(locale, 'overviewSpend.comparisonTitle')}</h3>
+      <dl class="figures">
+        <div data-overview-spend-comparison-window="current">
+          <dt>{t(locale, 'costChanges.current')}</dt>
+          <dd>{@render calendarDate(comparison.windows.current.from)} – {@render calendarDate(comparison.windows.current.to)}</dd>
+        </div>
+        <div data-overview-spend-comparison-window="previous">
+          <dt>{t(locale, 'costChanges.previous')}</dt>
+          <dd>{@render calendarDate(comparison.windows.previous.from)} – {@render calendarDate(comparison.windows.previous.to)}</dd>
+        </div>
+      </dl>
+      {#if comparison.reason && !comparison.series.length}
+        <p class="evidence" data-overview-spend-comparison-reason={comparison.reason}>
+          {t(locale, comparisonReasons[comparison.reason])}
+        </p>
+      {/if}
+      {#if comparison.series.length}
+        <ul class="comparison-series">
+          {#each comparison.series as series (series.currency)}
+            {@const money = exactNumberFormatter(locale, series.currency)}
+            {@const signedMoney = exactNumberFormatter(locale, series.currency, 'exceptZero')}
+            <li data-overview-spend-comparison-currency={series.currency}>
+              <h4>{series.currency}</h4>
+              {#if series.reason}
+                <p class="evidence" data-overview-spend-comparison-reason={series.reason}>
+                  {t(locale, comparisonReasons[series.reason])}
+                </p>
+              {/if}
+              <dl class="figures">
+                <div>
+                  <dt>{t(locale, 'costChanges.current')}</dt>
+                  <dd data-overview-spend-comparison-current={series.current}>
+                    {series.current === null ? t(locale, 'common.unavailable') : money(series.current)}
+                    {@render dateList(series.currentMissingDates, 'overviewSpend.missingDates')}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t(locale, 'costChanges.previous')}</dt>
+                  <dd data-overview-spend-comparison-previous={series.previous}>
+                    {series.previous === null ? t(locale, 'common.unavailable') : money(series.previous)}
+                    {@render dateList(series.previousMissingDates, 'overviewSpend.missingDates')}
+                  </dd>
+                </div>
+                {#if series.delta !== null}
+                  <div>
+                    <dt>{t(locale, 'overviewSpend.comparisonAmountChange')}</dt>
+                    <dd data-overview-spend-comparison-delta={series.delta}>{signedMoney(series.delta)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t(locale, 'dashboard.comparisonRelativeChange')}</dt>
+                    <dd data-overview-spend-comparison-relative={series.relativeChange}>
+                      {series.relativeChange === null
+                        ? t(locale, 'overviewSpend.comparisonPositiveBaseline')
+                        : percentage(series.relativeChange)}
+                    </dd>
+                  </div>
+                {/if}
+              </dl>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
 </section>
 
 <style>
@@ -156,6 +250,31 @@
     padding: 0.85rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
+  }
+
+  .comparison {
+    padding: 1rem;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .comparison-series {
+    margin-block: 0.85rem 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .comparison-series > li {
+    padding-block: 0.65rem;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .comparison-series > li:last-child {
+    padding-block-end: 0;
+  }
+
+  .comparison-series dd {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
 
   .report-pending-dates {

@@ -29,14 +29,14 @@ function setup() {
       .run(id,provider,id);
   }
   function ledger({id,date,amount,observedAt=next(date),version,metric,ref,
-    sourceKey=JSON.stringify([date,observedAt]),payer=null,revision=null}:{
+    sourceKey=JSON.stringify([date,observedAt]),payer=null,revision=null,currency='USD'}:{
       id:string;date:string;amount:string|null;observedAt?:string;version:string;metric:string;ref:string;
-      sourceKey?:string;payer?:string|null;revision?:string|null;
+      sourceKey?:string;payer?:string|null;revision?:string|null;currency?:string;
     }){
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
       billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at,source_revision)
-      VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account',?,?,?)`)
-      .run(id,sourceKey,version,ref,payer,midnight(date),next(date),amount,metric,amount===null?'unknown':'complete',observedAt,revision);
+      VALUES (?,?,?,'provider_api',?,?,?,?,?,?,?,'daily','account',?,?,?)`)
+      .run(id,sourceKey,version,ref,payer,currency,midnight(date),next(date),amount,metric,amount===null?'unknown':'complete',observedAt,revision);
   }
   return {db:{prepare} as unknown as D1Database,sql,connect,ledger,[Symbol.dispose]:()=>sql.close()};
 }
@@ -115,11 +115,19 @@ test('Overview OpenRouter requires a matched selected-account Activity receipt w
   activity('chosen','2026-11-03','1');
   activity('chosen','2026-11-04','0');
   activity('neighbor','2026-11-02','0');
+  activity('chosen','2026-10-03','0');
+  activity('chosen','2026-10-04','0');
   f.ledger({id:'chosen',date:'2026-11-04',amount:null,version:openRouterWithdrawal,ref:openRouterActivitySourceRef,
     metric:openRouterWithdrawal,sourceKey:JSON.stringify([openRouterWithdrawal,'2026-11-04'])});
   const actual=await readOverviewSpendEvidence(f.db,'openrouter','chosen',range,asOf);
   assert.equal(actual?.connection?.id,'chosen');
   assert.deepEqual(actual?.rows.map(({date,amount})=>[date,amount]),[['2026-11-01','0']]);
+  const joint=await readOverviewSpendEvidence(f.db,'openrouter','chosen',range,asOf,{previousRange});
+  assert.deepEqual(joint?.rows.map(({date})=>date),['2026-10-03','2026-11-01']);
+  assert.deepEqual(joint?.previousCurrencies,['USD']);
+  const missing=await readOverviewSpendEvidence(f.db,'openrouter','chosen',{...range,start:'2026-11-05'},asOf,{previousRange});
+  assert.deepEqual(missing?.currentCurrencies,['USD']);
+  assert.deepEqual(missing?.rows.map(({date})=>date),['2026-10-03']);
 });
 
 test('Overview Cloudflare withholds legacy adjustment gaps and conflicting same-payer revisions',async()=>{
@@ -154,6 +162,10 @@ test('Overview Cloudflare uses independently verified product receipts only for 
   const charge=(date:string,charges:unknown[][],id='chosen')=>
     f.sql.prepare(`INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges)
       VALUES (?,?,?,?,?)`).run(id,date,next(date),'a'.repeat(64),JSON.stringify(charges));
+  const priorAnchor=midnight('2026-10-01');
+  charge('2026-10-03',[
+    ['EUR',workers,'1',priorAnchor,false],['USD',d1,'7',priorAnchor,false],['CAD',workers,null,priorAnchor,false]
+  ]);
   charge('2026-11-01',[['USD',workers,'0',anchor,false],['USD',d1,'1.25',anchor,false]]);
   charge('2026-11-02',[['USD',aggregate,'8',anchor,false]]);
   charge('2026-11-03',[['USD',workers,null,anchor,false,'5']]);
@@ -170,6 +182,13 @@ test('Overview Cloudflare uses independently verified product receipts only for 
   assert.equal(proof?.chargeEnd,next(proofDate));
   assert.equal(proof?.sourceRecordKey,JSON.stringify([proofDate,'USD',next(proofDate)]));
   assert.deepEqual(workersEvidence?.currencies,['USD']);
+  const joint=await readOverviewSpendEvidence(f.db,'cloudflare','chosen',range,asOf,{previousRange,productMetricId:workers});
+  assert.deepEqual(joint?.currentCurrencies,['USD']);
+  assert.deepEqual(joint?.previousCurrencies,['CAD','EUR']);
+  assert.deepEqual(joint?.currencies,['CAD','EUR','USD']);
+  assert.deepEqual(joint?.rows.map(({date,amount})=>[date,amount]),[
+    ['2026-10-03','1'],['2026-11-01','0'],['2026-11-03','5'],['2026-11-04','-1.25']
+  ]);
   assert.deepEqual((await read(d1))?.rows.map(({date,amount})=>[date,amount]),[
     ['2026-11-01','1.25'],['2026-11-04','3']
   ]);
@@ -192,6 +211,20 @@ test('Overview selects saved GitHub personal or organization evidence for the re
   assert.deepEqual((await readOverviewSpendEvidence(f.db,'github','personal',range,asOf))?.rows.map(row=>row.amount),['1.1']);
   assert.deepEqual((await readOverviewSpendEvidence(f.db,'github','enterprise-app',range,asOf))?.rows.map(row=>row.amount),['2.2']);
   assert.equal((await readOverviewSpendEvidence(f.db,'github','unknown-type',range,asOf))?.state,'no_connection');
+  for (const [id,ref,resource,payer] of [
+    ['personal',githubPersonalSummaryUrl,'user/123',await accountKey('github','user/123')],
+    ['enterprise-app',githubOrganizationSummaryUrl,'organization-id/123',await accountKey('github','123')]
+  ] as const) {
+    const prior='2026-10-03';
+    f.ledger({id,date:prior,amount:'3.3',version:'github/1',metric,ref,payer,
+      sourceKey:JSON.stringify([metric,resource,'USD',midnight(prior),next(prior)])});
+    const joint=await readOverviewSpendEvidence(f.db,'github',id,range,asOf,{previousRange});
+    assert.deepEqual(joint?.rows.map(({date})=>date),[prior,'2026-11-01']);
+    assert.deepEqual(joint?.previousCurrencies,['USD']);
+    const missing=await readOverviewSpendEvidence(f.db,'github',id,{...range,start:'2026-11-02'},asOf,{previousRange});
+    assert.deepEqual(missing?.currentCurrencies,id==='enterprise-app' ? ['USD'] : []);
+    assert.deepEqual(missing?.rows.map(({date})=>date),[prior]);
+  }
 });
 
 test('Overview waits for the stored Kimi Shanghai day, without using another connection’s bill',async()=>{
@@ -200,16 +233,25 @@ test('Overview waits for the stored Kimi Shanghai day, without using another con
   f.connect('moonshot','admin');
   f.connect('moonshot','inference');
   const date='2026-11-01',payer='a'.repeat(64);
-  const {periodStart,periodEnd,readyAt}=moonshotReportingDay(date);
-  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+  const {periodEnd,readyAt}=moonshotReportingDay(date);
+  const bill=(day:string,billingPayer=payer)=>{
+    const {periodStart,periodEnd,readyAt}=moonshotReportingDay(day);
+    f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
     billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,completeness,observed_at)
     VALUES ('admin',?,'moonshot/1','provider_api',?,?,'CNY',?,?,?,'0',?,'daily','account','complete',?)`)
-    .run(JSON.stringify([moonshotDailyCharge,payer,date]),'https://platform.kimi.com/docs/admin-api/billing-daily-bills',
-      payer,periodStart,periodEnd,date,moonshotDailyCharge,readyAt);
+    .run(JSON.stringify([moonshotDailyCharge,billingPayer,day]),'https://platform.kimi.com/docs/admin-api/billing-daily-bills',
+      billingPayer,periodStart,periodEnd,day,moonshotDailyCharge,readyAt);
+  };
+  bill(date);
+  bill('2026-10-03');
+  bill('2026-10-04','b'.repeat(64));
   assert.equal(await readOverviewSpendEvidence(f.db,'moonshot','admin',range,new Date(Date.parse(readyAt)-1)),null);
   const actual=await readOverviewSpendEvidence(f.db,'moonshot','admin',range,new Date(readyAt));
   assert.deepEqual(actual?.rows.map(({currency,chargeEnd,amount})=>[currency,chargeEnd,amount]),[['CNY',periodEnd,'0']]);
   assert.deepEqual((await readOverviewSpendEvidence(f.db,'moonshot','inference',range,asOf))?.rows,[]);
+  const joint=await readOverviewSpendEvidence(f.db,'moonshot','admin',range,asOf,{previousRange});
+  assert.deepEqual(joint?.rows.map(({date})=>date),['2026-10-03','2026-11-01']);
+  assert.deepEqual(joint?.previousCurrencies,['CNY']);
 });
 
 test('Overview Vercel reads the selected BilledCost from a DST-spanning Pacific day',async()=>{
@@ -219,19 +261,28 @@ test('Overview Vercel reads the selected BilledCost from a DST-spanning Pacific 
   f.connect('vercel','other');
   const date='2026-11-01',start='2026-11-01T07:00:00.000Z',end='2026-11-02T08:00:00.000Z';
   const payer=await accountKey('vercel','org_fixture');
-  f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,focus_input_version,source_ref,
+  const charge=(day:string,periodStart:string,periodEnd:string)=>f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,focus_input_version,source_ref,
     billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
     VALUES ('chosen',?,'vercel/2','native_focus','1.3',?,?,'USD',?,?,?,'-9.00000000003',?,'daily','account','complete',?)`)
-    .run(JSON.stringify([vercelBilledMetric,'organization/org_fixture','USD',start,end]),vercelChargeDocs,payer,start,end,date,vercelBilledMetric,end);
+    .run(JSON.stringify([vercelBilledMetric,'organization/org_fixture','USD',periodStart,periodEnd]),vercelChargeDocs,
+      payer,periodStart,periodEnd,day,vercelBilledMetric,periodEnd);
+  charge(date,start,end);
+  charge('2026-10-03','2026-10-03T07:00:00.000Z','2026-10-04T07:00:00.000Z');
   const actual=await readOverviewSpendEvidence(f.db,'vercel','chosen',range,new Date(end));
   assert.deepEqual(actual?.rows.map(({chargeStart,chargeEnd,amount})=>[chargeStart,chargeEnd,amount]),[[start,end,'-9.00000000003']]);
   assert.deepEqual((await readOverviewSpendEvidence(f.db,'vercel','other',range,asOf))?.rows,[]);
+  const joint=await readOverviewSpendEvidence(f.db,'vercel','chosen',range,asOf,{previousRange});
+  assert.deepEqual(joint?.rows.map(({date})=>date),['2026-10-03','2026-11-01']);
+  assert.deepEqual(joint?.previousCurrencies,['USD']);
+  const missing=await readOverviewSpendEvidence(f.db,'vercel','chosen',{...range,start:'2026-11-02'},asOf,{previousRange});
+  assert.deepEqual(missing?.currentCurrencies,['USD']);
+  assert.deepEqual(missing?.rows.map(({date})=>date),['2026-10-03']);
 });
 
 test('Overview AI/ML API keeps the selected verified posting and observes pause and payer conflicts',async()=>{
   const {readOverviewSpendEvidence}=await import('../src/lib/server/overview-spend-sources.ts');
   using f=setup();
-  const date='2026-11-01',payer='a'.repeat(64),observedAt=asOf.toISOString();
+  const payer='a'.repeat(64),observedAt=asOf.toISOString();
   function wallet(id:string,amount:string){
     f.connect('aimlapi',id);
     f.sql.prepare(`UPDATE connections SET status='connected',last_collected_at=?,collection_sources=? WHERE id=?`)
@@ -240,16 +291,31 @@ test('Overview AI/ML API keeps the selected verified posting and observes pause 
       VALUES (?,0,?,?,?,'2026-11-08')`).run(id,payer,observedAt,observedAt);
     f.sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
       VALUES (?,'account','aimlapi.wallet_balance','balance','789','money','USD','api','actual','account','complete',?)`).run(id,observedAt);
+    posting(id,'2026-11-01',amount);
+  }
+  function posting(id:string,date:string,amount:string,billingPayer=payer) {
     f.sql.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
-      VALUES (?,0,?,?,?,?)`).run(id,payer,date,next(date),amount);
+      VALUES (?,0,?,?,?,?)`).run(id,billingPayer,date,next(date),amount);
     f.sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
       billing_currency,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
       VALUES (?,?,'aimlapi/2','provider_api',?,?,'USD',?,?,?,?,?,'daily','account','complete',?)`)
-      .run(id,JSON.stringify([aimlapiWalletCharge,payer,date]),aimlapiWalletTransactionsSourceRef,payer,date,midnight(date),next(date),
+      .run(id,JSON.stringify([aimlapiWalletCharge,billingPayer,date]),aimlapiWalletTransactionsSourceRef,billingPayer,date,midnight(date),next(date),
         amount,aimlapiWalletCharge,next(date));
   }
   wallet('selected','0');
   const read=()=>readOverviewSpendEvidence(f.db,'aimlapi','selected',range,asOf);
+  assert.deepEqual((await read())?.rows.map(row=>row.amount),['0']);
+  posting('selected','2026-10-03','2');
+  posting('selected','2026-10-04','3','b'.repeat(64));
+  const readJoint=()=>readOverviewSpendEvidence(f.db,'aimlapi','selected',range,asOf,{previousRange});
+  const joint=await readJoint();
+  assert.deepEqual(joint?.rows.map(({date})=>date),['2026-10-03','2026-11-01']);
+  assert.deepEqual(joint?.previousCurrencies,['USD']);
+  const missing=await readOverviewSpendEvidence(f.db,'aimlapi','selected',{...range,start:'2026-11-02'},asOf,{previousRange});
+  assert.deepEqual(missing?.currentCurrencies,['USD']);
+  assert.deepEqual(missing?.rows.map(({date})=>date),['2026-10-03']);
+  posting('selected','2026-10-02','3','b'.repeat(64));
+  assert.equal((await readJoint())?.state,'ambiguous_scope');
   assert.deepEqual((await read())?.rows.map(row=>row.amount),['0']);
   wallet('neighbor','1');
   assert.deepEqual((await read())?.rows,[]);
@@ -269,4 +335,73 @@ test('Overview rejects oversized input before selecting an Anthropic daily revis
   const report=await readOverviewSpendEvidence(f.db,'anthropic','many-revisions',range,asOf);
   assert.equal(report?.state,'too_many');
   assert.deepEqual(report?.rows,[]);
+});
+
+
+const previousRange={start:'2026-10-01',end:'2026-10-03'};
+
+test('Overview joint OCI evidence excludes intervening charge days and detects a changed selected payer',async()=>{
+  const {readOverviewSpendEvidence}=await import('../src/lib/server/overview-spend-sources.ts');
+  using f=setup();
+  f.connect('oci','chosen');
+  const usage={id:'chosen',metric:'oci.daily_cost',version:'oci/1',ref:ociCostAnalysisRef};
+  const record=(date:string,amount:string|null,currency:string,payer='a'.repeat(64))=>
+    f.ledger({...usage,date,amount,currency,payer,observedAt:midnight('2026-11-08')});
+  record('2026-10-03','5','EUR');
+  record('2026-10-04','500','GBP','b'.repeat(64));
+  record('2026-11-01','3','USD');
+  record('2026-11-02',null,'CAD');
+  const read=()=>readOverviewSpendEvidence(f.db,'oci','chosen',range,asOf,{previousRange});
+  const report=await read();
+  assert.equal(report?.state,'ready');
+  assert.deepEqual(report?.rows.map(({date,amount})=>[date,amount]),[['2026-10-03','5'],['2026-11-01','3']]);
+  assert.deepEqual(report?.currentCurrencies,['CAD','USD']);
+  assert.deepEqual(report?.previousCurrencies,['EUR']);
+  record('2026-10-02','8','EUR','b'.repeat(64));
+  assert.equal((await read())?.state,'ambiguous_scope');
+  assert.deepEqual((await readOverviewSpendEvidence(f.db,'oci','chosen',range,asOf))?.rows.map(({amount})=>amount),['3']);
+});
+
+test('Overview shares the Anthropic revision limit across both cuts and can still read the current period',async()=>{
+  const {readOverviewSpendEvidence}=await import('../src/lib/server/overview-spend-sources.ts');
+  using f=setup();
+  f.connect('anthropic','chosen');
+  const usage={id:'chosen',observedAt:midnight('2026-11-05'),
+    version:'anthropic/1',metric:'anthropic.daily_cost',ref:anthropicAnalyticsCostRef,amount:'5'};
+  for (let index=0;index<512;index++) {
+    f.ledger({...usage,date:'2026-10-03',sourceKey:'previous-'+index,revision:midnight('2026-10-04')});
+  }
+  f.ledger({...usage,date:'2026-11-03',revision:midnight('2026-11-04')});
+  const report=await readOverviewSpendEvidence(f.db,'anthropic','chosen',range,asOf,{previousRange});
+  assert.equal(report?.state,'too_many');
+  assert.deepEqual((await readOverviewSpendEvidence(f.db,'anthropic','chosen',range,asOf))?.rows.map(({amount})=>amount),['5']);
+});
+
+test('Overview joint OpenAI evidence respects the withdrawn charge day and its witnessed currency',async()=>{
+  const {readOverviewSpendEvidence}=await import('../src/lib/server/overview-spend-sources.ts');
+  using f=setup();
+  f.connect('openai','chosen');
+  const usage={id:'chosen',metric:'openai.daily_cost',version:'openai/1',ref:openaiOrganizationCostRef};
+  f.ledger({...usage,date:'2026-10-03',amount:'5',currency:'EUR',observedAt:midnight('2026-10-05')});
+  f.sql.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)').run('chosen','2026-10-03',midnight('2026-11-02'));
+  f.ledger({...usage,date:'2026-11-01',amount:'0',observedAt:midnight('2026-11-03')});
+  const report=await readOverviewSpendEvidence(f.db,'openai','chosen',range,asOf,{previousRange});
+  assert.deepEqual(report?.rows.map(({date,amount})=>[date,amount]),[['2026-11-01','0']]);
+  assert.deepEqual(report?.previousCurrencies,['EUR']);
+  assert.deepEqual(report?.currentCurrencies,['USD']);
+});
+
+test('Overview rejects invalid or oversized paired source date cuts',async()=>{
+  const {readOverviewSpendEvidence}=await import('../src/lib/server/overview-spend-sources.ts');
+  using f=setup();
+  f.connect('anthropic','chosen');
+  for (const previous of [
+    {start:'0000-12-31',end:'0000-12-31'},
+    {start:'2026-10-32',end:'2026-10-32'},
+    {start:'2026-10-04',end:'2026-10-03'},
+    {start:'2026-10-03',end:'2026-11-01'},
+    {start:'2026-09-01',end:'2026-10-31'}
+  ]) {
+    assert.equal(await readOverviewSpendEvidence(f.db,'anthropic','chosen',range,asOf,{previousRange:previous}),null);
+  }
 });

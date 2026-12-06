@@ -1,5 +1,5 @@
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
-import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { moonshotEmptyDailyBillVersion, uncontradictedMoonshotBill, verifiedMoonshotBill } from './moonshot-bill-coverage.ts';
 
 const reportLimit = 512;
@@ -19,7 +19,7 @@ interface CandidateEvidence {
 }
 
 export async function loadMoonshotCostEvidence(db:D1Database,options:{
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; candidateDate?:string; forecastIdentity?:boolean;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; currentStart?:string; connectionId?:string; candidateDate?:string; forecastIdentity?:boolean;
 }):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence;billingAccountKey?:string|null}> {
   const {start,end,observedThrough,exclude,connectionId,candidateDate} = options;
   // Seek each requested Shanghai date range separately. Bound the input before
@@ -88,6 +88,7 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
     (current.currentPayer!==wallet.payer || current.currentCurrency!==wallet.currency);
   const billingAccountKey=payerConflict || walletConflict ? null : current?.currentPayer ?? wallet?.payer ?? undefined;
   const report = {state:'ready' as const,connection,rows,currencies:[...currencies],
+    ...evidenceWindowCurrencies(options.currentStart,bills),
     ...(options.forecastIdentity ? {billingAccountKey} : {})};
   if (candidateDate === undefined) return report;
   const bill = bills.find(row=>row.date===candidateDate);

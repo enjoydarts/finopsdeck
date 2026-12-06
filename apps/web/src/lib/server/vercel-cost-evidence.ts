@@ -3,7 +3,7 @@ import { pacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import type { CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { resolveVercelBillingScope } from '../../../../../packages/providers/vercel/billing.ts';
-import { dailyCostReportLimit, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { dailyCostReportLimit, evidenceWindowCurrencies, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelBillingDayMarker, vercelChargeDocs, vercelTeamScopeChangeVersion } from './vercel-billing-coverage.ts';
 
 export type VercelEvidence = DailyCostEvidenceReport & {chargeKinds?:Map<string,VercelChargeKind>;billingAccountKey?:string};
@@ -130,7 +130,7 @@ export function vercelReceiptSnapshotCtes(connection:string,days:string,through:
 }
 
 export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindow,observedThrough:string,
-  connectionId?:string, options:{includeChargeKind?:boolean}={}):Promise<VercelEvidence> {
+  connectionId?:string, options:{includeChargeKind?:boolean;currentStart?:string}={}):Promise<VercelEvidence> {
   const accountScope=`accounts AS MATERIALIZED (
       SELECT id,label FROM connections WHERE provider_id='vercel' AND ${connectionId===undefined ? '?1 IS NULL' : 'id=?1'} LIMIT 2
     ), scope AS (SELECT count(*) AS connections,min(id) AS id FROM accounts)`;
@@ -147,13 +147,14 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
     const state=!connection ? (first.connections ? 'ambiguous_scope' : 'no_connection') : 'too_many';
     return {state,connection,rows:[],currencies:[]};
   }
-  return resolveVercelEvidenceReceipts(results,connection,!!options.includeChargeKind);
+  return resolveVercelEvidenceReceipts(results,connection,!!options.includeChargeKind,options.currentStart);
 }
 
 export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceipt[],connection:{id:string;label:string},
-  includeChargeKind:boolean):Promise<VercelEvidence> {
+  includeChargeKind:boolean,currentStart?:string):Promise<VercelEvidence> {
   const hashes=new Map<string,string>();
   const payers=new Set<string>();
+  const witnessed:{date:string;currency:string}[]=[];
   const rows:DailyCostReading[]=[];
   const chargeKinds=includeChargeKind ? new Map<string,VercelChargeKind>() : undefined;
   for (const [date,day] of Map.groupBy(results,row=>row.date)) {
@@ -168,7 +169,10 @@ export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceip
       const identity=scopeIdentity(row);
       if (identity && !hashes.has(identity)) hashes.set(identity,await accountKey('vercel',identity));
       const verified=identity!==null && hashes.get(identity)===row.payer;
-      if (row.own && verified) payers.add(identity);
+      if (row.own && verified) {
+        payers.add(identity);
+        if (currentStart !== undefined) witnessed.push({date,currency:'USD'});
+      }
       if (row.observedAt<latest.observedAt) continue;
       if (row.own && (!verified || !row.active)) eligible=false;
       if (verified) {
@@ -188,5 +192,5 @@ export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceip
   }
   if (payers.size>1) return {state:'ambiguous_scope',connection,rows:[],currencies:[]};
   const [payer]=payers;
-  return {state:'ready',connection,rows,currencies:['USD'],...(chargeKinds && {chargeKinds}),...(payer && {billingAccountKey:hashes.get(payer)})};
+  return {state:'ready',connection,rows,currencies:['USD'],...evidenceWindowCurrencies(currentStart,witnessed,{implicitCurrentCurrency:'USD'}),...(chargeKinds && {chargeKinds}),...(payer && {billingAccountKey:hashes.get(payer)})};
 }

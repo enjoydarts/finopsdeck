@@ -3602,6 +3602,58 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(closedSpendHtml,/data-overview-spend-currency="USD"/);
     assert.match(closedSpendHtml,/data-overview-spend-total="42\.123456"/);
     assert.doesNotMatch(closedSpendHtml,/data-overview-spend-observed-total=|scoped-receipt|987.?654/);
+    const firstCurrentDate = monthStart.slice(0,10);
+    const firstPreviousDate = utcCalendarMonth(new Date(Date.parse(monthStart)-86_400_000).toISOString()).periodStart.slice(0,10);
+    const monthlyScope = new URLSearchParams({connection:scopeConnection,section:'billing',
+      currency:'USD',from:firstCurrentDate,to:firstCurrentDate});
+    if (firstCurrentDate < observedAt.slice(0,10)) {
+      const comparisonConnection = 'overview-period-connection';
+      monthlyScope.set('connection',comparisonConnection);
+      const insertMonthlyReceipt = DB.prepare(`INSERT INTO cost_records(connection_id,source_record_key,source_revision,mapping_version,
+        source_type,source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES (?, ?, ?,'anthropic/1','provider_api',?,'USD',?, ?, ?,'anthropic.daily_cost','daily','account','complete',?)`);
+      const monthlyReceipt = (date,amount) => {
+        const start = date+'T00:00:00.000Z';
+        return insertMonthlyReceipt.bind(comparisonConnection,'overview-period-'+date,observedAt,anthropicAnalyticsCostRef,
+          start,new Date(Date.parse(start)+86_400_000).toISOString(),amount,observedAt);
+      };
+      const historicalAllocation = DB.prepare(`INSERT INTO project_allocation_history
+        (connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+        VALUES (?,?,'Scoped project fixture',?,?,?)`);
+      await DB.batch([DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+        VALUES (?,'anthropic','Period comparison fixture','paused',?,0)`).bind(comparisonConnection,observedAt),
+      monthlyReceipt(firstCurrentDate,'8.125'),monthlyReceipt(firstPreviousDate,'6.5'),
+      historicalAllocation.bind(comparisonConnection,scopeProject,2500,firstPreviousDate+'T00:00:00.000Z',monthStart),
+      historicalAllocation.bind(comparisonConnection,scopeProject,5000,monthStart,null)]);
+      try {
+        const monthly = await request('/?'+monthlyScope);
+        assert.equal(monthly.status,200);
+        const monthlyHtml = await monthly.text();
+        assert.match(monthlyHtml,/id="overview-spend-comparison"[^>]*data-overview-spend-comparison-state="ready"/);
+        assert.match(monthlyHtml,/data-overview-spend-total="8\.125"/);
+        assert.match(monthlyHtml,/data-overview-spend-comparison-current="8\.125"/);
+        assert.match(monthlyHtml,/data-overview-spend-comparison-previous="6\.5"/);
+        assert.match(monthlyHtml,/data-overview-spend-comparison-delta="1\.625"/);
+        assert.match(monthlyHtml,/data-overview-spend-comparison-relative="0\.25"/);
+        const allocatedHtml = await (await request('/?'+monthlyScope+'&project='+scopeProject)).text();
+        assert.match(allocatedHtml,/data-overview-spend-total="4\.0625"/);
+        assert.match(allocatedHtml,/data-overview-spend-comparison-previous="1\.625"/);
+        assert.match(allocatedHtml,/data-overview-spend-comparison-delta="2\.4375"/);
+        await DB.prepare('DELETE FROM cost_records WHERE connection_id=? AND source_record_key=?')
+          .bind(comparisonConnection,'overview-period-'+firstPreviousDate).run();
+        const incomplete = await (await request('/?'+monthlyScope)).text();
+        assert.match(incomplete,/data-overview-spend-total="8\.125"/);
+        assert.match(incomplete,/data-overview-spend-comparison-state="unavailable"/);
+        assert.match(incomplete,/data-overview-spend-comparison-reason="missing_days"/);
+        assert.doesNotMatch(incomplete,/data-overview-spend-comparison-delta=/);
+      } finally {
+        await DB.prepare('DELETE FROM connections WHERE id=?').bind(comparisonConnection).run();
+      }
+    } else {
+      const unsettledMonth = await (await request('/?'+monthlyScope)).text();
+      assert.doesNotMatch(unsettledMonth,/id="overview-spend-comparison"/);
+      assert.match(unsettledMonth,/data-overview-spend-state="no_complete_days"/);
+    }
     const noReceiptCurrency=new URLSearchParams(closedSpend);
     noReceiptCurrency.set('currency','EUR');
     const noReceiptHtml=await (await request('/?'+noReceiptCurrency)).text();

@@ -1,6 +1,6 @@
 import { isGitHubOrganizationId } from '../../../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { loadDailyProjectRules, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { evidenceWindowCurrencies, loadDailyProjectRules, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { activeGitHubOrganizationLedgerDay, githubOrganizationAbsence, githubOrganizationMarkerKey, organizationEvidence,
   verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
 
@@ -18,7 +18,7 @@ export type GitHubEvidenceReport = DailyCostEvidenceReport & {
 };
 
 type Window = {start:string;end:string};
-type Options = Window & {connectionId:string; observedThrough:string; exclude?:Window; includeProjects?:boolean; includeForecastIdentity?:boolean; candidateDate?:string};
+type Options = Window & {connectionId:string; observedThrough:string; exclude?:Window; currentStart?:string; includeProjects?:boolean; includeForecastIdentity?:boolean; candidateDate?:string};
 
 type Candidate = {receiptState:'comparable'|'adjustment'|'missing'|'empty'|'partial'|'conflicting'|'unverified';observedAt:string|null};
 
@@ -149,7 +149,8 @@ export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:O
       row.projects=rules;
     }
   }
-  const report:GitHubEvidenceReport={state:'ready',connection,rows,currencies:['USD']};
+  const report:GitHubEvidenceReport={state:'ready',connection,rows,currencies:['USD'],
+    ...evidenceWindowCurrencies(options.currentStart,results,{fixedCurrency:'USD',implicitCurrentCurrency:'USD'})};
   if (options.includeForecastIdentity) report.forecastIdentity={kind:'organization',payer: [...payers][0] ?? null};
   if (candidateDate===undefined) return report;
   const eligible=rows.find(row=>row.date===candidateDate);
