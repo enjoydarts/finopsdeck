@@ -69,6 +69,9 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
       const data = {
         BillingAccountId: payer === 'zero' ? teamId : payer,
         SubAccountId: teamId,
+        SubAccountName: 'Fixture team',
+        SkuId: 'product_fixture',
+        ServiceName: 'Fixture product',
         BillingCurrency: 'USD',
         ChargePeriodStart: from,
         ChargePeriodEnd: to,
@@ -150,6 +153,15 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     assert.equal(adjustedProvenance.billedCost,billed);
     assert.equal(adjustedProvenance.payer,await accountKey('vercel','team/team_exact'));
     assert.equal(await readProvenance(child.id),null);
+    const readBreakdown = id => DB.prepare(`SELECT products,teams,team_unallocated AS unallocated,billed_cost AS billedCost
+      FROM vercel_daily_cost_breakdowns WHERE connection_id=?`).bind(id).first();
+    const detail = await readBreakdown(exact.id);
+    assert.equal(detail.billedCost,billed);
+    assert.deepEqual(JSON.parse(detail.products),[{id:'product_fixture',label:'Fixture product',amount:billed}]);
+    assert.deepEqual(JSON.parse(detail.teams),[{id:'team_exact',label:'Fixture team',amount:billed}]);
+    assert.equal(detail.unallocated,'0');
+    assert.equal(await readBreakdown(child.id),null);
+
     const directDetail = await request('/connections/' + exact.id + '?view=billing', { headers });
     assert.equal(directDetail.status, 200);
     const billing = await directDetail.text();
@@ -238,6 +250,11 @@ test('Vercel team billing follows verified amounts, parent payers and empty repo
     assert.equal(refreshed.billedCost,'0');
     assert.equal(refreshed.observedAt,refreshed.ledgerAt);
     assert.ok(refreshed.observedAt > zeroProvenance.observedAt);
+    const refreshedDetail = await readBreakdown(zero.id);
+    assert.deepEqual(JSON.parse(refreshedDetail.products),[{id:'product_fixture',label:'Fixture product',amount:'0'}]);
+    assert.deepEqual(JSON.parse(refreshedDetail.teams),[{id:'team_exact',label:'Fixture team',amount:'0'}]);
+    assert.equal(refreshedDetail.billedCost,'0');
+
     const latest = await DB.prepare(`SELECT mapping_version,billed_cost FROM cost_records WHERE billing_account_key=?
       ORDER BY observed_at DESC LIMIT 1`).bind(receipt.billing_account_key).first();
     assert.deepEqual(latest,{mapping_version:'vercel/2',billed_cost:'0'});

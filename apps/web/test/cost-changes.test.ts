@@ -221,6 +221,32 @@ test('Vercel compares the 25-hour Pacific fall-back date, exact signed USD and h
   }
 });
 
+test('Vercel Overview and its focused detail reuse the same matched product evidence', async () => {
+  using f=fixture('vercel');
+  f.connect();
+  const earlier=await vercelCost(f,october,'2');
+  const newer=await vercelCost(f,fall,'4.000000000000000001');
+  const insert=f.sql.prepare(`INSERT INTO vercel_daily_cost_breakdowns
+    (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products)
+    SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,?
+    FROM cost_records WHERE connection_id='one' AND source_record_key=?`);
+  for (const [key,label,amount] of [[earlier,'Old SKU','2'],[newer,'New SKU','4.000000000000000001']]) {
+    insert.run(JSON.stringify([{id:'SKU 1',label,amount}]),key);
+  }
+  const [overview]=await loadDashboardCostComparison(f.db,{now:fallAsOf,connections:[{providerId:'vercel'}],includeBreakdown:true});
+  const products=overview!.breakdowns!.USD!.services;
+  assert.equal(products.state,'ready');
+  assert.ok('items' in products);
+  assert.deepEqual(products.items,[{id:'sku/SKU%201',label:'New SKU',current:'4.000000000000000001',previous:'2',delta:'2.000000000000000001'}]);
+  const focused=await loadFocusedCostChanges(f.db,{...fallComparison,currency:'USD',dimension:'services'});
+  assert.equal(focused.detailState,'ready');
+  assert.equal(focused.comparisons[0]?.vercelProductCoverage,'complete');
+  assert.deepEqual(focused.comparisons[0]?.services.items,products.items);
+  const [manual]=(await loadCostChanges(f.db,fallComparison)).comparisons;
+  assert.equal(manual?.vercelTeamCoverage,'unavailable');
+  assert.deepEqual(manual?.services.items,products.items);
+});
+
 test('Vercel waits for Pacific midnight across spring-forward and rejects a synthetic 24-hour interval', async () => {
   using f=fixture('vercel');
   f.connect();

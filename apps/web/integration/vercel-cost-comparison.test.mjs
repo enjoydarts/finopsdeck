@@ -304,6 +304,44 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.deepEqual(ambiguous.comparisons, []);
     const orgReport = await compare({...dayArgs, connectionId:org.id.toUpperCase()});
     assert.deepEqual(orgReport.comparisons.map(({current,previous}) => [current,previous]), [['9','5']]);
+    assert.equal(orgReport.comparisons[0].vercelProductCoverage,'unavailable');
+    assert.equal(orgReport.comparisons[0].vercelTeamCoverage,'unavailable');
+    const publishBreakdown = (day,products,teams,unallocated) => DB.prepare(`INSERT INTO vercel_daily_cost_breakdowns
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products,teams,team_unallocated)
+      SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,?,?,?
+      FROM cost_records WHERE connection_id=? AND reported_date=?`)
+      .bind(JSON.stringify(products),JSON.stringify(teams),unallocated,org.id,day.date);
+    await DB.batch([
+      publishBreakdown(march[6],[{id:'prod_compute',label:'Earlier compute name',amount:'5'}],[],'5'),
+      publishBreakdown(march[7],[{id:'prod_compute',label:'Compute',amount:'9.25'},
+        {id:'prod_credit',label:'Product credit adjustment',amount:'-0.25'}],
+        [{id:'team_deliver',label:'Delivery',amount:'6.5'}],'2.5')
+    ]);
+    const orgArgs = {...dayArgs,connectionId:org.id};
+    const [drivers] = (await compare(orgArgs)).comparisons;
+    assert.equal(drivers.vercelProductCoverage,'complete');
+    assert.equal(drivers.vercelTeamCoverage,'complete');
+    assert.deepEqual(drivers.services,{
+      items:[{id:'sku/prod_compute',label:'Compute',current:'9.25',previous:'5',delta:'4.25'},
+        {id:'sku/prod_credit',label:'Product credit adjustment',current:'-0.25',previous:'0',delta:'-0.25'}],
+      residual:{current:'0',previous:'0',delta:'0'}
+    });
+    assert.deepEqual(drivers.vercelTeams,{
+      items:[{id:'team_deliver',label:'Delivery',current:'6.5',previous:'0',delta:'6.5'}],
+      residual:{current:'2.5',previous:'5',delta:'-2.5'}
+    });
+    const renderedDrivers = await html(comparisonPage(orgArgs));
+    assert.match(renderedDrivers,/data-vercel-product-coverage="complete"/);
+    assert.match(renderedDrivers,/data-vercel-team-coverage="complete"/);
+    assert.match(renderedDrivers,/Product credit adjustment/);
+    assert.match(renderedDrivers,/Delivery/);
+    await DB.prepare("UPDATE vercel_daily_cost_breakdowns SET products='[]' WHERE connection_id=? AND billed_cost='9'").bind(org.id).run();
+    const [incomplete] = (await compare(orgArgs)).comparisons;
+    assert.equal(incomplete.vercelProductCoverage,'unavailable');
+    assert.deepEqual(incomplete.services.items,[]);
+    assert.equal(incomplete.vercelTeamCoverage,'complete');
+    assert.equal(incomplete.delta,'4');
+
     assert.equal((await request(api({...dayArgs,connectionId:'malformed'}), {headers:bearer})).status, 400);
     assert.equal((await compare({...dayArgs,connectionId:projectId})).state, 'no_connection');
 

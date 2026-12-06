@@ -1,5 +1,7 @@
-import { combineDecimals, createProviderHttp, decimal, instant, object, previousPacificDay, ProviderError,
-  type CollectionPage, type Manifest, type VercelChargeKind } from '../../plugin-sdk/src/index.ts'
+import { combineDecimals, createProviderHttp, decimal, instant, isVercelBreakdownText, object, previousPacificDay, ProviderError,
+  vercelBreakdownMaxBytes, vercelBreakdownMaxGroups, type CollectionPage, type Manifest, type VercelChargeKind,
+  type VercelCostBreakdownItem } from '../../plugin-sdk/src/index.ts'
+import { addDecimal } from '../../pricing/src/decimal.ts'
 import type { Adapter, RawMetric, ReadContext } from '../src/collectors.ts'
 import { observations } from '../src/observations.ts'
 import { addValue, dimensionId } from '../src/usage-quantities.ts'
@@ -40,6 +42,22 @@ function classifyCharge(day: VercelChargeKind, row: Record<string,unknown>, amou
   return ChargeCategory === 'Usage' ? day : 'unclassified'
 }
 
+type BreakdownGroups = Map<string,VercelCostBreakdownItem>
+
+function addBilledGroup(groups: BreakdownGroups | undefined, id: unknown, label: unknown, amount: string) {
+  if (!groups || !isVercelBreakdownText(id) || !isVercelBreakdownText(label)) return undefined
+  const existing = groups.get(id)
+  if (existing ? existing.label !== label : groups.size >= vercelBreakdownMaxGroups) return undefined
+  groups.set(id,{id,label,amount:existing ? addDecimal(existing.amount,amount) : amount})
+  return groups
+}
+
+function boundedBreakdown(groups: BreakdownGroups | undefined) {
+  if (!groups) return undefined
+  const items = [...groups.keys()].sort().map(id => groups.get(id)!)
+  return new TextEncoder().encode(JSON.stringify(items)).byteLength <= vercelBreakdownMaxBytes ? items : undefined
+}
+
 function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
   if (!payload.rows.length) return []
@@ -48,6 +66,9 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
   const team = ctx.resourceId.startsWith('team/')
   const billingAccountId = ctx.resourceId.slice(team ? 'team/'.length : 'organization/'.length)
   let billedCost = '0'
+  let productGroups: BreakdownGroups | undefined = new Map()
+  let teamGroups: BreakdownGroups | undefined = new Map()
+  let teamUnallocated = '0'
   let vercelChargeKind: VercelChargeKind = 'usage'
   const costTotals: Record<(typeof optionalCostFields)[number],string | undefined> = {
     EffectiveCost:'0',ListCost:'0',ContractedCost:'0'
@@ -75,6 +96,13 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
     const amount = decimal(row.BilledCost)
     vercelChargeKind = classifyCharge(vercelChargeKind,row,amount)
     billedCost = combineDecimals(billedCost,amount,'add')
+    productGroups = addBilledGroup(productGroups,row.SkuId,row.ServiceName,amount)
+    if (teamGroups) {
+      if (row.SubAccountId === null) teamUnallocated = addDecimal(teamUnallocated,amount)
+      else if (typeof row.SubAccountId === 'string' && vercelTeamIdPattern.test(row.SubAccountId)) {
+        teamGroups = addBilledGroup(teamGroups,row.SubAccountId,row.SubAccountName,amount)
+      } else teamGroups = undefined
+    }
     for (const field of optionalCostFields) {
       const amount = row[field] == null ? undefined : decimal(row[field])
       const total = costTotals[field]
@@ -88,10 +116,13 @@ function vercelDailyCharges(payload: Record<string,unknown>, ctx: ReadContext): 
     }
   }
   if (team && teamReportPayer !== billingAccountId) throw new ProviderError('vercel_organization_billed')
+  const products = boundedBreakdown(productGroups)
+  const teams = boundedBreakdown(teamGroups)
   const {EffectiveCost:effectiveCost,ListCost:listCost,ContractedCost:contractedCost} = costTotals
   const money = {...window,currency:'USD'}
   const metrics: RawMetric[] = [['daily_billed_cost',billedCost,{
     ...money,costEvidence:{billedCost,vercelChargeKind,billingAccountId,focusInputVersion:'1.3',
+      ...(products || teams ? {vercelBreakdown:{...(products && {products}),...(teams && {teams,teamUnallocated})}} : {}),
       ...(effectiveCost === undefined ? {} : {effectiveCost}),
       ...(listCost === undefined ? {} : {listCost}),
       ...(contractedCost === undefined ? {} : {contractedCost})}

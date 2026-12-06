@@ -716,7 +716,7 @@ const costChangeComparisonFields = {
   currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
   services: {
     ...ref('CostChangeBreakdown'),
-    description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete.'
+    description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete. Vercel lists billing products as sku/<encodeURIComponent(SkuId)> when matching product evidence is complete.'
   }, resources: {
     ...ref('CostChangeBreakdown'),
     description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete. AI/ML API lists model charges as model/<encodeURIComponent(model name)> for complete saved model detail. Its signed residual then covers charges without a verified model.'
@@ -740,6 +740,18 @@ const githubSkuSpendDrivers = object({
 });
 const costChangeComparison = object({
   ...costChangeComparisonFields,
+  vercelProductCoverage: {
+    ...choices('complete','unavailable','too_many'),
+    description:'Optional for Vercel. Complete means exact billed product amounts in services reconcile to every compared Pacific day. Historical captures without product proof leave coverage unavailable.'
+  },
+  vercelTeamCoverage: {
+    ...choices('complete','unavailable','too_many'),
+    description:'Optional for Vercel. Complete requires team and explicitly unallocated amounts to reconcile on each compared Pacific day. Some organization team allocations can be estimated by Vercel.'
+  },
+  vercelTeams: {
+    ...ref('CostChangeBreakdown'),
+    description:'Vercel team contribution by stable SubAccountId. The residual is spend explicitly unallocated by Vercel. Independent of FinOpsDeck project allocations and resource attribution.'
+  },
   aimlapiModelCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),
     description: 'Optional for AI/ML API. Complete means verified model detail for every compared UTC day, which may contain no named models. Unavailable means daily detail is missing or unverified. Too many means a report limit withheld detail. When coverage is unavailable or too many, resources has no items and its residual carries the account totals because model attribution could not be reported.'

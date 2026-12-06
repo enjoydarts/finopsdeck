@@ -8305,11 +8305,33 @@
                 },
                 "services": {
                   "$ref": "#/components/schemas/CostChangeBreakdown",
-                  "description": "OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete."
+                  "description": "OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete. Vercel lists billing products as sku/<encodeURIComponent(SkuId)> when matching product evidence is complete."
                 },
                 "resources": {
                   "$ref": "#/components/schemas/CostChangeBreakdown",
                   "description": "Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete. AI/ML API lists model charges as model/<encodeURIComponent(model name)> for complete saved model detail. Its signed residual then covers charges without a verified model."
+                },
+                "vercelProductCoverage": {
+                  "type": "string",
+                  "enum": [
+                    "complete",
+                    "unavailable",
+                    "too_many"
+                  ],
+                  "description": "Optional for Vercel. Complete means exact billed product amounts in services reconcile to every compared Pacific day. Historical captures without product proof leave coverage unavailable."
+                },
+                "vercelTeamCoverage": {
+                  "type": "string",
+                  "enum": [
+                    "complete",
+                    "unavailable",
+                    "too_many"
+                  ],
+                  "description": "Optional for Vercel. Complete requires team and explicitly unallocated amounts to reconcile on each compared Pacific day. Some organization team allocations can be estimated by Vercel."
+                },
+                "vercelTeams": {
+                  "$ref": "#/components/schemas/CostChangeBreakdown",
+                  "description": "Vercel team contribution by stable SubAccountId. The residual is spend explicitly unallocated by Vercel. Independent of FinOpsDeck project allocations and resource attribution."
                 },
                 "aimlapiModelCoverage": {
                   "type": "string",

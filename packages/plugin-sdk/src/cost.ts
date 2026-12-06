@@ -13,9 +13,32 @@ export interface OpenRouterActivityBreakdown {
 
 export type VercelChargeKind = 'usage' | 'adjustment' | 'non_usage' | 'unclassified';
 
+export interface VercelCostBreakdownItem {
+  readonly id: string;
+  readonly label: string;
+  readonly amount: string;
+}
+
+export interface VercelCostBreakdownEvidence {
+  readonly products?: readonly VercelCostBreakdownItem[];
+  readonly teams?: readonly VercelCostBreakdownItem[];
+  /** Included with teams. Sum of BilledCost for rows that explicitly have a null SubAccountId. */
+  readonly teamUnallocated?: string;
+}
+
+export const vercelBreakdownMaxGroups = 128;
+export const vercelBreakdownMaxBytes = 16_384;
+
+export function isVercelBreakdownText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value &&
+    value.isWellFormed() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+}
+
 export interface CostEvidence extends CostAmounts {
   /** Classification of all BilledCost rows in a single Vercel FOCUS daily report. */
   vercelChargeKind?: VercelChargeKind;
+  /** Complete native SKU and team BilledCost groupings from the same daily report, when available. */
+  vercelBreakdown?: VercelCostBreakdownEvidence;
   /** Whether the complete source rows behind this amount identify a correction or a signed adjustment. */
   adjustment?: boolean;
   /** The billed amount covers one product's closed day even when the overall account partition is partial. */

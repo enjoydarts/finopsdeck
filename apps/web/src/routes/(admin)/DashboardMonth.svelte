@@ -6,6 +6,7 @@
   import MonthForecastAccuracy from '$lib/ui/MonthForecastAccuracy.svelte';
   import CloudflareNativeCycleForecast from '$lib/ui/CloudflareNativeCycleForecast.svelte';
   import VercelForecastCoverage from '$lib/ui/VercelForecastCoverage.svelte';
+  import { vercelProductSku } from '$lib/vercel-product-id';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
 
@@ -245,8 +246,9 @@
     (openaiServices || report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
   {@const cloudflareProducts = report.provider === 'cloudflare' && dimension === 'services'}
   {@const githubProducts = report.provider === 'github' && dimension === 'services'}
+  {@const vercelProducts = report.provider === 'vercel' && dimension === 'services'}
   {@const openRouterProviders = report.provider === 'openrouter' && dimension === 'services'}
-  {@const productBreakdown = cloudflareProducts || githubProducts}
+  {@const productBreakdown = cloudflareProducts || githubProducts || vercelProducts}
   {@const [heading, name, remainder] = openRouterProviders
     ? ['costChanges.openRouterProviders', 'costChanges.openRouterProvider', 'costChanges.residual'] as const
     : productBreakdown ? ['providerDashboard.billingProducts', 'costChanges.product', 'costChanges.residual'] as const
@@ -269,6 +271,9 @@
       </div>
     </div>
     {#if group.state === 'ready'}
+      {#if report.provider === 'vercel' && dimension === 'projects'}
+        <p class="secondary">{t(locale, 'costChanges.vercelProjectHelp')}</p>
+      {/if}
       <table class="breakdown-table" aria-labelledby={headingId}>
         <thead>
           <tr>
@@ -281,8 +286,12 @@
         <tbody>
           {#each group.items as item (item.id)}
             <tr data-overview-breakdown-item={item.id} data-overview-breakdown-delta={item.delta}>
-              <th scope="row">{cloudflareProducts
-                ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}</th>
+              <th scope="row">
+                {cloudflareProducts ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}
+                {#if vercelProducts}
+                  <bdi class="table-secondary" data-vercel-billing-identity>{vercelProductSku(item.id)}</bdi>
+                {/if}
+              </th>
               {@render breakdownAmounts(item, currency)}
             </tr>
           {/each}
@@ -303,6 +312,7 @@
         ? 'costChanges.githubProductsUnavailable' : cloudflareProducts && group.state === 'unavailable'
         ? 'costChanges.cloudflareProductsUnavailable' : openRouterProviders && group.state === 'unavailable'
           ? 'costChanges.openRouterBreakdownsUnavailable'
+        : vercelProducts && group.state === 'unavailable' ? 'costChanges.vercelProductUnavailable'
         : openaiServices ? 'costChanges.openaiBreakdownsUnavailable' : breakdownStates[group.state])}</p>
     {/if}
   </section>
@@ -405,7 +415,7 @@
                   {/if}
                   {#if breakdownRequested}
                     {#each breakdownDimensions as dimension (dimension)}
-                      {#if !(moonshot || vercel || aimlapi) || dimension === 'projects'}
+                      {#if !(moonshot || aimlapi) || dimension === 'projects'}
                         {@render breakdown(report, row.currency, dimension)}
                       {/if}
                     {/each}

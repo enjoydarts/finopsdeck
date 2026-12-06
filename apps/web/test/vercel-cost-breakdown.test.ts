@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { readdirSync,readFileSync } from 'node:fs';
+import { DatabaseSync,type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import type { VercelCostBreakdownEvidence } from '../../../packages/plugin-sdk/src/cost.ts';
+import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
+import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
+import { accountKey,mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import type { CollectionJob } from '../src/lib/server/collector.ts';
+import { loadVercelCostBreakdown,vercelDailyCostRecordWrites } from '../src/lib/server/vercel-cost-breakdown.ts';
+
+const resource='organization/org_a';
+const chargeStart='2026-11-01T07:00:00.000Z';
+const chargeEnd='2026-11-02T08:00:00.000Z';
+const date='2026-11-01';
+const first='2026-11-02T12:00:00.000Z';
+const second='2026-11-02T13:00:00.000Z';
+const third='2026-11-02T14:00:00.000Z';
+const proof={products:[{id:'sku.X',label:'Compute',amount:'0.10000000000000001'}],
+  teams:[{id:'team_T',label:'Engineering',amount:'0.3'}],teamUnallocated:'-0.19999999999999999'};
+const amount='0.10000000000000001';
+const empty={products:null,teams:null};
+const job={connectionId:'v',leaseToken:'active',generation:0,observedAt:chargeEnd};
+const reading={date,currency:'USD',amount,chargeStart,chargeEnd,observedAt:first,projects:[],
+  sourceRecordKey:JSON.stringify(['vercel.daily_billed_cost',resource,'USD',chargeStart,chargeEnd])};
+
+async function setup(sql:DatabaseSync) {
+  const migrations=new URL('../../../packages/db/migrations/',import.meta.url);
+  for (const file of readdirSync(migrations).filter(f=>f.endsWith('.sql')).sort()) sql.exec(readFileSync(new URL(file,migrations),'utf8'));
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token) VALUES
+    ('v','vercel','Org','connected','2026-11-01',0,'active');
+    INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('v','2026-11-01','2026-11-01','pending')`);
+  let lastPlan:string[]=[];
+  const db={prepare(query:string) {return {bind(...args:SQLInputValue[]) {
+    return {all:()=>{
+      lastPlan=sql.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(item=>String(item.detail));
+      return {results:sql.prepare(query).all(...args)};
+    },run:()=>sql.prepare(query).run(...args)};
+  }}}} as unknown as D1Database;
+  const payer=await accountKey('vercel','org_a');
+  async function collect(observedAt:string,vercelBreakdown?:VercelCostBreakdownEvidence,lease:CollectionJob=job,billedCost=amount,day=pacificDay(date)) {
+    const point:ProviderObservation={kind:'cost',unit:'money',coverage:'account',quality:'actual',source:'api',completeness:'complete',
+      metricId:'vercel.daily_billed_cost',resourceId:resource,observedAt,periodStart:day.periodStart,periodEnd:day.periodEnd,
+      currency:'USD',reportedDate:day.date,value:billedCost,costEvidence:{billingAccountId:'org_a',focusInputVersion:'1.3',billedCost,vercelBreakdown}};
+    const records=await mapCostRecords('vercel',lease.connectionId,[point]);
+    sql.exec('BEGIN');
+    try {
+      for (const statement of vercelDailyCostRecordWrites(db,lease,{observations:[point]},records)) await statement.run();
+      sql.exec('COMMIT');
+    } catch (error) {sql.exec('ROLLBACK'); throw error;}
+  }
+  const read=(observedAt:string)=>loadVercelCostBreakdown(db,'v',payer,[{...reading,observedAt}],observedAt);
+  return {db,payer,collect,read,plan:()=>lastPlan};
+}
+
+test('missing, conflicting and stale FOCUS breakdowns cannot acquire or recover detail at the same revision',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,read}=await setup(sql);
+  await collect(first);
+  await collect(first,proof);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM vercel_daily_cost_breakdowns').get()?.n,0);
+  assert.deepEqual(await read(first),empty);
+  await collect(second,proof,{...job,historyDate:date});
+  assert.deepEqual(await read(second),{products:[proof.products],teams:[proof.teams]});
+  await collect(second,{...proof,products:[{...proof.products[0]!,label:'A different label'}]});
+  await collect(second,proof);
+  assert.deepEqual(await read(second),{products:null,teams:[proof.teams]});
+  await collect(first,undefined);
+  assert.deepEqual(await read(second),{products:null,teams:[proof.teams]});
+  await collect(second,{products:proof.products});
+  assert.deepEqual(await read(second),empty);
+  await collect(third,proof);
+  assert.deepEqual(await read(second),empty);
+  assert.deepEqual(await read(third),{products:[proof.products],teams:[proof.teams]});
+  await collect(third,proof,job,'3');
+  assert.deepEqual(await read(third),empty);
+});
+
+test('leases, history dates, amounts, payer, charge day, and group reconciliation bind both FOCUS dimensions',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,read,db,payer}=await setup(sql);
+  for (const lease of [{...job,generation:9},{...job,leaseToken:'released'},{...job,historyDate:'2026-11-02'}]) {
+    await collect(first,proof,lease);
+  }
+  assert.deepEqual(await read(first),empty);
+  await collect(first,{...proof,teamUnallocated:'0'});
+  assert.deepEqual(await read(first),{products:[proof.products],teams:null});
+  await collect(second,{products:proof.products,teams:[],teamUnallocated:amount});
+  assert.deepEqual(await read(second),{products:[proof.products],teams:[[]]});
+  assert.deepEqual(await loadVercelCostBreakdown(db,'other',payer,[{...reading,observedAt:second}],second),empty);
+  assert.deepEqual(await loadVercelCostBreakdown(db,'v',await accountKey('vercel','org_b'),[{...reading,observedAt:second}],second),empty);
+  for (const changed of [{amount:'0.1'},{currency:'EUR'},{date:'2026-11-02'},{chargeEnd:'2026-11-02T07:00:00.000Z'},
+    {sourceRecordKey:'bad key'}]) {
+    assert.deepEqual(await loadVercelCostBreakdown(db,'v',payer,[{...reading,observedAt:second,...changed}],second),empty);
+  }
+  sql.exec("UPDATE vercel_daily_cost_breakdowns SET team_unallocated='999'");
+  assert.deepEqual(await read(second),{products:[proof.products],teams:null});
+  await collect(third);
+  assert.deepEqual(await read(third),empty);
+  assert.deepEqual(await read(second),empty);
+});
+
+test('FOCUS comparison bounds rows and encoded bytes independently per dimension and follows the requested day order', async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer}=await setup(sql);
+  for (const [count,label] of [[128,'Compute'],[50,'A'.repeat(245)]] as const) {
+    const receipts=[];
+    for (let i=0;i<41;i++) {
+      const day=pacificDay(new Date(Date.UTC(2026,7,i+1)).toISOString().slice(0,10));
+      const products=Array.from({length:count},(_,n)=>({id:'sku-'+n,label,amount:n ? '0' : amount}));
+      const teams=[{id:'team_A',label:day.date,amount}];
+      const observedAt=new Date(Date.parse(day.periodEnd)+(label.length>10 ? 1 : 0)).toISOString();
+      await collect(observedAt,{products,teams,teamUnallocated:'0'},{...job,observedAt},amount,day);
+      receipts.unshift({...reading,date:day.date,chargeStart:day.periodStart,chargeEnd:day.periodEnd,observedAt,
+        sourceRecordKey:JSON.stringify(['vercel.daily_billed_cost',resource,'USD',day.periodStart,day.periodEnd])});
+    }
+    const cap=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
+    assert.equal(cap.products,null);
+    assert.equal(cap.productsLimited,true);
+    assert.equal(cap.teamsLimited,undefined);
+    assert.deepEqual(cap.teams?.map(day=>day[0]?.label),receipts.map(day=>day.date));
+    const short=await loadVercelCostBreakdown(db,'v',payer,receipts.slice(0,2),third);
+    assert.equal(short.products?.[0]?.length,count);
+    assert.equal(short.products?.length,2);
+    assert.equal(short.productsLimited,undefined);
+    sql.prepare('UPDATE vercel_daily_cost_breakdowns SET products=NULL WHERE source_record_key=?').run(receipts[0]!.sourceRecordKey);
+    const missing=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
+    assert.equal(missing.products,null);
+    assert.equal(missing.productsLimited,undefined);
+  }
+});
+
+test('latest equivalent peer FOCUS receipts can contradict local groups but cannot supply them',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer,plan}=await setup(sql);
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token) VALUES
+    ('peer','vercel','Other credential','connected','2026-11-01',0,'active'),
+    ('tied','vercel','Third credential','connected','2026-11-01',0,'active')`);
+  const local=(cutoff:string)=>loadVercelCostBreakdown(db,'v',payer,[reading],cutoff);
+  const peerJob={...job,connectionId:'peer'};
+  await collect(first,proof);
+  await collect(second,{...proof,products:[{...proof.products[0]!,id:'another-sku'}]},peerJob);
+  assert.deepEqual(await local(first),{products:[proof.products],teams:[proof.teams]});
+  assert.deepEqual(await local(second),{products:null,teams:[proof.teams]});
+  assert.ok(plan().some(detail=>detail.includes('SEARCH peer USING INDEX vercel_comparison_payer_day')));
+  await collect(third,{...proof,products:[{...proof.products[0]!,label:'Display name updated'}]},peerJob);
+  assert.deepEqual(await local(third),{products:[proof.products],teams:[proof.teams]});
+  const tied={...job,connectionId:'tied'};
+  await collect(third,{products:proof.products,teams:[],teamUnallocated:amount},tied);
+  assert.deepEqual(await local(third),{products:[proof.products],teams:null});
+  await collect(third,{products:proof.products},tied);
+  assert.deepEqual(await local(third),{products:[proof.products],teams:null});
+  const latest='2026-11-02T15:00:00.000Z';
+  await collect(latest,undefined,peerJob);
+  assert.deepEqual(await local(latest),empty);
+  const next='2026-11-02T16:00:00.000Z';
+  await collect(next,proof,peerJob);
+  await collect(next,{products:proof.products},job);
+  assert.deepEqual(await loadVercelCostBreakdown(db,'v',payer,[{...reading,observedAt:next}],next),
+    {products:[proof.products],teams:null});
+});
+
+test('the bounded peer scan marks both dimensions limited when credentials exceed its ceiling',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,read}=await setup(sql);
+  await collect(first,proof);
+  const columns=sql.prepare('PRAGMA table_info(cost_records)').all().map(r=>r.name).filter(c=>c!=='connection_id').join(',');
+  sql.exec(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<257)
+    INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+      SELECT 'peer'||n,'vercel','peer','connected','2026-11-01',0,'active' FROM ids;
+    INSERT INTO cost_records(connection_id,${columns})
+      SELECT c.id,${columns} FROM cost_records m CROSS JOIN (SELECT id FROM connections WHERE id<>'v') c
+      WHERE m.connection_id='v'`);
+  assert.deepEqual(await read(first),{products:null,teams:null,productsLimited:true,teamsLimited:true});
+});

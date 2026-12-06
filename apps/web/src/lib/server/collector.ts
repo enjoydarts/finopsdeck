@@ -45,6 +45,7 @@ import { githubPersonalCostAnomalyPendingWrites, isGitHubOrganizationAnomalyKey 
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
 import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
 import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, vercelCostAnomalyPendingWrites } from './vercel-cost-anomaly-tracking.ts';
+import { vercelDailyCostRecordWrites } from './vercel-cost-breakdown.ts';
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { captureCloudflareForecast } from './cloudflare-forecast-samples.ts';
@@ -589,7 +590,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...cloudflareDailyMeterBlockWrites(DB,job,page,receivedAt),
     ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
-      costRecordWrites(DB,job,records)),
+      target.providerId === 'vercel' ? vercelDailyCostRecordWrites(DB,job,page,records) : costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
     ...(target.providerId === 'aimlapi' && !history.afterResource
@@ -915,7 +916,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
-    costRecordWrites(DB,job,records)),
+    target.providerId === 'vercel' ? vercelDailyCostRecordWrites(DB,job,page,records) : costRecordWrites(DB,job,records)),
     ...(target.providerId==='aimlapi' && !target.cursor ? [
       ...await aimlapiWalletForecastWrites(DB,job,page,records),
       ...await aimlapiModelCostDayWrites(DB,job,page,records),

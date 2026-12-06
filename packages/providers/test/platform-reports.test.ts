@@ -255,7 +255,9 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
     metricId:'vercel.daily_billed_cost',kind:'cost',unit:'money',value:'16.900000000000000123',currency:'USD',
     resourceId:'organization/org_example',observedAt:'2026-11-29T11:00:00.000Z',source:'api',quality:'actual',
     coverage:'account',completeness:'complete',reportedDate:'2026-11-28',periodStart:vercelStart,periodEnd:vercelEnd,
-    costEvidence:{vercelChargeKind:'adjustment',billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3'}
+    costEvidence:{vercelChargeKind:'adjustment',billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3',
+      vercelBreakdown:{products:[{id:'credits',label:'Credits',amount:'-2.1'},
+        {id:'functions',label:'Functions',amount:'19.000000000000000123'}]}}
   })
   const [charge] = await mapCostRecords('vercel','connection',rows)
   assert.equal(charge?.sourceType,'native_focus')
@@ -269,6 +271,74 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
   }
   await assert.rejects(collectProvider('vercel',vercel,asOf,async()=>jsonl(body,'application/json')),{code:'invalid_response'})
   await assert.rejects(collectProvider('vercel',vercel,asOf,async()=>jsonl(body.repeat(1000))),{code:'response_too_large'})
+})
+
+const breakdownCharge = {
+  BillingAccountId:vercel.organizationId,ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BillingCurrency:'USD',
+  BilledCost:'2',SkuId:'data/GB',ServiceName:'Data Transfer',SubAccountId:'team_alpha',SubAccountName:'Alpha'
+}
+const collectBreakdown = (rows: unknown[]) => collectProvider('vercel',vercel,asOf,
+  async () => jsonl(rows.map(row => JSON.stringify(row)).join('\n')))
+
+test('Vercel groups native billed amounts by stable SKU and team and records only explicitly unallocated charges', async () => {
+  const rows = [{...breakdownCharge,BilledCost:'9007199254740993.000000000000000001'},
+    {...breakdownCharge,BilledCost:'-9007199254740993'},
+    {...breakdownCharge,SkuId:'data GB',SubAccountId:'team_beta',BilledCost:'0'},
+    {...breakdownCharge,SkuId:'subscription',ServiceName:'Base fee',SubAccountId:null,SubAccountName:null,BilledCost:'-2.1'}]
+  for (const entries of [rows,rows.toReversed()]) {
+    const [total] = await collectBreakdown(entries)
+    assert.equal(total?.value,'-2.099999999999999999')
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown,{
+      products:[{id:'data GB',label:'Data Transfer',amount:'0'},
+        {id:'data/GB',label:'Data Transfer',amount:'0.000000000000000001'},
+        {id:'subscription',label:'Base fee',amount:'-2.1'}],
+      teams:[{id:'team_alpha',label:'Alpha',amount:'0.000000000000000001'},{id:'team_beta',label:'Alpha',amount:'0'}],
+      teamUnallocated:'-2.1'
+    })
+  }
+  const [unallocated] = await collectBreakdown([{...breakdownCharge,SubAccountId:null,SubAccountName:null}])
+  assert.deepEqual(unallocated?.costEvidence?.vercelBreakdown?.teams,[])
+  assert.equal(unallocated?.costEvidence?.vercelBreakdown?.teamUnallocated,'2')
+  const [direct] = await collectProvider('vercel',vercelTeam,asOf,async () => jsonl(JSON.stringify(
+    {...breakdownCharge,BillingAccountId:vercelTeam.teamId,SubAccountId:vercelTeam.teamId})))
+  assert.deepEqual(direct?.costEvidence?.vercelBreakdown?.teams,[{id:vercelTeam.teamId,label:'Alpha',amount:'2'}])
+  assert.equal(direct?.costEvidence?.vercelBreakdown?.teamUnallocated,'0')
+})
+
+test('Vercel withholds each malformed or conflicting breakdown independently while retaining actual costs', async () => {
+  const product = {id:breakdownCharge.SkuId,label:breakdownCharge.ServiceName,amount:'4'}
+  const team = {id:breakdownCharge.SubAccountId,label:breakdownCharge.SubAccountName,amount:'4'}
+  for (const patch of [{SkuId:undefined},{SkuId:5},{SkuId:' '},{SkuId:'bad\u0000id'},
+    {ServiceName:undefined},{ServiceName:'Other'},{ServiceName:'too long '.repeat(40)},{ServiceName:'\ud800'}]) {
+    const [total] = await collectBreakdown([breakdownCharge,{...breakdownCharge,...patch}])
+    assert.equal(total?.value,'4')
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown,{teams:[team],teamUnallocated:'0'})
+  }
+  for (const patch of [{SubAccountId:undefined},{SubAccountId:'org_other'},{SubAccountId:'team_bad?'},
+    {SubAccountName:undefined},{SubAccountName:'Beta'},{SubAccountName:'Alpha\u2029Beta'}]) {
+    const [total] = await collectBreakdown([breakdownCharge,{...breakdownCharge,...patch}])
+    assert.equal(total?.value,'4')
+    assert.deepEqual(total?.costEvidence?.vercelBreakdown,{products:[product]})
+  }
+  const [total,quantity] = await collectBreakdown([{...breakdownCharge,ServiceName:null,SubAccountName:null,
+    ConsumedQuantity:'5.25',ConsumedUnit:'GB'}])
+  assert.equal(total?.costEvidence?.vercelBreakdown,undefined)
+  assert.deepEqual([total?.value,quantity?.value],['2','5.25'])
+})
+
+test('Vercel enforces daily group counts and UTF-8 byte budgets on each breakdown independently', async () => {
+  const rows = Array.from({length:129},(_,i) => ({...breakdownCharge,SkuId:'sku'+i}))
+  const atLimit = await collectBreakdown(rows.slice(0,128))
+  assert.equal(atLimit[0]?.costEvidence?.vercelBreakdown?.products?.length,128)
+  const [excessProducts] = await collectBreakdown(rows)
+  assert.equal(excessProducts?.costEvidence?.vercelBreakdown?.products,undefined)
+  assert.deepEqual(excessProducts?.costEvidence?.vercelBreakdown?.teams,[{id:'team_alpha',label:'Alpha',amount:'258'}])
+  const [excessTeamBytes] = await collectBreakdown(rows.slice(0,50).map((row,i) => ({
+    ...row,SubAccountId:'team_'+i,SubAccountName:'日'.repeat(128)})))
+  assert.equal(excessTeamBytes?.value,'100')
+  assert.equal(excessTeamBytes?.costEvidence?.vercelBreakdown?.products?.length,50)
+  assert.equal(excessTeamBytes?.costEvidence?.vercelBreakdown?.teams,undefined)
+  assert.equal(excessTeamBytes?.costEvidence?.vercelBreakdown?.teamUnallocated,undefined)
 })
 
 test('Vercel separates billed and effective dollars and retains native quantities per SKU and unit', async () => {

@@ -3,6 +3,7 @@
   import { formatCalendarDate, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
+  import { vercelProductSku } from '$lib/vercel-product-id';
   import GitHubSpendDrivers from './GitHubSpendDrivers.svelte';
   import OpenAiArchiveComparison from './OpenAiArchiveComparison.svelte';
   import OpenRouterSpendDrivers from './OpenRouterSpendDrivers.svelte';
@@ -92,8 +93,9 @@
   });
   const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
-    services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
-      openRouter ? 'costChanges.openRouterProvider' : productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
+    services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown || vercel ? 'providerDashboard.billingProducts' : 'costChanges.services',
+      openRouter ? 'costChanges.openRouterProvider' : productBreakdown || vercel ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
+    vercelTeams: ['costChanges.vercelTeams', 'costChanges.vercelTeam', 'costChanges.vercelTeamUnallocated'],
     resources: [openRouter || aimlapi ? 'costChanges.openRouterModels' : cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
       openRouter || aimlapi ? 'costChanges.openRouterModel' : cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
       cloudflare ? 'costChanges.cloudflareZoneUnattributed' : aimlapi ? 'costChanges.aimlapiModelResidual' : 'costChanges.residual']
@@ -187,6 +189,10 @@
       <p class="panel-note">{t(locale, 'costChanges.cloudflareZonesUntagged')}</p>
     {:else if aimlapi && dimension === 'projects'}
       <p class="panel-note">{t(locale, 'costChanges.aimlapiProjectHelp')}</p>
+    {:else if vercel && dimension === 'projects'}
+      <p class="panel-note">{t(locale, 'costChanges.vercelProjectHelp')}</p>
+    {:else if dimension === 'vercelTeams'}
+      <p class="panel-note">{t(locale, 'costChanges.vercelTeamHelp')}</p>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
@@ -201,17 +207,25 @@
         </thead>
         <tbody>
           {#each group.items as item (item.id)}
-            <tr>
-              <th scope="row">{cloudflare && dimension === 'services'
-                ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}</th>
+            <tr data-vercel-cost-item={vercel ? item.id : undefined}>
+              <th scope="row">
+                {cloudflare && dimension === 'services'
+                  ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}
+                {#if vercel && (dimension === 'services' || dimension === 'vercelTeams')}
+                  <bdi class="table-secondary" data-vercel-billing-identity>
+                    {dimension === 'services' ? vercelProductSku(item.id) : item.id}
+                  </bdi>
+                {/if}
+              </th>
               <td class="numeric-value">{amount(item.current, currency)}</td>
               <td class="numeric-value">{amount(item.previous, currency)}</td>
               <td class="numeric-value">{amount(item.delta, currency)}</td>
             </tr>
           {/each}
-          {#if dimension === 'projects' || noTaggedZones || (openRouter || aimlapi) && !group.items.length ||
+          {#if dimension === 'projects' || dimension === 'vercelTeams' || noTaggedZones ||
+            (openRouter || aimlapi || vercel) && !group.items.length ||
             group.residual.current !== '0' || group.residual.previous !== '0'}
-            <tr>
+            <tr data-vercel-cost-residual={vercel ? dimension : undefined}>
               <th scope="row">{t(locale, remainder)}</th>
               <td class="numeric-value">{amount(group.residual.current, currency)}</td>
               <td class="numeric-value">{amount(group.residual.previous, currency)}</td>
@@ -230,6 +244,13 @@
     <h3 id={headingId}>{t(locale, breakdownKeys[dimension][0])}</h3>
     <p class="panel-note" role="status">{t(locale, message)}</p>
   </section>
+{/snippet}
+
+{#snippet vercelHistoryHint(href: string)}
+  <p class="panel-note">
+    {t(locale, 'costChanges.vercelHistoryHint')}
+    <a {href} data-vercel-comparison-history>{t(locale, 'history.title')}</a>
+  </p>
 {/snippet}
 
 <section class="panel panel-detail" aria-labelledby="cost-change-periods" data-aimlapi-cost-comparison={aimlapi ? '' : undefined}>
@@ -349,8 +370,13 @@
   {@const aimlapiModelCoverage = aimlapi && !data.focus ? aimlapiModelStatus(comparison) : undefined}
   {@const aimlapiProjectCoverage = aimlapi && !data.focus
     ? ('aimlapiProjectCoverage' in comparison ? comparison.aimlapiProjectCoverage : undefined) ?? 'unavailable' : undefined}
+  {@const vercelProductCoverage = vercel && (!data.focus || data.focus.dimension === 'services')
+    ? ('vercelProductCoverage' in comparison ? comparison.vercelProductCoverage : undefined) ?? 'unavailable' : undefined}
+  {@const vercelTeamCoverage = vercel && !data.focus
+    ? ('vercelTeamCoverage' in comparison ? comparison.vercelTeamCoverage : undefined) ?? 'unavailable' : undefined}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}
-    data-aimlapi-model-coverage={aimlapiModelCoverage} data-aimlapi-project-coverage={aimlapiProjectCoverage}>
+    data-aimlapi-model-coverage={aimlapiModelCoverage} data-aimlapi-project-coverage={aimlapiProjectCoverage}
+    data-vercel-product-coverage={vercelProductCoverage} data-vercel-team-coverage={vercelTeamCoverage}>
     <header class="panel-heading">
       <h2 id={headingId}>{spendLabel ? t(locale, spendLabel) + ' · ' + currency : currency}</h2>
     </header>
@@ -450,10 +476,25 @@
     {:else if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
-    {#if vercel && !data.focus}
-      <p class="panel-note">{t(locale, 'costChanges.vercelBreakdownsUnavailable')}</p>
+    {#if vercelProductCoverage && vercelTeamCoverage}
+      {#if vercelProductCoverage === 'complete'}
+        {@render breakdown(comparison.services, currency, 'services')}
+      {:else}
+        {@render unavailableBreakdown(currency, 'services', vercelProductCoverage === 'too_many'
+          ? 'costChanges.tooMany' : 'costChanges.vercelProductUnavailable')}
+      {/if}
+      {#if vercelTeamCoverage === 'complete' && 'vercelTeams' in comparison && comparison.vercelTeams}
+        {@render breakdown(comparison.vercelTeams, currency, 'vercelTeams')}
+      {:else}
+        {@render unavailableBreakdown(currency, 'vercelTeams', vercelTeamCoverage === 'too_many'
+          ? 'costChanges.tooMany' : 'costChanges.vercelTeamUnavailable')}
+      {/if}
+      {#if historyLink && (vercelProductCoverage === 'unavailable' || vercelTeamCoverage === 'unavailable')}
+        {@render vercelHistoryHint(historyLink)}
+      {/if}
     {:else if !aimlapi && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
-      (comparison.services.items.length || openRouter && (providerCoverage === 'complete' || data.focus))}
+      (comparison.services.items.length || openRouter && (providerCoverage === 'complete' || data.focus) ||
+        vercelProductCoverage === 'complete')}
       {@render breakdown(comparison.services, currency, 'services')}
     {:else if openRouter && !data.focus}
       {@render unavailableBreakdown(currency, 'services', providerCoverage === 'too_many'
@@ -471,7 +512,9 @@
         <p class="panel-note">{t(locale, 'costChanges.openaiBreakdownsUnavailable')}</p>
       </section>
     {/if}
-    {#if !data.focus && !vercel}
+    {#if vercel && !data.focus && !comparison.resources.items.length}
+      {@render unavailableBreakdown(currency, 'resources', 'costChanges.vercelResourceUnavailable')}
+    {:else if !data.focus}
       {#if cloudflare ? zoneCoverage === 'complete' : aimlapi ? aimlapiModelCoverage === 'complete'
         : comparison.resources.items.length || openRouter && modelCoverage === 'complete'}
         {@render breakdown(comparison.resources, currency, 'resources')}
@@ -504,6 +547,7 @@
 
 {#if data.focus && data.focus.state !== 'ready'}
   {@const headingId = 'cost-change-' + data.focus.currency + '-' + data.focus.dimension}
+  {@const vercelProducts = vercel && data.focus.dimension === 'services'}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus.dimension}
     data-cost-change-focus-state={data.focus.state}>
     <header class="panel-heading">
@@ -514,8 +558,12 @@
         ? 'costChanges.cloudflareProductsUnavailable' : github && data.focus.dimension === 'services'
           ? 'costChanges.githubProductsUnavailable' : openRouter && data.focus.dimension === 'services'
             ? 'costChanges.openRouterBreakdownsUnavailable' : aimlapi && data.focus.dimension === 'projects'
-              ? 'costChanges.aimlapiProjectUnavailable' : 'dashboard.breakdownUnavailable')}
+              ? 'costChanges.aimlapiProjectUnavailable' : vercelProducts
+                ? 'costChanges.vercelProductUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
+    {#if vercelProducts && historyLink && data.focus.state === 'unavailable'}
+      {@render vercelHistoryHint(historyLink)}
+    {/if}
   </section>
 {/if}
 
