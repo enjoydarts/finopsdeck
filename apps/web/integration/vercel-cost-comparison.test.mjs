@@ -193,6 +193,32 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.match(spikePage,/America\/Los_Angeles/);
     assert.equal((await request(anomalyApi({provider:'vercel',date:'2026-03-09'}),{headers:bearer})).status,400);
 
+    const publishSku = (day,sku,label,amount) => DB.prepare(`INSERT INTO vercel_daily_cost_breakdowns
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products)
+      SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,?
+      FROM cost_records WHERE connection_id=? AND mapping_version='vercel/2' AND reported_date=?`)
+      .bind(JSON.stringify([{id:sku,label,amount}]),team.id,day.date);
+    await DB.batch(march.map((day,i)=>i===7 ? publishSku(day,'edge/compute','Edge <compute>','2')
+      : publishSku(day,'requests','Requests',i===6 ? '0' : '1')));
+    const skuReview=(await anomaly({connectionId:team.id})).series[0].products;
+    assert.deepEqual([skuReview.state,skuReview.usableDays,skuReview.present,skuReview.comparable,skuReview.anomalous],
+      ['assessed',7,1,1,1]);
+    assert.deepEqual(skuReview.findings.map(({id,label,assessment})=>[id,label,assessment.kind,assessment.delta]),
+      [['sku/edge%2Fcompute','Edge <compute>','new_spend','2']]);
+    const skuPage=await html(anomalyPage);
+    assert.match(skuPage,/data-vercel-product-anomaly-review="assessed"/);
+    assert.match(skuPage,/data-vercel-product-anomaly="sku\/edge%2Fcompute"/);
+    assert.match(skuPage,/Edge &lt;compute(?:&gt;|>)/);
+    await DB.prepare(`DELETE FROM vercel_daily_cost_breakdowns WHERE connection_id=? AND
+      source_record_key=(SELECT source_record_key FROM cost_records WHERE connection_id=? AND reported_date='2026-03-07'
+        AND mapping_version='vercel/2')`).bind(team.id,team.id).run();
+    const shortSkuReview=(await anomaly({connectionId:team.id})).series[0];
+    assert.equal(shortSkuReview.assessment.kind,'spike');
+    assert.deepEqual([shortSkuReview.products.state,shortSkuReview.products.usableDays,shortSkuReview.products.findings],
+      ['assessed',6,[]]);
+    assert.match(await html(anomalyPage),/data-vercel-anomaly-history/);
+
+
     // A non-usage row can be hidden by the daily sum. The booked total remains intact.
     await publishKind('non_usage','2026-03-08').run();
     const fee = await anomaly({connectionId:team.id,date:'2026-03-08'});
@@ -201,6 +227,7 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.equal(fee.series[0].assessment.kind,'unavailable');
     assert.equal(fee.series[0].assessment.observed,null);
     assert.ok(!fee.series[0].readings.some(({date}) => date === '2026-03-08'));
+    assert.equal(fee.series[0].products.state,'unavailable');
 
     assert.equal((await request('/api/v1/forecast')).status, 401);
     const reportingPeriod = {timeZone:'America/Los_Angeles',periodStart:'2026-03-01',periodEnd:'2026-04-01'};

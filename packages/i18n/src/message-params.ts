@@ -7,6 +7,7 @@ export const messageParamNames = {
   "anomaly.ociDetailCoverage": ["count","total"],
   "anomaly.ociDimensionSummary": ["count"],
   "anomaly.ociMoreFindings": ["shown","total"],
+  "anomaly.vercelProductCoverage": ["anomalous","count","days","total"],
   "awsCostExplorer.acceptCharge": ["maxCost"],
   "awsCostExplorer.anomalyBaseline": ["count","from","to"],
   "awsCostExplorer.anomalyMoreFindings": ["shown","total"],

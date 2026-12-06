@@ -48,9 +48,16 @@ function fixture() {
       (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,charge_kind) VALUES (?,?,?,?,?,?)`)
       .run(id,key,at,payer,amount,kind);
   }
+  function partition(day:string,products:Array<{id:string; label:string; amount:string}>,id='one') {
+    sql.prepare(`INSERT OR REPLACE INTO vercel_daily_cost_breakdowns
+      (connection_id,source_record_key,observed_at,billing_account_key,billed_cost,products)
+      SELECT connection_id,source_record_key,observed_at,billing_account_key,billed_cost,?
+      FROM cost_records WHERE connection_id=? AND reported_date=? AND mapping_version='vercel/2'`)
+      .run(JSON.stringify(products),id,day);
+  }
   connect('one');
   const read = (connectionId='one') => loadVercelCostAnomalies(db,now,{date,connectionId});
-  return {sql,db,read,charge,connect,plans,[Symbol.dispose]:()=>sql.close()};
+  return {sql,db,read,charge,connect,partition,plans,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('Vercel dates close at Pacific midnight across both clock changes',()=>{
@@ -86,6 +93,66 @@ test('seven verified usage dates in the preceding 28 Pacific dates qualify with 
   assert.equal(series.readings[0]?.date,'2026-02-08');
   assert.ok(f.plans.some(detail=>detail.includes('SEARCH provenance USING') && detail.includes('connection_id=? AND source_record_key=?')));
   assert.ok(!f.plans.some(detail=>detail.includes('SCAN provenance')));
+});
+
+test('a product can spike inside a flat Pacific payer and missing breakdowns never become baseline zeroes',async()=>{
+  using f=fixture();
+  const baseline=['2026-02-22','2026-02-23','2026-02-24','2026-02-25','2026-02-26','2026-02-27','2026-02-28'];
+  const product=(id:string,amount:string,label=id)=>({id,label,amount});
+  for (const day of baseline) await f.charge(day,'10','usage');
+  for (const day of baseline.slice(0,6)) f.partition(day,[product('existing','10')]);
+  await f.charge('2026-03-07','10','adjustment');
+  f.partition('2026-03-07',[product('existing','10')]);
+  await f.charge(date,'10','usage');
+  f.partition(date,[product('existing','3.999999999999999999'),product('gpu/batch','6.000000000000000001','GPU batch')]);
+  const partial=(await f.read()).series[0]!;
+  assert.equal(partial.assessment.kind,'normal');
+  assert.deepEqual(partial.products,{state:'assessed',usableDays:6,present:2,comparable:0,anomalous:0,findings:[]});
+
+  f.partition(baseline[6]!,[product('existing','10')]);
+  const complete=(await f.read()).series[0]!;
+  assert.equal(complete.assessment.kind,'normal');
+  const {state,usableDays,present,comparable,anomalous,findings}=complete.products;
+  assert.deepEqual({state,usableDays,present,comparable,anomalous},{state:'assessed',usableDays:7,present:2,comparable:2,anomalous:1});
+  const [finding]=findings;
+  assert.deepEqual([finding?.id,finding?.label,finding?.assessment.kind,finding?.assessment.expected,finding?.assessment.delta],
+    ['sku/gpu%2Fbatch','GPU batch','new_spend','0','6.000000000000000001']);
+
+  f.connect('peer');
+  await f.charge(date,'10','usage',{id:'peer',at:'2026-03-09T08:00:00.000Z'});
+  f.partition(date,[product('existing','10')],'peer');
+  const contested=(await f.read()).series[0]!;
+  assert.equal(contested.assessment.kind,'normal');
+  assert.equal(contested.products.state,'unavailable');
+  assert.equal(contested.products.usableDays,7);
+  assert.deepEqual(contested.products.findings,[]);
+});
+
+test('product anomaly review ranks five findings by exact USD increase and reports the full count',async()=>{
+  using f=fixture();
+  for (let offset=0;offset<7;offset++) {
+    const day='2026-02-'+(22+offset);
+    await f.charge(day,'1','usage');
+    f.partition(day,[{id:'baseline-only',label:'Baseline only',amount:'1'}]);
+  }
+  await f.charge(date,'28','usage');
+  f.partition(date,Array.from({length:7},(_,i)=>({id:'sku-'+(i+1),label:'SKU '+(i+1),amount:String(i+1)})));
+  const {anomalous,findings}=(await f.read()).series[0]!.products;
+  assert.equal(anomalous,7);
+  assert.deepEqual(findings.map(({id,assessment})=>[id,assessment.delta]),
+    [['sku/sku-7','7'],['sku/sku-6','6'],['sku/sku-5','5'],['sku/sku-4','4'],['sku/sku-3','3']]);
+});
+
+test('a billed fee cannot create a product usage anomaly and the historical coverage remains visible',async()=>{
+  using f=fixture();
+  const baseline='2026-03-04';
+  await f.charge(baseline,'1','usage');
+  f.partition(baseline,[{id:'edge',label:'Edge',amount:'1'}]);
+  await f.charge(date,'12','non_usage');
+  f.partition(date,[{id:'edge',label:'Edge',amount:'12'}]);
+  const series=(await f.read()).series[0]!;
+  assert.equal(series.receiptState,'non_usage');
+  assert.deepEqual(series.products,{state:'unavailable',usableDays:1,present:0,comparable:0,anomalous:0,findings:[]});
 });
 
 test('only matching revision, payer and exact billed amount classify the candidate; existing evidence stays independent',async()=>{

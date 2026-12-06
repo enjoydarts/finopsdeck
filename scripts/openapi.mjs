@@ -178,7 +178,7 @@ const dtoFiles = {
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'apps/web/src/lib/server/aimlapi-cost-anomalies.ts': ['AimlapiCostAnomalyReport', 'AimlapiCostAnomalySeries'],
   'apps/web/src/lib/server/aimlapi-model-anomaly-assessment.ts': ['AimlapiModelAnomalyAssessment', 'AimlapiModelAnomalyFinding'],
-  'apps/web/src/lib/server/vercel-cost-anomalies.ts': ['VercelCostAnomalyReport', 'VercelCostAnomalySeries'],
+  'apps/web/src/lib/server/vercel-cost-anomalies.ts': ['VercelCostAnomalyReport', 'VercelCostAnomalySeries', 'VercelProductAnomalyReview'],
   'apps/web/src/lib/server/openai-cost-anomalies.ts': ['OpenAICostAnomalyReport', 'OpenAICostAnomalySeries'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
     'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
@@ -653,8 +653,20 @@ const openAICostAnomalyReport = refine(openAIReview, {
   series: { ...openAIReview.properties.series, maxItems:16,
     description: 'One report per original currency. The basis is provider-reported organization cost.' }
 });
+const vercelProductAnomaly = dtoSchemas.VercelProductAnomalyReview;
+const vercelProductAnomalyReview = refine(vercelProductAnomaly, {
+  usableDays: integers(0, 28), present: integers(0, 128), comparable: integers(0, 128), anomalous: integers(0, 128),
+  findings: { ...vercelProductAnomaly.properties.findings, maxItems: 5,
+    description: 'Up to five anomalous products in descending exact USD increase.',
+    items: refine(vercelProductAnomaly.properties.findings.items, {
+      id: { ...text, pattern:'^sku/.+$', maxLength:2308 }, label: { ...text, maxLength:256 },
+      assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } }
+    }) }
+});
 const vercelSeries = dtoSchemas.VercelCostAnomalySeries;
 const vercelCostAnomalySeries = refine(vercelSeries, {
+  products: { ...ref('VercelProductAnomalyReview'), description:
+    'Independent SKU analysis from corroborated usage-only Pacific dates. Missing product partitions do not become baseline zero.' },
   reportedAmount: { ...nullable({...decimal,maxLength:128}), description: 'Native USD BilledCost of the verified candidate, including amounts excluded from assessment.' },
   observedAt: nullable(utc),
   assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } },
@@ -926,6 +938,7 @@ const schema = {
   GitHubPersonalCostAnomalyReport: githubPersonalCostAnomalyReport,
   OpenAICostAnomalySeries: openAICostAnomalySeries,
   OpenAICostAnomalyReport: openAICostAnomalyReport,
+  VercelProductAnomalyReview: vercelProductAnomalyReview,
   VercelCostAnomalySeries: vercelCostAnomalySeries,
   VercelCostAnomalyReport: vercelCostAnomalyReport,
   AimlapiModelAnomalyAssessment: aimlapiModelAnomalyAssessment,

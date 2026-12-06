@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { readdirSync,readFileSync } from 'node:fs';
 import { DatabaseSync,type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import type { VercelCostBreakdownEvidence } from '../../../packages/plugin-sdk/src/cost.ts';
+import type { VercelChargeKind,VercelCostBreakdownEvidence } from '../../../packages/plugin-sdk/src/cost.ts';
 import { pacificDay } from '../../../packages/plugin-sdk/src/time.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
 import { accountKey,mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import type { CollectionJob } from '../src/lib/server/collector.ts';
-import { loadVercelCostBreakdown,vercelDailyCostRecordWrites } from '../src/lib/server/vercel-cost-breakdown.ts';
+import { vercelDailyChargeProvenanceWrites } from '../src/lib/server/vercel-billing-coverage.ts';
+import { loadVercelCostBreakdown,loadVercelProductBreakdownDays,vercelDailyCostRecordWrites } from '../src/lib/server/vercel-cost-breakdown.ts';
 
 const resource='organization/org_a';
 const chargeStart='2026-11-01T07:00:00.000Z';
@@ -39,14 +40,15 @@ async function setup(sql:DatabaseSync) {
     },run:()=>sql.prepare(query).run(...args)};
   }}}} as unknown as D1Database;
   const payer=await accountKey('vercel','org_a');
-  async function collect(observedAt:string,vercelBreakdown?:VercelCostBreakdownEvidence,lease:CollectionJob=job,billedCost=amount,day=pacificDay(date)) {
+  async function collect(observedAt:string,vercelBreakdown?:VercelCostBreakdownEvidence,lease:CollectionJob=job,billedCost=amount,day=pacificDay(date),vercelChargeKind:VercelChargeKind='usage') {
     const point:ProviderObservation={kind:'cost',unit:'money',coverage:'account',quality:'actual',source:'api',completeness:'complete',
       metricId:'vercel.daily_billed_cost',resourceId:resource,observedAt,periodStart:day.periodStart,periodEnd:day.periodEnd,
-      currency:'USD',reportedDate:day.date,value:billedCost,costEvidence:{billingAccountId:'org_a',focusInputVersion:'1.3',billedCost,vercelBreakdown}};
+      currency:'USD',reportedDate:day.date,value:billedCost,costEvidence:{billingAccountId:'org_a',focusInputVersion:'1.3',billedCost,vercelBreakdown,vercelChargeKind}};
     const records=await mapCostRecords('vercel',lease.connectionId,[point]);
     sql.exec('BEGIN');
     try {
       for (const statement of vercelDailyCostRecordWrites(db,lease,{observations:[point]},records)) await statement.run();
+      for (const statement of vercelDailyChargeProvenanceWrites(db,lease,{observations:[point]},records)) await statement.run();
       sql.exec('COMMIT');
     } catch (error) {sql.exec('ROLLBACK'); throw error;}
   }
@@ -118,6 +120,7 @@ test('FOCUS comparison bounds rows and encoded bytes independently per dimension
     const cap=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
     assert.equal(cap.products,null);
     assert.equal(cap.productsLimited,true);
+    assert.deepEqual(await loadVercelProductBreakdownDays(db,'v',payer,receipts,third),{state:'too_many'});
     assert.equal(cap.productUsageLimited,undefined);
     sql.prepare("UPDATE vercel_daily_cost_breakdowns SET product_usage='[]' WHERE source_record_key=?").run(receipts[0]!.sourceRecordKey);
     const assessed=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
@@ -132,6 +135,7 @@ test('FOCUS comparison bounds rows and encoded bytes independently per dimension
     const missing=await loadVercelCostBreakdown(db,'v',payer,receipts,third);
     assert.equal(missing.products,null);
     assert.equal(missing.productsLimited,undefined);
+    assert.deepEqual(await loadVercelProductBreakdownDays(db,'v',payer,receipts,third),{state:'too_many'});
   }
 });
 
@@ -177,6 +181,7 @@ test('the bounded peer scan marks both dimensions limited when credentials excee
       SELECT c.id,${columns} FROM cost_records m CROSS JOIN (SELECT id FROM connections WHERE id<>'v') c
       WHERE m.connection_id='v'`);
   assert.deepEqual(await read(first),{products:null,teams:null,productsLimited:true,teamsLimited:true});
+  assert.deepEqual(await loadVercelProductBreakdownDays(db,'v',payer,[reading],first),{state:'too_many'});
   const day=pacificDay('2026-10-31');
   await collect(day.periodEnd,{...proof,productUsage:[]},{...job,observedAt:day.periodEnd},amount,day);
   const assessed={...reading,date:day.date,chargeStart:day.periodStart,chargeEnd:day.periodEnd,observedAt:day.periodEnd,
@@ -299,4 +304,68 @@ test('product usage byte bounds preserve product totals and distinguish missing 
   assert.equal(missing.productUsageLimited,undefined);
   assert.equal(missing.productUsage,undefined);
   assert.equal(missing.products?.length,41);
+});
+
+test('daily SKU partitions survive unrelated missing, malformed and peer-conflicting dates',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer}=await setup(sql);
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('peer','vercel','Peer','connected','2026-11-01',0,'active')`);
+  const days=Array.from({length:7},(_,n)=>pacificDay('2026-10-2'+n));
+  const rows=days.map(day=>({...reading,date:day.date,chargeStart:day.periodStart,chargeEnd:day.periodEnd,observedAt:day.periodEnd,
+    sourceRecordKey:JSON.stringify(['vercel.daily_billed_cost',resource,'USD',day.periodStart,day.periodEnd])}));
+  for (const [i,day] of days.entries()) {
+    await collect(day.periodEnd,i===1 ? undefined : proof,{...job,observedAt:day.periodEnd},amount,day);
+  }
+  for (const i of [1,2,3]) {
+    const day=days[i]!;
+    const evidence=i===2 ? {products:[{...proof.products[0]!,id:'different'}]} : proof;
+    await collect(day.periodEnd,evidence,{...job,connectionId:'peer',observedAt:day.periodEnd},amount,day);
+  }
+  const corrupt=(i:number,groups:unknown)=>sql.prepare('UPDATE vercel_daily_cost_breakdowns SET products=? WHERE connection_id=? AND source_record_key=?')
+    .run(JSON.stringify(groups),'v',rows[i]!.sourceRecordKey);
+  corrupt(3,['malformed SKU']);
+  corrupt(4,[{...proof.products[0]!,amount:'1'}]);
+  corrupt(5,[...proof.products,{id:'credit',label:'Credit',amount:'-1'},{id:'offset',label:'Offset',amount:'1'}]);
+  sql.exec('ALTER TABLE vercel_daily_cost_breakdowns DROP COLUMN product_usage');
+  sql.exec('ALTER TABLE vercel_daily_cost_breakdowns RENAME COLUMN teams TO unrelated_teams');
+  sql.exec('ALTER TABLE vercel_daily_cost_breakdowns RENAME COLUMN team_unallocated TO unrelated_unallocated');
+  const read=(requested:typeof rows,key=payer)=>loadVercelProductBreakdownDays(db,'v',key,requested,third);
+  assert.deepEqual(await read(rows),{state:'ready',days:[{date:'2026-10-20',products:proof.products},{date:'2026-10-26',products:proof.products}]});
+  assert.deepEqual(await read(rows.slice(1,-1)),{state:'unavailable'});
+  assert.deepEqual(await read(rows,await accountKey('vercel','other')),{state:'unavailable'});
+  const lastOnly={state:'ready',days:[{date:'2026-10-26',products:proof.products}]};
+  assert.deepEqual(await read([{...rows[0]!,sourceRecordKey:'invalid'},...rows.slice(1)]),lastOnly);
+  assert.deepEqual(await read([{...rows[0]!,observedAt:first},...rows.slice(1)]),lastOnly);
+  assert.deepEqual(await read([rows[0]!,...rows]),lastOnly);
+  assert.deepEqual(await loadVercelProductBreakdownDays(db,'v',payer,rows,rows[5]!.observedAt),
+    {state:'ready',days:[{date:'2026-10-20',products:proof.products}]});
+});
+
+test('SKU days recheck exact local classification and every newer or tied payer peer before admitting products',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {collect,db,payer}=await setup(sql);
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token) VALUES
+    ('peer','vercel','Peer','connected','2026-11-01',0,'active'),('later','vercel','Later peer','connected','2026-11-01',0,'active')`);
+  const peer={...job,connectionId:'peer'};
+  const later={...job,connectionId:'later'};
+  const read=(asOf:string)=>loadVercelProductBreakdownDays(db,'v',payer,[reading],asOf);
+  const ready={state:'ready',days:[{date,products:proof.products}]};
+  await collect(first,proof);
+  await collect(second,proof,peer);
+  await collect(third,proof,later);
+  assert.deepEqual(await read(third),ready);
+  await collect(second,proof,peer,amount,pacificDay(date),'adjustment');
+  assert.deepEqual(await read(first),ready);
+  assert.deepEqual(await read(third),{state:'unavailable'});
+  await collect(third,proof,peer);
+  assert.deepEqual(await read(third),ready);
+  sql.exec("UPDATE cost_records SET reported_date=NULL WHERE connection_id='peer'");
+  assert.deepEqual(await read(third),{state:'unavailable'});
+  sql.exec("UPDATE cost_records SET reported_date='2026-11-01' WHERE connection_id='peer'");
+  sql.exec("DELETE FROM vercel_daily_charge_provenance WHERE connection_id='peer'");
+  assert.deepEqual(await read(third),{state:'unavailable'});
+  await collect(first,proof,job,amount,pacificDay(date),'non_usage');
+  assert.deepEqual(await read(first),{state:'unavailable'});
+  assert.deepEqual((await loadVercelCostBreakdown(db,'v',payer,[reading],first)).products,[proof.products]);
 });

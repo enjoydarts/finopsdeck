@@ -4832,6 +4832,81 @@
         },
         "additionalProperties": false
       },
+      "VercelProductAnomalyReview": {
+        "type": "object",
+        "required": [
+          "state",
+          "usableDays",
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "assessed",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "usableDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 28
+          },
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^sku/.+$",
+                  "maxLength": 2308
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly",
+                  "properties": {
+                    "currency": {
+                      "const": "USD"
+                    }
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5,
+            "description": "Up to five anomalous products in descending exact USD increase."
+          }
+        },
+        "additionalProperties": false
+      },
       "VercelCostAnomalySeries": {
         "type": "object",
         "required": [
@@ -4839,7 +4914,8 @@
           "reportedAmount",
           "observedAt",
           "readings",
-          "assessment"
+          "assessment",
+          "products"
         ],
         "properties": {
           "receiptState": {
@@ -4914,6 +4990,10 @@
                 "const": "USD"
               }
             }
+          },
+          "products": {
+            "$ref": "#/components/schemas/VercelProductAnomalyReview",
+            "description": "Independent SKU analysis from corroborated usage-only Pacific dates. Missing product partitions do not become baseline zero."
           }
         },
         "additionalProperties": false

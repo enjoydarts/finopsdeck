@@ -200,7 +200,11 @@ async function loadVercelPanel(db: D1Database, params: URLSearchParams, now: Dat
   const account = accounts.find(({id}) => id === report?.connection?.id);
   let historyHref: string | null = null;
   if (canImportHistory && account && account.status !== 'paused' && report?.state === 'assessed' &&
-    report.series.some(({receiptState,assessment}) => {
+    report.series.some(({receiptState,assessment,products}) => {
+      if (receiptState === 'comparable' && (products.state==='unavailable' ||
+          (products.state==='assessed' && products.usableDays<minimumBaselineDays))) {
+        return historyRange(assessment.baseline.start,report.date,'vercel',now.getTime());
+      }
       if (receiptState === 'missing' || receiptState === 'unclassified') {
         return historyRange(report.date,report.date,'vercel',now.getTime());
       }

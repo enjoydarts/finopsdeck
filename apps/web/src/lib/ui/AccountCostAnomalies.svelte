@@ -8,7 +8,8 @@
   import type { MoonshotCostAnomalyReport } from '$lib/server/moonshot-cost-anomalies';
   import type { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
   import type { OpenRouterAnomalyGroupReport, OpenRouterCostAnomalyReport } from '$lib/server/openrouter-cost-anomalies';
-  import type { VercelCostAnomalyReport } from '$lib/server/vercel-cost-anomalies';
+  import type { VercelCostAnomalyReport, VercelProductAnomalyReview } from '$lib/server/vercel-cost-anomalies';
+  import { vercelProductSku } from '$lib/vercel-product-id';
   import MetricTimeSeries from './MetricTimeSeries.svelte';
 
   type OciReport = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
@@ -85,6 +86,7 @@
     'providerDashboard.billingProducts': 'costChanges.product',
     'anomaly.githubProducts': 'costChanges.product',
     'anomaly.moonshotProducts': 'costChanges.product',
+    'anomaly.vercelProducts': 'costChanges.product',
     'costChanges.cloudflareZones': 'costChanges.cloudflareZone',
     'costChanges.openRouterProviders': 'costChanges.openRouterProvider',
     'costChanges.openRouterModels': 'costChanges.openRouterModel'
@@ -171,23 +173,33 @@
 {/snippet}
 
 {#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts |
-  AimlapiModels | MoonshotProducts | null,
+  AimlapiModels | MoonshotProducts | VercelProductAnomalyReview | null,
   key: keyof typeof columnKeys, currency: string, scope?: (typeof openRouterGroups)[number][0] | 'aimlapi')}
   {@const heading = report?.provider + '-anomaly-' + currency + '-' + key}
   {@const moonshotProducts = group && 'sourceRef' in group ? group : undefined}
+  {@const vercelProducts = key === 'anomaly.vercelProducts' && group && 'usableDays' in group ? group : undefined}
   {@const detailState = group && 'state' in group ? group.state : undefined}
   {@const modelState = scope === 'aimlapi' ? detailState : undefined}
-  {@const zoneState = scope === 'aimlapi' || moonshotProducts ? undefined : detailState}
+  {@const zoneState = scope === 'aimlapi' || moonshotProducts || vercelProducts ? undefined : detailState}
   {@const openRouterGroup = scope === 'aimlapi' ? undefined : scope}
   <section aria-labelledby={heading} class="dimension" data-cloudflare-anomaly-zones={zoneState}
     data-openrouter-anomaly-group={openRouterGroup} data-aimlapi-model-anomalies={modelState}
-    data-moonshot-product-anomalies={moonshotProducts?.state}>
+    data-moonshot-product-anomalies={moonshotProducts?.state} data-vercel-product-anomaly-review={vercelProducts?.state}>
     <h4 id={heading}>{t(locale,key)}</h4>
     {#if moonshotProducts}
       <p><a href={moonshotProducts.sourceRef} data-moonshot-product-anomaly-source>{t(locale,'costChanges.moonshotProductSource')}</a></p>
     {/if}
+    {#if vercelProducts?.state === 'assessed'}
+      <p>{t(locale,'anomaly.vercelProductCoverage',{
+        count:formatNumber(locale,vercelProducts.comparable),total:formatNumber(locale,vercelProducts.present),
+        anomalous:formatNumber(locale,vercelProducts.anomalous),days:formatNumber(locale,vercelProducts.usableDays)
+      })}</p>
+    {/if}
     {#if !group}
       <p>{t(locale,github ? 'costChanges.githubProductsUnavailable' : 'anomaly.openRouterDetailUnavailable')}</p>
+    {:else if vercelProducts && vercelProducts.state !== 'assessed'}
+      <p role="status">{t(locale,vercelProducts.state === 'too_many'
+        ? 'anomaly.vercelProductLimit' : 'anomaly.vercelProductUnavailable')}</p>
     {:else if 'state' in group && group.state !== 'ready' && group.state !== 'assessed'}
       {@const limit = group.state === 'too_many'}
       <p role={modelState || moonshotProducts ? 'status' : undefined}>{t(locale,moonshotProducts
@@ -196,7 +208,7 @@
           : limit ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
     {:else if moonshotProducts && !moonshotProducts.present}
       <p>{t(locale,'anomaly.moonshotProductZero')}</p>
-    {:else if detailState && !group.present}
+    {:else if (zoneState || modelState) && !group.present}
       <p>{t(locale,modelState ? 'anomaly.aimlapiModelEmpty' : 'anomaly.cloudflareZonesUntagged')}</p>
     {:else}
       {#if modelState}<p>{t(locale,'anomaly.aimlapiModelHelp')}</p>{/if}
@@ -205,7 +217,7 @@
           count:formatNumber(locale,moonshotProducts.comparable),total:formatNumber(locale,moonshotProducts.present),
           days:formatNumber(locale,moonshotProducts.usableDays)
         })}</p>
-      {:else}
+      {:else if !vercelProducts}
         <p>{t(locale,zoneState ? 'anomaly.cloudflareZoneCoverage' : 'anomaly.ociDetailCoverage',{
           count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
         })}</p>
@@ -228,7 +240,7 @@
                 <th scope="col">{t(locale,'common.status')}</th>
                 <th scope="col">{t(locale,'anomaly.expected')}</th>
                 <th scope="col">{t(locale,reportedAmountKey)}</th>
-                <th scope="col">{t(locale,'anomaly.ociReportedIncrease')}</th>
+                <th scope="col">{t(locale,vercelProducts ? 'metric.delta' : 'anomaly.ociReportedIncrease')}</th>
               </tr>
             </thead>
             <tbody>
@@ -238,13 +250,14 @@
                   data-openrouter-anomaly-finding={openRouterGroup ? item.id : undefined}
                   data-aimlapi-model-anomaly-finding={modelState ? item.id : undefined}
                   data-github-anomaly-product={github ? item.id : undefined}
-                  data-moonshot-anomaly-product={moonshotProducts ? item.id : undefined}>
+                  data-moonshot-anomaly-product={moonshotProducts ? item.id : undefined}
+                  data-vercel-product-anomaly={vercelProducts ? item.id : undefined}>
                   <th scope="row">
-                    {#if zoneState}
-                      {@const zoneId = item.id.replace(/^zone\//,'')}
+                    {#if zoneState || vercelProducts}
+                      {@const sourceId = zoneState ? item.id.replace(/^zone\//,'') : vercelProductSku(item.id)}
                       <bdi>{item.label}</bdi>
-                      {#if zoneId !== item.label}
-                        <code class="table-secondary">{zoneId}</code>
+                      {#if sourceId !== item.label}
+                        <code class="table-secondary">{sourceId}</code>
                       {/if}
                     {:else if cloudflare}
                       {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
@@ -256,7 +269,7 @@
                   </th>
                   <td>
                     {t(locale,reasonKeys[item.assessment.reason])}<span class="table-secondary">{baseline(item.assessment)}</span>
-                    {@render evidence(item.assessment,modelState !== undefined)}
+                    {@render evidence(item.assessment,Boolean(modelState || vercelProducts))}
                   </td>
                   <td class="numeric-value">{amount(item.assessment.expected,currency)}</td>
                   <td class="numeric-value">{amount(item.assessment.observed,currency)}</td>
@@ -268,7 +281,7 @@
         </div>
       {:else}
         <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : modelState ? 'anomaly.aimlapiModelNoBaseline'
-          : moonshotProducts ? 'anomaly.insufficient' : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
+          : moonshotProducts || vercelProducts ? 'anomaly.insufficient' : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
             : zoneState ? 'anomaly.cloudflareZoneNoBaseline' : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
       {/if}
     {/if}
@@ -633,6 +646,9 @@
         {#if moonshot && 'products' in series}
           {@render dimension(series.products,'anomaly.moonshotProducts',currency)}
         {/if}
+        {#if vercel && 'products' in series}
+          {@render dimension(series.products,'anomaly.vercelProducts',currency)}
+        {/if}
         {#if aimlapi && 'modelAnomalies' in series}
           {@render dimension(series.modelAnomalies,'costChanges.openRouterModels',currency,'aimlapi')}
         {/if}
@@ -653,5 +669,6 @@
   .table-scroll { margin-inline:-1rem; }
   [data-aimlapi-anomaly-currency] { overflow-wrap:anywhere; }
   [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th,
-  [data-github-anomaly-product] th,[data-moonshot-anomaly-product] th { overflow-wrap:anywhere; }
+  [data-github-anomaly-product] th,[data-moonshot-anomaly-product] th,
+  [data-vercel-product-anomaly] th { overflow-wrap:anywhere; }
 </style>
